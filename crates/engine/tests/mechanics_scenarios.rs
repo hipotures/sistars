@@ -2692,7 +2692,10 @@ fn scenario_dominance_alert_above_threshold_explains_settlement_gate() {
 
     sim.step_tick(true);
 
-    assert!(sim.winner.is_none(), "victory is gated until half the galaxy is settled");
+    assert!(
+        sim.winner.is_none(),
+        "victory is gated until half the galaxy is settled"
+    );
     let alert = sim
         .pending_public_alerts
         .iter()
@@ -2700,8 +2703,14 @@ fn scenario_dominance_alert_above_threshold_explains_settlement_gate() {
         .find(|m| m.contains("GALACTIC ALERT") && m.contains("Humanoids"))
         .expect("dominance alert for Humanoids");
     assert!(!alert.contains("approaching"), "{alert}");
-    assert!(alert.contains("above the 60% Planet Dominance threshold"), "{alert}");
-    assert!(alert.contains("half the galaxy is settled (now 40%)"), "{alert}");
+    assert!(
+        alert.contains("above the 60% Planet Dominance threshold"),
+        "{alert}"
+    );
+    assert!(
+        alert.contains("half the galaxy is settled (now 40%)"),
+        "{alert}"
+    );
 }
 
 #[test]
@@ -3021,4 +3030,117 @@ fn replay_cursor_reports_divergence_once_and_keeps_playing() {
         "agent orders keep being injected after divergence"
     );
     assert_eq!(sim.ticks, 400);
+}
+
+#[test]
+fn scenario_fleet_returns_home_back_through_wormhole() {
+    let races = classic_races().into_iter().take(2).collect();
+    let planets = vec![
+        SandboxPlanet {
+            x: 100.0,
+            y: 100.0,
+            owner: 1,
+            pop: 50.0,
+            factories: 20.0,
+            ..Default::default()
+        },
+        SandboxPlanet {
+            x: 100.0,
+            y: 900.0,
+            owner: 2,
+            pop: 50.0,
+            factories: 20.0,
+            ..Default::default()
+        },
+        SandboxPlanet {
+            x: 900.0,
+            y: 900.0,
+            owner: 0,
+            ..Default::default()
+        },
+    ];
+    // Warship already crossed the wormhole (home side -> far side) and is about to reach the neutral world.
+    let fleets = vec![Fleet {
+        id: 1,
+        x: 897.0,
+        y: 897.0,
+        from: 0,
+        target: 2,
+        emp: 1,
+        fleet_type: FleetClass::Battleship,
+        min_type: 0,
+        power: 50.0,
+        max_power: 50.0,
+        hunting: false,
+        used_wh: true,
+        steer_x: 900.0,
+        steer_y: 900.0,
+        wh_route: -1,
+        salvage_mode: 0,
+        cargo_iron: 0.0,
+        cargo_bora: 0.0,
+        cargo_germ: 0.0,
+        orbiting: false,
+        upkeep: FleetClass::Battleship.upkeep(),
+        ship_count: 1,
+    }];
+    let mut sim = Simulation::new_sandbox(
+        SimConfig::default(),
+        races,
+        planets,
+        fleets,
+        Vec::new(),
+        false,
+    );
+    sim.wormholes = vec![Wormhole {
+        x1: 130.0,
+        y1: 100.0,
+        x2: 880.0,
+        y2: 880.0,
+    }];
+    sim.build_planet_neighbors();
+    sim.refresh_initial_fow();
+    sim.discovered_wh_a[0] |= 1;
+    sim.discovered_wh_b[0] |= 1;
+    sim.ai_enabled = false;
+
+    // Battleships move ~1.4 ly/tick: a few ticks to finish the approach and arrive.
+    for _ in 0..3 {
+        sim.step_tick(true);
+    }
+    let fl = sim
+        .fleets
+        .iter()
+        .find(|f| f.id == 1)
+        .expect("warship exists");
+    assert_eq!(
+        fl.target, 0,
+        "warship heads home after visiting the neutral world"
+    );
+    assert_eq!(
+        fl.wh_route, 1,
+        "return trip must re-enter the wormhole at its far end"
+    );
+    assert!(!fl.used_wh);
+
+    // The direct flight is ~1130 ly; through the wormhole the fleet is back on the home side within a few ticks.
+    let mut back_home_side = false;
+    for _ in 0..6 {
+        sim.step_tick(true);
+        match sim.fleets.iter().find(|f| f.id == 1) {
+            Some(f) if f.x < 300.0 && f.y < 300.0 => {
+                back_home_side = true;
+                break;
+            }
+            Some(_) => {}
+            None => {
+                back_home_side = true; // merged/docked at home
+                break;
+            }
+        }
+    }
+    assert!(
+        back_home_side,
+        "fleet must travel home through the wormhole, not across the galaxy"
+    );
 }

@@ -2216,11 +2216,8 @@ impl Simulation {
                         self.fleets[f_idx].steer_y = ny;
                     } else {
                         // Return home with salvaged minerals
-                        let home_idx = self.fleets[f_idx].from;
                         self.fleets[f_idx].salvage_mode = 2;
-                        self.fleets[f_idx].target = home_idx;
-                        self.fleets[f_idx].steer_x = self.pos_x[home_idx];
-                        self.fleets[f_idx].steer_y = self.pos_y[home_idx];
+                        self.redirect_fleet_home(f_idx);
                     }
                 } else {
                     // Abort immediately if the target debris field was already scooped or expired,
@@ -2248,11 +2245,8 @@ impl Simulation {
                         });
                     }
                     if !has_live_debris {
-                        let home_idx = self.fleets[f_idx].from;
                         self.fleets[f_idx].salvage_mode = 2;
-                        self.fleets[f_idx].target = home_idx;
-                        self.fleets[f_idx].steer_x = self.pos_x[home_idx];
-                        self.fleets[f_idx].steer_y = self.pos_y[home_idx];
+                        self.redirect_fleet_home(f_idx);
                     } else if dist_sq > 0.01 {
                         let dist = dist_sq.sqrt();
                         let move_dist = step_dist.min(dist);
@@ -2613,10 +2607,7 @@ impl Simulation {
                         // Destination lost before arrival: redirect home if still friendly, else remove
                         let home = self.fleets[f_idx].from;
                         if home != target_idx && home < n && self.owner[home] == fl_emp {
-                            self.fleets[f_idx].target = home;
-                            self.fleets[f_idx].steer_x = self.pos_x[home];
-                            self.fleets[f_idx].steer_y = self.pos_y[home];
-                            self.fleets[f_idx].wh_route = -1;
+                            self.redirect_fleet_home(f_idx);
                         } else {
                             self.fleets.swap_remove(f_idx);
                         }
@@ -2697,10 +2688,7 @@ impl Simulation {
 
                         let home = self.fleets[f_idx].from;
                         if home != target_idx && home < n && self.owner[home] == fl_emp {
-                            self.fleets[f_idx].target = home;
-                            self.fleets[f_idx].steer_x = self.pos_x[home];
-                            self.fleets[f_idx].steer_y = self.pos_y[home];
-                            self.fleets[f_idx].wh_route = -1;
+                            self.redirect_fleet_home(f_idx);
                         } else {
                             let fl = &mut self.fleets[f_idx];
                             fl.x = ox;
@@ -3274,6 +3262,59 @@ impl Simulation {
                 }
             });
         ecm_pen
+    }
+
+    /// Best wormhole route (`wormhole_id * 2 + dir`) for empire `e` from `(fx, fy)` to `(tx, ty)`,
+    /// or -1 when flying direct is not clearly longer. Only wormholes the empire has discovered count.
+    pub(crate) fn best_wormhole_route(&self, e: usize, fx: f32, fy: f32, tx: f32, ty: f32) -> i16 {
+        let direct = (tx - fx).hypot(ty - fy);
+        let mut best_cost = direct * 0.85;
+        let mut best: i16 = -1;
+        for (w, wh) in self.wormholes.iter().enumerate() {
+            if !self.is_wormhole_discovered(e, w) {
+                continue;
+            }
+            for dir in 0..2i16 {
+                let (ex, ey, ox, oy) = if dir == 0 {
+                    (wh.x1, wh.y1, wh.x2, wh.y2)
+                } else {
+                    (wh.x2, wh.y2, wh.x1, wh.y1)
+                };
+                let cost = (ex - fx).hypot(ey - fy) + (tx - ox).hypot(ty - oy);
+                if cost < best_cost {
+                    best_cost = cost;
+                    best = (w as i16) * 2 + dir;
+                }
+            }
+        }
+        best
+    }
+
+    /// Sends fleet `f_idx` back to its home planet, re-entering a wormhole when that is the shorter way
+    /// (so ships that crossed a wormhole come back through it instead of flying across the galaxy).
+    pub(crate) fn redirect_fleet_home(&mut self, f_idx: usize) {
+        let home = self.fleets[f_idx].from;
+        let e = (self.fleets[f_idx].emp as usize).saturating_sub(1);
+        let (fx, fy) = (self.fleets[f_idx].x, self.fleets[f_idx].y);
+        let (hx, hy) = (self.pos_x[home], self.pos_y[home]);
+        let route = self.best_wormhole_route(e, fx, fy, hx, hy);
+        let fl = &mut self.fleets[f_idx];
+        fl.target = home;
+        fl.used_wh = false;
+        fl.wh_route = route;
+        if route >= 0 {
+            let wh = self.wormholes[(route / 2) as usize];
+            let (ex, ey) = if route % 2 == 0 {
+                (wh.x1, wh.y1)
+            } else {
+                (wh.x2, wh.y2)
+            };
+            fl.steer_x = ex;
+            fl.steer_y = ey;
+        } else {
+            fl.steer_x = hx;
+            fl.steer_y = hy;
+        }
     }
 
     /// Performs a spatial scanner sweep around `(cx, cy)` for empire `e` using `self.planet_grid` (and sorted neighbor fast-path when untruncated) and `self.wh_grid`.
