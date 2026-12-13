@@ -272,6 +272,37 @@ fn fbm5(p0: vec2<f32>) -> f32 {
   return v;
 }
 
+fn fbm3(p0: vec2<f32>) -> f32 {
+  var p = p0;
+  var v = 0.0;
+  var a = 0.54;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i: u32 = 0u; i < 3u; i = i + 1u) {
+    v = v + a * snoise2(p);
+    p = rot * p * 2.07 + vec2<f32>(-4.7, 6.1);
+    a = a * 0.5;
+  }
+  return v;
+}
+
+// Ridged multifractal noise for sharp silky ionization fronts & wispy nebula veils
+fn ridgedFbm3(p0: vec2<f32>) -> f32 {
+  var p = p0;
+  var sum = 0.0;
+  var amp = 0.56;
+  var weight = 1.0;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i: u32 = 0u; i < 3u; i = i + 1u) {
+    let n = 1.0 - abs(snoise2(p) * 2.0 - 1.0);
+    let r = n * n * weight;
+    weight = clamp(r * 1.65, 0.2, 1.0);
+    sum = sum + r * amp;
+    p = rot * p * 2.12 + vec2<f32>(11.3, -8.7);
+    amp = amp * 0.5;
+  }
+  return clamp(sum, 0.0, 1.0);
+}
+
 @fragment
 fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   // Convert DPR-independent CSS pixel coordinate to normalized world-space UV
@@ -364,12 +395,71 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   let wispMask = smoothstep(0.18, 0.86, fbmMain * 0.72 + fbmFine * 0.28);
   let h2Field = snoise2(pIso * 16.5 + q * 2.2 + seedOff * 0.8);
   let h2Detail = snoise2(pIso * 34.0 - q * 1.5);
-  let h2Knots = smoothstep(0.68, 0.90, h2Field) * smoothstep(0.45, 0.85, h2Detail) * smoothstep(0.18, 0.75, tightArm);
+  let h2KnotsMacro = smoothstep(0.68, 0.90, h2Field) * smoothstep(0.45, 0.85, h2Detail) * smoothstep(0.18, 0.75, tightArm);
 
   // Smoothly dim unresolved-star continuum & bright core as camera zooms in
   // (macro view = luminous Hubble glow; zoomed-in view = dark deep space for crisp stars & fleets)
   let zoomNebulaDim = mix(1.0, 0.22, smoothstep(1.6, 8.0, cam.zoom));
   let zoomCoreDim = mix(1.0, 0.08, smoothstep(1.4, 5.5, cam.zoom));
+
+  // Multi-octave 2-stage domain-warped fBm + ridged filaments activated smoothly on zoom
+  // Uniform branch on cam.zoom => zero GPU divergence and zero cost in macro view!
+  let detailFade = smoothstep(1.4, 3.8, cam.zoom);
+  var h2Filaments = vec3<f32>(0.0);
+  var armSilkVeil = vec3<f32>(0.0);
+  var microDustCarve = 0.0;
+  var h2MacroFade = 1.0;
+
+  if (detailFade > 0.004) {
+    // Stage 1 & 2 domain warp (Inigo Quilez q -> w1 -> w2) for turbulent silky gas curtains
+    let w1 = vec2<f32>(
+      fbm3(pIso * 17.0 + q * 2.5 + seedOff * 0.9),
+      fbm3(pIso * 17.0 + q * 2.5 + seedOff * 0.9 + vec2<f32>(3.7, -6.4)),
+    );
+    let w2 = vec2<f32>(
+      fbm3(pIso * 31.0 + w1 * 2.9 - q * 1.1 + vec2<f32>(1.9, 4.3)),
+      fbm3(pIso * 31.0 + w1 * 2.9 - q * 1.1 + vec2<f32>(-5.2, 2.8)),
+    );
+
+    let ridgeMain = ridgedFbm3(pIso * 26.0 + w2 * 2.35 + seedOff * 0.4);
+    let veilBody = fbm3(pIso * 22.0 + w2 * 2.0 - w1 * 0.9);
+    var fineStrands = ridgeMain;
+
+    // Extra ultra-fine silky octave only at deep zoom (uniform branch)
+    let microFade = smoothstep(5.0, 14.0, cam.zoom);
+    if (microFade > 0.004) {
+      let microRidge = ridgedFbm3(pIso * 88.0 + w2 * 3.4 - w1 * 1.3);
+      fineStrands = mix(fineStrands, fineStrands * 0.62 + microRidge * 0.52, microFade);
+    }
+
+    // Dissolve macro H-II blobs into shredded, multi-spectral Orion/Carina-style ionization veils
+    let h2Zone = smoothstep(0.56, 0.86, h2Field + (w1.x - 0.5) * 0.16) * smoothstep(0.12, 0.68, tightArm);
+    let silkRibbons = pow(clamp(fineStrands, 0.0, 1.0), 1.65) * smoothstep(0.24, 0.84, veilBody);
+    let hotCrests = pow(clamp(fineStrands, 0.0, 1.0), 3.4) * smoothstep(0.38, 0.90, w2.y);
+
+    // Physical emission palette: H-alpha crimson veils + O-III cyan-teal cores + S-II golden ionization rims
+    let oiiiCol = vec3<f32>(0.16, 0.66, 0.84);
+    let siiRimCol = vec3<f32>(0.90, 0.56, 0.28);
+    let oiiiMix = smoothstep(0.42, 0.78, w2.x) * smoothstep(0.25, 0.85, tightArm);
+    let baseEmit = mix(h2Col, oiiiCol, oiiiMix * 0.58);
+    let h2Emission = baseEmit * silkRibbons * 0.82 + mix(oiiiCol, siiRimCol, smoothstep(0.35, 0.80, w1.y)) * hotCrests * 0.52;
+
+    // Keep brightness controlled for crisp readability of stars, fleets & scanner overlays
+    let zoomFilAtten = mix(1.0, 0.72, smoothstep(6.0, 22.0, cam.zoom));
+    h2Filaments = h2Emission * h2Zone * max(0.18, h2Weight * 1.45) * detailFade * zoomFilAtten;
+
+    // Faint cold reflection wisps along spiral arms outside H-II knots
+    let armRibbon = pow(clamp(fineStrands, 0.0, 1.0), 2.1) * smoothstep(0.32, 0.85, veilBody);
+    armSilkVeil = mix(armColA, armColB, w1.x) * armRibbon * tightArm * 0.24 * detailFade * zoomFilAtten;
+
+    // Shredded dark molecular dust tendrils (Bok globules / pillars) carving depth through bright gas
+    let darkRidge = 1.0 - abs(snoise2(pIso * 38.0 + w2 * 2.6 + vec2<f32>(6.1, -3.4)) * 2.0 - 1.0);
+    let darkPillar = pow(clamp(darkRidge, 0.0, 1.0), 2.8) * smoothstep(0.30, 0.82, 1.0 - veilBody);
+    microDustCarve = darkPillar * smoothstep(0.10, 0.65, tightArm * 0.75 + broadHalo * 0.25) * detailFade;
+
+    // Smoothly replace macro blob with filamentary structure as zoom increases
+    h2MacroFade = 1.0 - detailFade * 0.85;
+  }
 
   // For Elliptical galaxies (shape == 4): add a sharp de Vaucouleurs cuspy luminous nucleus
   var ellipNucleus = vec3<f32>(0.0);
@@ -395,7 +485,9 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   }
 
   let rawNebula = (armHue * (broadHalo * 0.24 + tightArm * wispMask * 0.30)
-                 + h2Col * h2Knots * h2Weight) * zoomNebulaDim
+                 + h2Col * h2KnotsMacro * h2Weight * h2MacroFade) * zoomNebulaDim
+                 + h2Filaments
+                 + armSilkVeil
                  + spiralContinuum
                  + coreCol * coreBulge * coreWeight * 0.68 * (0.68 + 0.32 * fbmMain) * zoomCoreDim
                  + spiralCore
@@ -414,6 +506,9 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   let dustStrength = select(0.34, 0.58 * (0.45 + 0.55 * dustBand), shape == 0u);
   let dustCol = select(vec3<f32>(0.032, 0.022, 0.018), vec3<f32>(0.11, 0.042, 0.024), shape == 0u);
   col = mix(col, dustCol, clamp(dustMask * dustStrength, 0.0, 0.72));
+  if (microDustCarve > 0.002) {
+    col = mix(col, vec3<f32>(0.016, 0.014, 0.022), clamp(microDustCarve * 0.68, 0.0, 0.65));
+  }
 
   // Subtle screen-space vignette so edges feel deep and focused
   let uvCenter = in.uv - vec2<f32>(0.5);
