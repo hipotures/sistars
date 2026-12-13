@@ -66,6 +66,21 @@ interface OrbitingBeltEntry {
   focusAngle: number;
 }
 
+interface OrbitingLoneAsteroidEntry {
+  index: number;
+  label: string;
+  pivot: THREE.Group;
+  mesh: THREE.Mesh;
+  orbitRadius: number;
+  eccentricity: number;
+  inclination: number;
+  ascendingNode: number;
+  baseAngle: number;
+  angularSpeed: number;
+  tumbleX: number;
+  tumbleY: number;
+}
+
 interface OrbitingShipEntry {
   fleet: FleetView;
   group: THREE.Group;
@@ -531,6 +546,8 @@ export class SystemOrreryRenderer {
   private starLight2: THREE.PointLight | null = null;
   private planets: OrbitingPlanetEntry[] = [];
   private belts: OrbitingBeltEntry[] = [];
+  private loneAsteroids: OrbitingLoneAsteroidEntry[] = [];
+  private focusedLoneIdx: number | null = null;
   private ships: OrbitingShipEntry[] = [];
   private stargatePortalMat: THREE.ShaderMaterial | null = null;
   private stargateRingGroup: THREE.Group | null = null;
@@ -538,7 +555,7 @@ export class SystemOrreryRenderer {
   private ecmDomeMat: THREE.ShaderMaterial | null = null;
   private pickables: {
     mesh: THREE.Object3D;
-    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt';
+    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt' | 'loneAsteroid';
     index: number;
     moonIndex?: number;
     label: string;
@@ -685,6 +702,8 @@ export class SystemOrreryRenderer {
             this.focusOn('star2');
           } else if (hit.kind === 'moon') {
             this.focusOn({ bodyIdx: hit.index, moonIdx: hit.moonIndex ?? 0 });
+          } else if (hit.kind === 'loneAsteroid') {
+            this.focusOnLoneAsteroid(hit.index);
           } else if (hit.kind === 'belt') {
             const belt = this.belts.find((b) => b.bodyIndex === hit.index);
             if (belt && hit.hitPoint) {
@@ -707,6 +726,8 @@ export class SystemOrreryRenderer {
       }
       if (hit.kind === 'fleet') {
         this.callbacks.onInspectFleet?.(hit.index);
+      } else if (hit.kind === 'loneAsteroid') {
+        this.focusOnLoneAsteroid(hit.index);
       } else if (hit.kind === 'star' || hit.kind === 'star2') {
         this.callbacks.onInspectBody(hit.kind);
       } else if (hit.kind === 'moon') {
@@ -733,7 +754,13 @@ export class SystemOrreryRenderer {
                 p.body.bodyType === 'Comet',
             ));
         const minDist =
-          this.focusTarget === 'overview' ? 8 : isMoon || isBeltOrComet ? 0.85 : 2.1;
+          this.focusedLoneIdx !== null
+            ? 0.65
+            : this.focusTarget === 'overview'
+              ? 8
+              : isMoon || isBeltOrComet
+                ? 0.85
+                : 2.1;
         this.targetDist = Math.max(minDist, Math.min(95, this.targetDist * factor));
       },
       { passive: false },
@@ -744,7 +771,7 @@ export class SystemOrreryRenderer {
     clientX: number,
     clientY: number,
   ): {
-    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt';
+    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt' | 'loneAsteroid';
     index: number;
     moonIndex?: number;
     label: string;
@@ -816,6 +843,7 @@ export class SystemOrreryRenderer {
   }
 
   public focusOn(target: OrreryFocusTarget): void {
+    this.focusedLoneIdx = null;
     this.focusTarget = target;
     if (target === 'overview') {
       this.targetDist = 42;
@@ -879,6 +907,16 @@ export class SystemOrreryRenderer {
     this.focusOn({ bodyIdx: this.sys.primaryIndex, moonIdx: null });
   }
 
+  private focusOnLoneAsteroid(idx: number): void {
+    const ast = this.loneAsteroids[idx];
+    if (!ast) return;
+    this.focusTarget = 'overview';
+    this.focusedLoneIdx = idx;
+    this.targetDist = 1.45;
+    this.targetPitch = 0.24;
+    this.callbacks.onFocusChange?.(ast.label, 'overview');
+  }
+
   public togglePaused(): boolean {
     this.paused = !this.paused;
     return this.paused;
@@ -924,6 +962,8 @@ export class SystemOrreryRenderer {
     this.starShaderMats = [];
     this.planets = [];
     this.belts = [];
+    this.loneAsteroids = [];
+    this.focusedLoneIdx = null;
     this.ships = [];
     this.pickables = [];
     this.starGroup = null;
@@ -1992,6 +2032,115 @@ export class SystemOrreryRenderer {
         moons: moonEntries,
       });
     });
+
+    // 4. Subtle lone/rogue minor asteroids outside the main belts (4–6 per system, no orbit lines)
+    const maxSysR = Math.max(22, ...resolvedOrbitR.values());
+    this.buildLoneAsteroids(sys, maxSysR);
+  }
+
+  private buildLoneAsteroids(sys: StarSystemView, maxOrbitR: number): void {
+    const rand = seededRand((sys.systemSeed ^ 0x5f3759df) >>> 0);
+    const count = 4 + (Math.abs(sys.systemSeed) % 3); // 4–6 tasteful lone asteroids
+
+    for (let i = 0; i < count; i++) {
+      // Pick an orbital radius that stays clear of the host star and existing belts
+      let orbitR = 5.2 + rand() * Math.max(12, maxOrbitR - 6.5);
+      for (let tries = 0; tries < 8; tries++) {
+        const collidesBelt = this.belts.some(
+          (b) => Math.abs(orbitR - b.orbitRadius) < b.halfWidth + 1.15,
+        );
+        if (!collidesBelt) break;
+        orbitR = 5.2 + rand() * Math.max(12, maxOrbitR - 6.5);
+      }
+
+      const radius = 0.095 + rand() * 0.07;
+      const isOuter = orbitR > 18;
+      const isInner = orbitR < 9.5;
+      const geo = this.trackGeo(new THREE.IcosahedronGeometry(radius, 2));
+      const posAttr = geo.attributes.position;
+      const colors = new Float32Array(posAttr.count * 3);
+      const seedA = rand() * 50;
+
+      for (let vi = 0; vi < posAttr.count; vi++) {
+        const vx = posAttr.getX(vi);
+        const vy = posAttr.getY(vi);
+        const vz = posAttr.getZ(vi);
+        const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+        const nx = vx / len;
+        const ny = vy / len;
+        const nz = vz / len;
+        const lump =
+          0.86 +
+          0.22 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
+          0.09 * Math.sin(nx * 7.8 - nz * 6.9 + seedA * 0.4);
+        posAttr.setXYZ(vi, vx * lump * 1.24, vy * lump * 0.80, vz * lump * 0.96);
+
+        const shade = 0.72 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
+        if (isOuter) {
+          // Centaur: icy-rocky with subtle tholin tint
+          colors[vi * 3] = 0.56 * shade;
+          colors[vi * 3 + 1] = 0.68 * shade;
+          colors[vi * 3 + 2] = 0.80 * shade;
+        } else if (isInner) {
+          // Near-star silicate / dark carbonaceous
+          colors[vi * 3] = 0.58 * shade;
+          colors[vi * 3 + 1] = 0.50 * shade;
+          colors[vi * 3 + 2] = 0.42 * shade;
+        } else {
+          // Mid-system metallic / rocky
+          colors[vi * 3] = 0.52 * shade;
+          colors[vi * 3 + 1] = 0.50 * shade;
+          colors[vi * 3 + 2] = 0.48 * shade;
+        }
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+
+      const mat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: isOuter ? 0.74 : 0.88,
+          metalness: isOuter ? 0.06 : 0.16,
+        }),
+      );
+      const pivot = new THREE.Group();
+      const mesh = new THREE.Mesh(geo, mat);
+      pivot.add(mesh);
+
+      const hitMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(0.55, 10, 10)),
+        this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+      );
+      pivot.add(hitMesh);
+      this.systemRoot.add(pivot);
+
+      const code = 100 + Math.floor(rand() * 890);
+      const letter = String.fromCharCode(65 + i);
+      const kindName = isOuter ? 'Centaur' : isInner ? 'Inner Minor' : 'Rogue Asteroid';
+      const label = `Minor Body ${code}-${letter} · ${kindName}`;
+
+      this.pickables.push({
+        mesh: hitMesh,
+        kind: 'loneAsteroid',
+        index: i,
+        label,
+      });
+
+      this.loneAsteroids.push({
+        index: i,
+        label,
+        pivot,
+        mesh,
+        orbitRadius: orbitR,
+        eccentricity: 0.06 + rand() * 0.20,
+        inclination: (rand() > 0.5 ? 1 : -1) * (0.12 + rand() * 0.22),
+        ascendingNode: rand() * Math.PI * 2,
+        baseAngle: rand() * Math.PI * 2,
+        angularSpeed: 0.9 / Math.pow(Math.max(2.5, orbitR * 0.35), 1.15),
+        tumbleX: (rand() - 0.5) * 0.9,
+        tumbleY: 0.4 + rand() * 0.8,
+      });
+    }
   }
 
   private readonly tick = (now: number): void => {
@@ -2044,6 +2193,22 @@ export class SystemOrreryRenderer {
     // 2. Rotate asteroid & Kuiper belts prograde (matching planet orbital direction)
     for (const b of this.belts) {
       b.group.rotation.y = -t * b.speed;
+    }
+
+    // 2b. Orbit & tumble lone/rogue minor asteroids
+    for (const a of this.loneAsteroids) {
+      const ang = a.baseAngle + t * a.angularSpeed * 0.45;
+      const bSemi = a.orbitRadius * Math.sqrt(Math.max(0.1, 1 - a.eccentricity * a.eccentricity));
+      const cOff = a.orbitRadius * a.eccentricity;
+      const lx = Math.cos(ang) * a.orbitRadius - cOff;
+      const lz = Math.sin(ang) * bSemi;
+      const y = lz * Math.sin(a.inclination);
+      const z = lz * Math.cos(a.inclination);
+      const cosN = Math.cos(a.ascendingNode);
+      const sinN = Math.sin(a.ascendingNode);
+      a.pivot.position.set(lx * cosN - z * sinN, y, lx * sinN + z * cosN);
+      a.mesh.rotation.x = t * a.tumbleX;
+      a.mesh.rotation.y = t * a.tumbleY;
     }
 
     // 3. Update planets, moons & comet tails
@@ -2121,7 +2286,9 @@ export class SystemOrreryRenderer {
     }
 
     // 5. Smooth camera fly-to & orbital tracking
-    if (this.focusTarget === 'overview') {
+    if (this.focusedLoneIdx !== null && this.loneAsteroids[this.focusedLoneIdx]) {
+      this.desiredFocusPos.copy(this.loneAsteroids[this.focusedLoneIdx].pivot.position);
+    } else if (this.focusTarget === 'overview') {
       this.desiredFocusPos.set(0, 0, 0);
     } else if (this.focusTarget === 'star' && this.star1Pivot) {
       this.desiredFocusPos.copy(this.star1Pivot.position);
