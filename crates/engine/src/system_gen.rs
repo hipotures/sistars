@@ -71,7 +71,11 @@ impl SysRng {
 }
 
 /// Derive physically consistent `(grav_g, temp_k, rad_mr)` from `base_hab`, `terra_bonus`, and RNG.
-fn derive_primary_env(base_hab: f32, terra_bonus: f32, rng: &mut SysRng) -> (f32, f32, f32) {
+fn derive_primary_env(
+    base_hab: f32,
+    terra_bonus: f32,
+    rng: &mut SysRng,
+) -> (f32, f32, f32, f32, f32) {
     let h = base_hab.clamp(0.05, 1.0);
     let hostility = 1.0 - h; // 0.0 = Earth-like, 0.95 = extreme
 
@@ -107,6 +111,9 @@ fn derive_primary_env(base_hab: f32, terra_bonus: f32, rng: &mut SysRng) -> (f32
     };
     let mut rad_mr = (32.0 + rad_delta).clamp(4.0, 98.0);
 
+    let base_temp_k = temp_k;
+    let base_rad_mr = rad_mr;
+
     // Live terraforming shifts temperature, gravity & radiation toward temperate Earth-like norms
     let t = terra_bonus.clamp(0.0, 0.75);
     if t > 0.0 {
@@ -116,7 +123,29 @@ fn derive_primary_env(base_hab: f32, terra_bonus: f32, rng: &mut SysRng) -> (f32
         rad_mr = rad_mr + (28.0 - rad_mr) * (blend * 0.65);
     }
 
-    (grav_g, temp_k, rad_mr)
+    (grav_g, temp_k, rad_mr, base_temp_k, base_rad_mr)
+}
+
+/// Fast zero-allocation classification of a system's primary host star kind,
+/// guaranteed to match `generate_star_system` regardless of terraforming state.
+pub fn classify_primary_star_kind(map_seed: u32, planet_id: usize, base_hab: f32) -> StarKind {
+    let (mut rng, _) = SysRng::from_seed(map_seed, planet_id);
+    let (_, _, _, base_temp_k, base_rad_mr) = derive_primary_env(base_hab, 0.0, &mut rng);
+    let _seed = rng.next_u32();
+    let exotic_roll = rng.next_f32();
+    if (base_rad_mr > 82.0 && exotic_roll < 0.04) || exotic_roll < 0.006 {
+        StarKind::BlackHole
+    } else if (base_rad_mr > 76.0 && exotic_roll < 0.09) || exotic_roll < 0.018 {
+        StarKind::Pulsar
+    } else if (base_rad_mr > 56.0 && base_temp_k < 360.0 && exotic_roll < 0.24)
+        || exotic_roll < 0.052
+    {
+        StarKind::WhiteDwarf
+    } else if base_temp_k < 175.0 && exotic_roll < 0.34 {
+        StarKind::BrownDwarf
+    } else {
+        StarKind::MainSequence
+    }
 }
 
 /// Generate a host star consistent with the primary world's radiation and temperature,
@@ -632,9 +661,9 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
     let (mut rng, system_seed) = SysRng::from_seed(input.map_seed, input.planet_id);
 
     // 1. Derive primary world's astrophysical environment & matching host star (+ optional binary companion)
-    let (grav_g, primary_temp_k, rad_mr) =
+    let (grav_g, primary_temp_k, rad_mr, base_temp_k, base_rad_mr) =
         derive_primary_env(input.base_hab, input.terra_bonus, &mut rng);
-    let star = generate_star(primary_temp_k, rad_mr, &mut rng);
+    let star = generate_star(base_temp_k, base_rad_mr, &mut rng);
     let companion_star = generate_companion_star(&star, &mut rng);
 
     // Equilibrium orbital radius for the primary world: T_eq ~ 278 * L^0.25 / sqrt(a)

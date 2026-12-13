@@ -2674,36 +2674,60 @@ export class WebGpuGalaxyBackend {
     const minSpacing = 140.0;
     const minSpacingSq = minSpacing * minSpacing;
 
+    // Collect real astrophysically consistent host stars from engine flags:
+    // bit 3 (8) = WhiteDwarf (true host of Planetary Nebulae)
+    // bit 4 (16) = Pulsar / Neutron Star (true core of Supernova Remnants)
+    const whiteDwarfs: number[] = [];
+    const pulsars: number[] = [];
+    for (let i = 0; i < planetCount; i++) {
+      const fl = Math.round(planetsBuf[i * 7 + 5]);
+      if ((fl & 8) !== 0) whiteDwarfs.push(i);
+      else if ((fl & 16) !== 0) pulsars.push(i);
+    }
+
     const placedX: number[] = [];
     const placedY: number[] = [];
     const out = new Float32Array(targetCount * 8);
     let count = 0;
-    const maxAttempts = targetCount * 14;
+    const maxAttempts = targetCount * 16;
 
     for (let attempt = 0; attempt < maxAttempts && count < targetCount; attempt++) {
-      const idx = Math.floor(rand() * planetCount);
-      const baseX = planetsBuf[idx * 7];
-      const baseY = planetsBuf[idx * 7 + 1];
-
-      // ~40% disrupted supernova remnants (NO central star — offset into open arm space, 55-115 ly diameter like Veil Nebula)
-      // ~60% planetary nebulae (Ring/Helix, Bipolar/Dumbbell, Cat's Eye) with central white dwarf (10-22 ly diameter)
-      const isDisrupted = rand() < 0.40;
-      let wx = baseX;
-      let wy = baseY;
+      const roll = rand();
+      let wx = 0;
+      let wy = 0;
       let kind = 0;
       let hasCore = 1.0;
+      let radiusWorld = 8.0;
 
-      if (isDisrupted) {
-        kind = 3;
-        hasCore = 0.0;
-        const shiftAng = rand() * Math.PI * 2;
-        const shiftDist = 35.0 + rand() * 55.0;
-        wx = Math.max(worldW * 0.05, Math.min(worldW * 0.95, baseX + Math.cos(shiftAng) * shiftDist));
-        wy = Math.max(worldH * 0.05, Math.min(worldH * 0.95, baseY + Math.sin(shiftAng) * shiftDist));
-      } else {
+      if (roll < 0.55 && whiteDwarfs.length > 0) {
+        // True Planetary Nebula anchored ONLY on an actual White Dwarf (DA2..DA7)
+        const idx = whiteDwarfs[Math.floor(rand() * whiteDwarfs.length)];
+        wx = planetsBuf[idx * 7];
+        wy = planetsBuf[idx * 7 + 1];
         const kRoll = rand();
         kind = kRoll < 0.44 ? 0 : kRoll < 0.76 ? 1 : 2;
         hasCore = 1.0;
+        radiusWorld = 5.0 + rand() * 6.0; // 10..22 ly diameter
+      } else if (roll < 0.72 && pulsars.length > 0) {
+        // Core-collapse Supernova Remnant anchored ONLY on an actual Pulsar (PSR-xxx)
+        const idx = pulsars[Math.floor(rand() * pulsars.length)];
+        wx = planetsBuf[idx * 7];
+        wy = planetsBuf[idx * 7 + 1];
+        kind = 3;
+        hasCore = 1.0;
+        radiusWorld = 24.0 + rand() * 26.0; // 48..100 ly diameter
+      } else {
+        // Disrupted Supernova Remnant (Type Ia / blown-out shell — NO central star!)
+        const idx = Math.floor(rand() * planetCount);
+        const baseX = planetsBuf[idx * 7];
+        const baseY = planetsBuf[idx * 7 + 1];
+        const shiftAng = rand() * Math.PI * 2;
+        const shiftDist = 34.0 + rand() * 52.0;
+        wx = Math.max(worldW * 0.05, Math.min(worldW * 0.95, baseX + Math.cos(shiftAng) * shiftDist));
+        wy = Math.max(worldH * 0.05, Math.min(worldH * 0.95, baseY + Math.sin(shiftAng) * shiftDist));
+        kind = 3;
+        hasCore = 0.0;
+        radiusWorld = 28.0 + rand() * 30.0; // 56..116 ly diameter (Veil Nebula scale)
       }
 
       let tooClose = false;
@@ -2717,10 +2741,6 @@ export class WebGpuGalaxyBackend {
       }
       if (tooClose) continue;
 
-      // Real light-year radii (world coordinates are in ly):
-      // - Planetary nebulae: 5..11 ly radius (compact deep-zoom jewels)
-      // - Supernova remnants: 28..58 ly radius (Veil Nebula / Cygnus Loop scale)
-      const radiusWorld = isDisrupted ? 28.0 + rand() * 30.0 : 5.0 + rand() * 6.0;
       const o = count * 8;
       out[o] = wx;
       out[o + 1] = wy;

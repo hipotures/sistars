@@ -7,7 +7,7 @@ use crate::galaxy::{generate_galaxy, GalaxyShape, GalaxySize};
 use crate::governor::{
     run_empire_governor, sector_for_xy, EmpireView, GovernorAction, OwnPlanetState, VisibleWormhole,
 };
-use crate::system_gen::{generate_star_system, PrimaryWorldInput};
+use crate::system_gen::{classify_primary_star_kind, generate_star_system, PrimaryWorldInput};
 use crate::tech::{
     classic_races, starting_tech_for_traits, EmpireTechCache, HullSpec, LRT_ARM, LRT_BET, LRT_CE,
     LRT_GR, LRT_IFE, LRT_ISB, LRT_LSP, LRT_MA, LRT_OBRM, LRT_RS, LRT_TT, LRT_UR,
@@ -20,7 +20,8 @@ use crate::types::{
     HudEvent, HudSnapshot, InboundSalvageFleetView, JumpFx, KnownEmpireSummary, LiveAuditor,
     NamedMinerals, NamedTechLevels, OwnFleetsByClass, OwnFleetsSummary, OwnHubBrief,
     OwnSectorFleetBrief, PendingHubOrderBrief, PlanetIntel, PlanetView, RaceDef, ReportsSnapshot,
-    SandboxPlanet, SectorMode, SectorSummary, SimAnomaly, SimEvent, SimSnapshot, StarSystemView,
+    SandboxPlanet, SectorMode, SectorSummary, SimAnomaly, SimEvent, SimSnapshot, StarKind,
+    StarSystemView,
     StepProfile, StrategicCommand, VictoryConfig, VictoryGoalView, VisibleDebrisBrief, Wormhole,
     WreckEntry, INTEL_FLAG_EXPLORED, INTEL_FLAG_HAS_STARGATE, INTEL_FLAG_PEN_SCANNED,
 };
@@ -456,6 +457,8 @@ pub struct Simulation {
     pub planet_render_buf: Vec<f32>,
     pub fleet_render_buf: Vec<f32>,
     pub debris_render_buf: Vec<f32>,
+    /// Cached primary host star remnant class per planet (0=normal, 1=WhiteDwarf, 2=Pulsar)
+    pub star_remnant: Vec<u8>,
 
     // Dynamic world entities
     pub fleets: Vec<Fleet>,
@@ -578,6 +581,7 @@ impl Simulation {
             planet_render_buf: Vec::new(),
             fleet_render_buf: Vec::new(),
             debris_render_buf: Vec::new(),
+            star_remnant: Vec::new(),
             fleets: Vec::new(),
             wormholes: Vec::new(),
             debris_fields: Vec::new(),
@@ -1277,6 +1281,18 @@ impl Simulation {
             self.empires[fe].last_stats.factories = fe_fac;
             self.empires[fe].last_stats.res = fe_fac * 1.15;
             self.empires[fe].res_total = fe_fac * 1.15;
+        }
+
+        // Precompute primary star remnant flags (WhiteDwarf / Pulsar) for consistent planetary nebulae & SNR
+        self.star_remnant.clear();
+        self.star_remnant.reserve(n);
+        for i in 0..n {
+            let code = match classify_primary_star_kind(self.current_map_seed, i + 1, self.hab[i]) {
+                StarKind::WhiteDwarf => 1u8,
+                StarKind::Pulsar => 2u8,
+                _ => 0u8,
+            };
+            self.star_remnant.push(code);
         }
 
         self.fleets.clear();
@@ -6301,13 +6317,16 @@ impl Simulation {
         for i in 0..n {
             let b = i * 3;
             let crust_sum = self.min_crust[b] + self.min_crust[b + 1] + self.min_crust[b + 2];
+            let remnant = self.star_remnant.get(i).copied().unwrap_or(0);
             let p_flags = (if self.has_gate[i] != 0 { 1 } else { 0 })
                 | (if self.planet_has_ecm_jammer(i) { 2 } else { 0 })
                 | (if self.orbit_count.get(i).copied().unwrap_or(0) > 0 {
                     4
                 } else {
                     0
-                });
+                })
+                | (if remnant == 1 { 8 } else { 0 })
+                | (if remnant == 2 { 16 } else { 0 });
             self.planet_render_buf.push(self.pos_x[i]);
             self.planet_render_buf.push(self.pos_y[i]);
             self.planet_render_buf.push(self.owner[i] as f32);
