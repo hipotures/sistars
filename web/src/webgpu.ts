@@ -426,29 +426,40 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
 
     // Feathery cloud density inside localized H-II pockets (breaks smooth blobs into fluffy tattered clouds)
     let h2Pocket = smoothstep(0.62, 0.89, h2Field + (cloudBroad - 0.5) * 0.22) * smoothstep(0.16, 0.72, tightArm);
+    let h2OuterHalo = smoothstep(0.46, 0.82, h2Field + (cloudBroad - 0.5) * 0.26) * smoothstep(0.12, 0.68, tightArm);
     let billow = smoothstep(0.34, 0.78, cloudBroad * 0.58 + cloudFine * 0.42);
     let softVeil = h2Pocket * billow;
-    let denseHeart = smoothstep(0.42, 0.88, softVeil) * smoothstep(0.45, 0.82, cloudFine);
 
-    // M42 Orion-inspired layered emission: dusty amber-rust outer rim -> crimson H-alpha veil -> cool blue-white core
-    let outerRust = vec3<f32>(0.54, 0.24, 0.16);
-    let innerCore = vec3<f32>(0.42, 0.68, 0.94);
-    let rimLayer = smoothstep(0.06, 0.48, softVeil) * (1.0 - smoothstep(0.45, 0.85, softVeil));
-    let midLayer = smoothstep(0.18, 0.76, softVeil);
-    let nebulaCloudCol = outerRust * rimLayer * 0.45
-                       + h2Col * midLayer * 0.62
-                       + innerCore * denseHeart * 0.82;
+    // Internal 3D-like cloud sculpting & luminous core depth
+    let cloudRelief = smoothstep(0.28, 0.84, cloudFine);
+    let denseHeart = smoothstep(0.38, 0.86, softVeil) * smoothstep(0.40, 0.82, cloudFine);
+    let brightPin = pow(clamp(denseHeart, 0.0, 1.0), 2.1);
+
+    // Subtle regional spectral variety across the galaxy (Orion crimson/blue, Carina amber/rose, M78 reflection blue)
+    let nebTint = snoise2(pIso * 5.2 + seedOff * 1.4);
+    let warmRust = vec3<f32>(0.68, 0.30, 0.16);
+    let midEmit = mix(h2Col, vec3<f32>(0.82, 0.38, 0.26), smoothstep(0.55, 0.88, nebTint) * 0.48);
+    let innerCore = mix(vec3<f32>(0.44, 0.72, 0.98), vec3<f32>(0.76, 0.88, 1.0), brightPin * 0.65);
+
+    let outerDustGlow = h2OuterHalo * smoothstep(0.30, 0.80, cloudBroad) * (1.0 - smoothstep(0.35, 0.78, softVeil));
+    let midLayer = smoothstep(0.14, 0.74, softVeil) * (0.55 + 0.65 * cloudRelief);
+    let nebulaCloudCol = warmRust * outerDustGlow * 0.34
+                       + midEmit * midLayer * 0.72
+                       + innerCore * (denseHeart * 0.78 + brightPin * 0.58);
 
     // Subtle controlled brightness so stars, fleets & scanners stay crystal clear
-    let zoomCloudAtten = mix(1.0, 0.78, smoothstep(6.0, 22.0, cam.zoom));
-    h2Filaments = nebulaCloudCol * max(0.22, h2Weight * 1.45) * detailFade * zoomCloudAtten;
+    let zoomCloudAtten = mix(1.0, 0.84, smoothstep(6.0, 22.0, cam.zoom));
+    h2Filaments = nebulaCloudCol * max(0.24, h2Weight * 1.55) * detailFade * zoomCloudAtten;
 
-    // Feathery, clumpy dark molecular dust clouds (like Milky Way / Andromeda dark dust lanes)
+    // Feathery, clumpy dark molecular dust clouds + subtle warm amber-brown rim around dense dust
     let dustClumpNoise = fbm6(pIso * 22.0 + mildWarp * 0.75 + vec2<f32>(6.3, -4.1));
     let dustMicroNoise = fbm3(pIso * 54.0 - mildWarp * 0.5 + vec2<f32>(-7.2, 3.8));
-    let dustPatch = smoothstep(0.56, 0.82, dustClumpNoise * 0.72 + dustMicroNoise * 0.28);
+    let dustVal = dustClumpNoise * 0.72 + dustMicroNoise * 0.28;
+    let dustPatch = smoothstep(0.56, 0.82, dustVal);
+    let dustWarmRim = smoothstep(0.42, 0.60, dustVal) * (1.0 - dustPatch);
     let dustArmEnv = smoothstep(0.18, 0.72, tightArm) * smoothstep(0.44, 0.80, fbmMain);
     microDustCarve = dustPatch * dustArmEnv * detailFade;
+    h2Filaments = h2Filaments + vec3<f32>(0.24, 0.11, 0.05) * dustWarmRim * dustArmEnv * detailFade * 0.55;
 
     // Smoothly dissolve macro H-II blob into the detailed feathered cloud
     h2MacroFade = 1.0 - detailFade * 0.88;
