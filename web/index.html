@@ -935,13 +935,13 @@
 
       <div class="sys-detail-split sys-detail-split-wide">
         <div class="sys-preview-box sys-preview-box-tall" id="sysPreviewBox">
+          <span id="sysSelectedLabel" class="preview-overlay-label">System #1 III</span>
+          <div class="preview-expanded-actions">
+            <button type="button" class="insp-close" id="btnCloseSysExpand" title="Exit expanded view (Esc)">✕</button>
+          </div>
           <canvas id="sysPreviewCanvas" class="sys-preview-canvas"></canvas>
-          <div class="sys-preview-bar">
-            <span id="sysSelectedLabel" style="font-size:0.74rem; font-weight:700;">System #1 III</span>
-            <div style="display:flex; gap:5px; align-items:center;">
-              <button class="hud-btn" id="btnExportPlanetPng" title="Export equirectangular surface texture">⬇ Export PNG</button>
-              <button class="hud-btn" id="btnToggleSysExpand" style="padding:3px 7px;font-size:0.65rem;" title="Expand / collapse full 3D planet view">⛶ Expand</button>
-            </div>
+          <div class="sys-preview-bar" style="justify-content:flex-end;">
+            <button class="hud-btn" id="btnToggleSysExpand" style="padding:3px 7px;font-size:0.65rem;" title="Expand full 3D view">⛶ Expand</button>
           </div>
         </div>
         <div class="sys-stats-pane">
@@ -1017,12 +1017,16 @@
 
     <div class="sys-detail-split">
       <div class="sys-preview-box" id="fleetPreviewBox">
+        <span id="fleetExpandedLabel" class="preview-overlay-label preview-overlay-expanded-only">Fleet F#1</span>
+        <div class="preview-expanded-actions">
+          <button type="button" class="insp-close" id="btnCloseFleetExpand" title="Exit expanded view (Esc)">✕</button>
+        </div>
         <canvas id="fleetPreviewCanvas" class="fleet-preview-canvas"></canvas>
         <div class="sys-preview-bar">
           <span id="fleetPreviewHint" style="font-size:0.67rem; color:var(--muted); font-family:monospace;">Drag to orbit · Scroll to zoom · Dbl-click to expand</span>
           <div style="display:flex; gap:5px; align-items:center;">
             <button class="hud-btn" id="btnResetFleetCam" style="padding:2px 7px;font-size:0.64rem;">↺ Reset</button>
-            <button class="hud-btn" id="btnToggleFleetExpand" style="padding:2px 7px;font-size:0.64rem;" title="Expand / collapse 3D hangar view">⛶ Expand</button>
+            <button class="hud-btn" id="btnToggleFleetExpand" style="padding:2px 7px;font-size:0.64rem;" title="Expand 3D hangar view">⛶ Expand</button>
           </div>
         </div>
       </div>

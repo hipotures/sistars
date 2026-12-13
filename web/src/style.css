@@ -782,12 +782,52 @@ header.hud-top {
 }
 
 .sys-preview-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
   background: #060910;
   border: 1px solid #1a2538;
   padding: 8px;
+}
+
+.preview-overlay-label {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 4;
+  pointer-events: none;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: rgba(241, 245, 249, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+.preview-overlay-expanded-only {
+  display: none;
+}
+
+.sys-preview-box.expanded .preview-overlay-expanded-only {
+  display: block;
+}
+
+.preview-expanded-actions {
+  display: none;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  align-items: center;
+  gap: 6px;
+}
+
+.sys-preview-box.expanded .preview-expanded-actions {
+  display: flex;
+}
+
+.sys-preview-box.expanded .sys-preview-bar {
+  display: none;
 }
 
 .sys-preview-box-tall {

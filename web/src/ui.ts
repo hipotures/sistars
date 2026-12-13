@@ -10,7 +10,6 @@ import {
 import { ShipPreviewRenderer, type ShipViewMode } from './shipRenderer';
 import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
-  exportPlanetTexturePng,
   ProceduralBodyRenderer,
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
@@ -1032,6 +1031,7 @@ export class UiController {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
       this.setSysPreviewExpanded(!isExp);
     });
+    getEl('btnCloseSysExpand').addEventListener('click', () => this.setSysPreviewExpanded(false));
     getEl('sysPreviewCanvas').addEventListener('dblclick', () => {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
       this.setSysPreviewExpanded(!isExp);
@@ -1075,6 +1075,7 @@ export class UiController {
       const isExp = getEl('fleetPreviewBox').classList.contains('expanded');
       this.setFleetPreviewExpanded(!isExp);
     });
+    getEl('btnCloseFleetExpand').addEventListener('click', () => this.setFleetPreviewExpanded(false));
     getEl('fleetPreviewCanvas').addEventListener('dblclick', () => {
       const isExp = getEl('fleetPreviewBox').classList.contains('expanded');
       this.setFleetPreviewExpanded(!isExp);
@@ -1084,18 +1085,6 @@ export class UiController {
         const mode: ShipViewMode = btn.dataset.fleetMode === 'blueprint' ? 'blueprint' : 'solid';
         this.setFleetModalMode(mode);
       });
-    });
-    getEl('btnExportPlanetPng').addEventListener('click', () => {
-      const sys = this.activeModalSystem;
-      if (!sys || this.activeModalSelection === 'star' || this.activeModalSelection === 'star2') return;
-      const body = sys.bodies[this.activeModalSelection.bodyIdx];
-      if (!body) return;
-      if (this.activeModalSelection.moonIdx !== null) {
-        const moon = body.moons[this.activeModalSelection.moonIdx];
-        if (moon) exportPlanetTexturePng(moon, sys.star);
-      } else {
-        exportPlanetTexturePng(body, sys.star);
-      }
     });
     getEl('btnBackToParentPlanet').addEventListener('click', () => {
       if (this.activeModalSelection !== 'star' && this.activeModalSelection !== 'star2') {
@@ -2013,10 +2002,41 @@ export class UiController {
     return this.modalShipRenderer.capturePngBlob();
   }
 
+  private async stampLabelOnPngBlob(blob: Blob | null, label: string): Promise<Blob | null> {
+    if (!blob || !label.trim()) return blob;
+    try {
+      const bmp = await createImageBitmap(blob);
+      const out = document.createElement('canvas');
+      out.width = bmp.width;
+      out.height = bmp.height;
+      const ctx = out.getContext('2d');
+      if (!ctx) {
+        bmp.close();
+        return blob;
+      }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const fontSize = Math.max(14, Math.round(out.height * 0.022));
+      ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.94)';
+      ctx.fillText(label.trim(), Math.round(fontSize * 0.95), Math.round(fontSize * 0.85));
+      return await new Promise<Blob | null>((resolve) => out.toBlob((b) => resolve(b), 'image/png'));
+    } catch {
+      return blob;
+    }
+  }
+
   public async captureActiveModalPng(): Promise<{ blob: Blob | null; kind: 'orrery' | 'planet' | 'fleet' } | null> {
     const fleetModal = getEl('fleetModal');
     if (fleetModal.style.display !== 'none') {
-      return { blob: await this.modalShipRenderer.capturePngBlob(), kind: 'fleet' };
+      const raw = await this.modalShipRenderer.capturePngBlob();
+      const label = getEl('fleetExpandedLabel').textContent ?? '';
+      return { blob: await this.stampLabelOnPngBlob(raw, label), kind: 'fleet' };
     }
     const sysModal = getEl('systemModal');
     if (sysModal.style.display !== 'none') {
@@ -2024,7 +2044,9 @@ export class UiController {
       if (orreryPane.style.display !== 'none') {
         return { blob: await this.sysOrreryRenderer.capturePngBlob(), kind: 'orrery' };
       }
-      return { blob: await this.sysPreviewRenderer.capturePngBlob(), kind: 'planet' };
+      const raw = await this.sysPreviewRenderer.capturePngBlob();
+      const label = getEl('sysSelectedLabel').textContent ?? '';
+      return { blob: await this.stampLabelOnPngBlob(raw, label), kind: 'planet' };
     }
     return null;
   }
@@ -2043,7 +2065,6 @@ export class UiController {
       });
 
     const statsEl = getEl('sysBodyStats');
-    const exportBtn = getEl('btnExportPlanetPng');
     const moonsWrap = getEl('sysMoonsWrap');
     const backBtn = getEl('btnBackToParentPlanet');
 
@@ -2061,7 +2082,6 @@ export class UiController {
                 : 'Main Sequence Star';
       getEl('sysSelectedLabel').textContent =
         `${which === 'star2' ? 'Companion Star B' : 'Primary Host'} • ${st.spectralClass}`;
-      exportBtn.style.display = 'none';
       moonsWrap.style.display = 'none';
       this.sysPreviewRenderer.setTarget({ kind: 'star', star: st }, true);
       statsEl.innerHTML = `
@@ -2077,11 +2097,6 @@ export class UiController {
 
     const body = sys.bodies[which.bodyIdx];
     if (!body) return;
-    const isSpecialNonSphere =
-      body.bodyType === 'AsteroidBelt' ||
-      body.bodyType === 'KuiperBelt' ||
-      body.bodyType === 'Comet';
-    exportBtn.style.display = isSpecialNonSphere ? 'none' : 'inline-block';
 
     // Populate Moons strip for the parent planet
     const moons = body.moons ?? [];
@@ -2387,7 +2402,9 @@ export class UiController {
         : `${Math.round(fl.power)} / ${Math.round(fl.maxPower)} (${hpPct}%)`;
     const upkeepTxt = fl.upkeep !== undefined ? ` · Upkeep ${fl.upkeep.toFixed(1)} Res/yr` : '';
 
+    const fleetLabel = `Fleet F#${fl.id} • ${isSalvage ? 'Salvage Freighter' : FLEET_LABELS[fl.type]}`;
     getEl('fleetModalTitle').textContent = `🚀 Fleet F#${fl.id} • ${isSalvage ? '✦ Salvage Freighter' : FLEET_LABELS[fl.type]}`;
+    getEl('fleetExpandedLabel').textContent = fleetLabel;
     getEl('fleetModalSub').textContent = `${hullName} • ${emp ? emp.name : `Empire #${fl.emp}`} • ${missionTxt}${routeTag}${upkeepTxt}`;
 
     getEl('fleetModalStats').innerHTML = `
