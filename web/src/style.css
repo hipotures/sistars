@@ -357,6 +357,11 @@ header.hud-top {
   display: flex;
 }
 
+/* Hide telemetry pill when any right-side drawer is open so it never peeks out behind it */
+body:has(.drawer.open) #perfHud {
+  display: none;
+}
+
 .perf-item {
   display: inline-flex;
   align-items: center;
@@ -422,7 +427,6 @@ header.hud-top {
   background: #0d131f;
   border: none;
   border-right: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
   padding: 12px 12px 14px 12px;
   z-index: 26;
   overflow: hidden;
@@ -3202,7 +3206,8 @@ html[data-theme='tactical'] .hud-btn.active {
 }
 
 html[data-theme='tactical'] .drawer,
-html[data-theme='tactical'] #inspector,
+html[data-theme='tactical'] #planetInspector,
+html[data-theme='tactical'] #planetInspector.system-drawer,
 html[data-theme='tactical'] .sys-modal-card {
   background: rgba(7, 11, 20, 0.84);
   backdrop-filter: blur(14px);
@@ -3210,7 +3215,7 @@ html[data-theme='tactical'] .sys-modal-card {
   border-color: rgba(92, 200, 255, 0.24);
 }
 
-html[data-theme='tactical'] #inspector,
+html[data-theme='tactical'] #planetInspector:not(.system-drawer),
 html[data-theme='tactical'] .sys-modal-card {
   border-top: 2px solid var(--accent);
   clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
@@ -3324,14 +3329,28 @@ html[data-theme='atlas'] .drawer {
   box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.15);
 }
 
-html[data-theme='atlas'] #inspector {
+html[data-theme='atlas'] #planetInspector {
   left: 14px;
   bottom: 14px;
   border-radius: 6px;
-  border: 1px solid rgba(226, 185, 111, 0.30);
-  border-top: 2px solid #e2b96f;
+  border: 1px solid rgba(226, 185, 111, 0.28);
   background: rgba(9, 11, 23, 0.84);
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.15);
+}
+
+html[data-theme='atlas'] #planetInspector.system-drawer {
+  top: 70px;
+  left: 14px;
+  bottom: 14px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 185, 111, 0.28);
+  background: rgba(9, 11, 23, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.15);
 }
 
 html[data-theme='atlas'] .sys-modal-card {
@@ -3452,14 +3471,28 @@ html[data-theme='glass'] .drawer {
   -webkit-backdrop-filter: blur(24px) saturate(145%);
 }
 
-html[data-theme='glass'] #inspector {
+html[data-theme='glass'] #planetInspector {
   left: 16px;
   bottom: 16px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  border-top-color: rgba(255, 255, 255, 0.26);
-  background: rgba(8, 13, 26, 0.62);
-  backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  background: rgba(8, 13, 26, 0.60);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+}
+
+html[data-theme='glass'] #planetInspector.system-drawer {
+  top: 68px;
+  left: 16px;
+  bottom: 16px;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  background: rgba(8, 13, 26, 0.60);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
 }
 
 html[data-theme='glass'] .sys-modal-card {
@@ -3505,6 +3538,13 @@ html[data-theme='glass'] .map-legend {
   html[data-theme='glass'] .drawer {
     top: 54px;
     right: 0;
+    bottom: 0;
+    border-radius: 0;
+  }
+  html[data-theme='atlas'] #planetInspector.system-drawer,
+  html[data-theme='glass'] #planetInspector.system-drawer {
+    top: 54px;
+    left: 0;
     bottom: 0;
     border-radius: 0;
   }
@@ -3695,7 +3735,7 @@ html[data-theme='tactical'] .speed-menu {
 
 /* Celestial Atlas */
 html[data-theme='atlas'] #perfHud {
-  top: 68px;
+  top: 70px;
   right: 14px;
   background: rgba(9, 11, 23, 0.82);
   backdrop-filter: blur(14px);
@@ -3722,7 +3762,7 @@ html[data-theme='atlas'] .speed-menu {
 
 /* Astronomical Glass */
 html[data-theme='glass'] #perfHud {
-  top: 66px;
+  top: 68px;
   right: 16px;
   background: rgba(9, 14, 28, 0.56);
   backdrop-filter: blur(20px) saturate(145%);
