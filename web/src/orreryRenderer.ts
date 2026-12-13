@@ -1261,20 +1261,20 @@ export class SystemOrreryRenderer {
       this.starShaderMats.push(mat);
       group.add(new THREE.Mesh(geo, mat));
 
-      // Additive volumetric corona halo
-      const haloTex = this.trackTex(createRadialGlowTexture(star.colorRgb, false));
+      // Compact soft corona halo (tight falloff + NormalBlending so binary stars never flash/brighten each other)
+      const haloTex = this.trackTex(createRadialGlowTexture(star.colorRgb, true));
       const haloSprite = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
             map: haloTex,
-            blending: THREE.AdditiveBlending,
+            blending: THREE.NormalBlending,
             transparent: true,
             depthWrite: false,
-            opacity: star.starKind === 'BrownDwarf' ? 0.45 : 0.85,
+            opacity: star.starKind === 'BrownDwarf' ? 0.28 : 0.52,
           }),
         ),
       );
-      haloSprite.scale.set(radius * 5.6, radius * 5.6, 1);
+      haloSprite.scale.set(radius * 3.6, radius * 3.6, 1);
       group.add(haloSprite);
 
       if (star.starKind === 'Pulsar') {
@@ -2390,8 +2390,8 @@ export class SystemOrreryRenderer {
     const primaryStarPos = new THREE.Vector3(0, 0, 0);
     if (this.star1Pivot && this.star2Pivot) {
       const binAng = t * 0.42;
-      this.star1Pivot.position.set(Math.cos(binAng) * 1.45, 0, Math.sin(binAng) * 1.45);
-      this.star2Pivot.position.set(-Math.cos(binAng) * 1.85, 0, -Math.sin(binAng) * 1.85);
+      this.star1Pivot.position.set(Math.cos(binAng) * 1.75, 0, Math.sin(binAng) * 1.75);
+      this.star2Pivot.position.set(-Math.cos(binAng) * 2.25, 0, -Math.sin(binAng) * 2.25);
       primaryStarPos.copy(this.star1Pivot.position);
     }
     if (this.pulsarJets) {
