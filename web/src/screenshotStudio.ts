@@ -112,7 +112,15 @@ class TabCaptureSession {
   private stream: MediaStream | null = null;
   private video: HTMLVideoElement | null = null;
 
+  public isActive(): boolean {
+    if (!this.stream || !this.video) return false;
+    const track = this.stream.getVideoTracks()[0];
+    return !!track && track.readyState === 'live' && this.video.videoWidth > 0 && this.video.videoHeight > 0;
+  }
+
   public async start(): Promise<boolean> {
+    if (this.isActive()) return true;
+    this.stop();
     if (!navigator.mediaDevices?.getDisplayMedia) return false;
     try {
       const constraints: DisplayMediaStreamOptions & { preferCurrentTab?: boolean } = {
@@ -121,6 +129,10 @@ class TabCaptureSession {
         preferCurrentTab: true,
       };
       this.stream = await navigator.mediaDevices.getDisplayMedia(constraints);
+      const track = this.stream.getVideoTracks()[0];
+      if (track) {
+        track.addEventListener('ended', () => this.stop(), { once: true });
+      }
       const video = document.createElement('video');
       video.muted = true;
       video.playsInline = true;
@@ -648,23 +660,24 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     void captureCustomCurrentView(true);
   });
 
+  const sharedTabCap = new TabCaptureSession();
+
   const capturePanelDomSnapshot = async (cropSelector: string, kind: string): Promise<void> => {
     if (running) return;
     running = true;
     btnRun.disabled = true;
     if (btnCustom) btnCustom.disabled = true;
-    const tabCap = new TabCaptureSession();
     try {
-      const ok = await tabCap.start();
+      const wasActive = sharedTabCap.isActive();
+      const ok = await sharedTabCap.start();
       if (!ok) {
         showHud('⚠ Panel capture cancelled', '', 0);
         hideHudAfter(2000);
         return;
       }
       if (hudEl) hudEl.style.display = 'none';
-      await sleep(160);
-      const blob = await tabCap.grabPng(cropSelector);
-      tabCap.stop();
+      if (!wasActive) await sleep(160);
+      const blob = await sharedTabCap.grabPng(cropSelector);
       if (!blob) {
         showHud('⚠ Snapshot failed (empty frame)', '', 0);
         hideHudAfter(2200);
@@ -680,7 +693,7 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
       showHud(msg, kind.toUpperCase(), 100);
       hideHudAfter(2600);
     } catch (err) {
-      tabCap.stop();
+      sharedTabCap.stop();
       console.error('[ScreenshotStudio] panel snapshot failed:', err);
       showHud(`⚠ Snapshot error: ${String(err)}`, '', 0);
       hideHudAfter(2600);
