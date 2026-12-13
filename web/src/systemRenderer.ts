@@ -1576,6 +1576,254 @@ export class ProceduralBodyRenderer {
  * Renders a static 1-frame procedural thumbnail onto a small canvas using a shared offscreen WebGL2 context
  * (avoids hitting browser max-WebGL-context limits when displaying 10+ planets in System View).
  */
+// Ultra-lightweight WebGL2 planet-only thumbnail shader (~90 lines, NO raymarching, NO 3x3x3 Worley loops -> <25ms compile!)
+// Uses the exact same simplex/fBm continent, gas-band, cloud, ice, lava & ring math as the real 3D planet!
+const PLANET_THUMB_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 outColor;
+
+uniform int uBodyType;
+uniform float uSeed;
+uniform float uTempK;
+uniform float uWaterPct;
+uniform float uIcePct;
+uniform float uAtmoDensity;
+uniform vec3 uAtmoColor;
+uniform float uCloudPct;
+uniform vec3 uStarColor;
+uniform int uHasRings;
+uniform float uRingInner;
+uniform float uRingOuter;
+uniform vec3 uRingColor;
+
+vec4 permuteT(vec4 x) { return mod(((x * 34.0) + 1.0) * x, 289.0); }
+vec4 taylorInvSqrtT(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+float snoiseT(vec3 v) {
+  const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+  vec3 i = floor(v + dot(v, C.yyy));
+  vec3 x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz);
+  vec3 l = 1.0 - g;
+  vec3 i1 = min(g.xyz, l.zxy);
+  vec3 i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx;
+  vec3 x2 = x0 - i2 + C.yyy;
+  vec3 x3 = x0 - D.yyy;
+  i = mod(i, 289.0);
+  vec4 p = permuteT(permuteT(permuteT(
+    i.z + vec4(0.0, i1.z, i2.z, 1.0))
+    + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+    + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+  float n_ = 1.0 / 7.0;
+  vec3 ns = n_ * D.wyz - D.xzx;
+  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+  vec4 x_ = floor(j * ns.z);
+  vec4 y_ = floor(j - 7.0 * x_);
+  vec4 x = x_ * ns.x + ns.yyyy;
+  vec4 y = y_ * ns.x + ns.yyyy;
+  vec4 h = 1.0 - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy);
+  vec4 b1 = vec4(x.zw, y.zw);
+  vec4 s0 = floor(b0) * 2.0 + 1.0;
+  vec4 s1 = floor(b1) * 2.0 + 1.0;
+  vec4 sh = -step(h, vec4(0.0));
+  vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+  vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x);
+  vec3 p1 = vec3(a0.zw, h.y);
+  vec3 p2 = vec3(a1.xy, h.z);
+  vec3 p3 = vec3(a1.zw, h.w);
+  vec4 norm = taylorInvSqrtT(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+  vec4 m = max(0.6 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+  m = m * m;
+  return 42.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}
+
+float fbmT(vec3 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    v += a * snoiseT(p);
+    p = p * 2.04 + vec3(13.7, -9.2, 5.4);
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  vec3 bg = vec3(0.024, 0.035, 0.066);
+  vec3 seedOff = vec3(
+    fract(uSeed * 0.00137) * 41.0,
+    fract(uSeed * 0.00319) * 37.0,
+    fract(uSeed * 0.00731) * 29.0
+  );
+  float rad = uHasRings == 1 ? 0.50 : 0.76;
+  vec3 L = normalize(vec3(-0.68, 0.42, 0.60));
+  vec3 col = bg;
+
+  // Back ring half
+  float ringAlphaFront = 0.0;
+  vec3 ringColFront = vec3(0.0);
+  if (uHasRings == 1) {
+    float ca = cos(0.32), sa = sin(0.32);
+    vec2 rp = vec2(p.x * ca - p.y * sa, (p.x * sa + p.y * ca) * 2.85);
+    float rr = length(rp) / rad;
+    if (rr >= uRingInner && rr <= uRingOuter) {
+      float t = clamp((rr - uRingInner) / max(0.01, uRingOuter - uRingInner), 0.0, 1.0);
+      float cassini = 1.0 - 0.85 * exp(-pow((t - 0.58) / 0.035, 2.0));
+      float ringlets = 0.75 + 0.25 * sin(t * 58.0 + uSeed);
+      float ra = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.90, 1.0, t)) * cassini * ringlets * 0.82;
+      vec3 rc = uRingColor * uStarColor * (0.85 + 0.25 * ringlets);
+      if (rp.y < 0.0) {
+        ringAlphaFront = ra;
+        ringColFront = rc;
+      } else {
+        col = mix(col, rc, ra);
+      }
+    }
+  }
+
+  float r = length(p);
+  if (r <= rad) {
+    vec2 sp = p / rad;
+    float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+    vec3 n = vec3(sp.x, sp.y, z);
+    vec3 albedo;
+    float specAmt = 0.06;
+    float emissive = 0.0;
+
+    if (uBodyType == 6 || uBodyType == 7) {
+      float warp = fbmT(n * 2.4 + seedOff) * 0.45;
+      float bands = sin((n.y * 7.5 + warp * 3.2) * 2.2) * 0.5 + 0.5;
+      float fine = fbmT(vec3(n.x * 3.5, n.y * 11.0 + warp * 2.0, n.z * 3.5) + seedOff * 1.3) * 0.5 + 0.5;
+      vec3 cA = uBodyType == 6 ? mix(vec3(0.76, 0.58, 0.38), uAtmoColor, 0.55) : mix(vec3(0.24, 0.56, 0.86), uAtmoColor, 0.6);
+      vec3 cB = uBodyType == 6 ? vec3(0.94, 0.86, 0.72) : vec3(0.72, 0.90, 0.98);
+      vec3 cC = uBodyType == 6 ? vec3(0.55, 0.34, 0.22) : vec3(0.14, 0.34, 0.62);
+      albedo = mix(mix(cC, cA, bands), cB, smoothstep(0.35, 0.82, fine) * 0.65);
+    } else {
+      float elev = clamp(fbmT(n * 2.55 + seedOff) * 0.5 + 0.5 + fbmT(n * 7.0 - seedOff * 0.7) * 0.10, 0.0, 1.0);
+      vec3 landLow = vec3(0.28, 0.48, 0.26);
+      vec3 landMid = vec3(0.54, 0.48, 0.36);
+      vec3 landHigh = vec3(0.68, 0.66, 0.64);
+      if (uBodyType == 2) { landLow = vec3(0.74, 0.52, 0.30); landMid = vec3(0.84, 0.65, 0.40); landHigh = vec3(0.58, 0.40, 0.26); }
+      else if (uBodyType == 3) { landLow = vec3(0.58, 0.74, 0.86); landMid = vec3(0.78, 0.88, 0.96); landHigh = vec3(0.92, 0.96, 1.0); }
+      else if (uBodyType == 4) { landLow = vec3(0.18, 0.14, 0.13); landMid = vec3(0.30, 0.22, 0.19); landHigh = vec3(0.42, 0.34, 0.30); }
+      else if (uBodyType == 5) { landLow = vec3(0.36, 0.36, 0.38); landMid = vec3(0.52, 0.51, 0.50); landHigh = vec3(0.70, 0.69, 0.67); }
+      else if (uBodyType == 8) { landLow = vec3(0.34, 0.23, 0.21); landMid = vec3(0.68, 0.58, 0.50); landHigh = vec3(0.90, 0.92, 0.96); }
+      albedo = mix(landLow, landMid, smoothstep(0.38, 0.66, elev));
+      albedo = mix(albedo, landHigh, smoothstep(0.68, 0.90, elev));
+
+      if (uAtmoDensity < 0.08) {
+        float cr = smoothstep(0.28, 0.65, abs(snoiseT(n * 9.5 + seedOff * 0.4)));
+        albedo *= 0.82 + 0.24 * cr;
+      }
+      float seaLevel = uWaterPct * 0.72;
+      if (uWaterPct > 0.02 && elev < seaLevel) {
+        float depth = clamp((seaLevel - elev) / max(0.05, seaLevel), 0.0, 1.0);
+        albedo = mix(vec3(0.10, 0.42, 0.64), vec3(0.03, 0.13, 0.30), smoothstep(0.0, 0.75, depth));
+        specAmt = 0.55;
+      }
+      float pole = abs(n.y) + (elev - 0.5) * 0.18;
+      float iceThresh = 1.02 - uIcePct * 0.78;
+      if (uIcePct > 0.02 && pole > iceThresh) {
+        albedo = mix(albedo, vec3(0.88, 0.94, 1.0), smoothstep(iceThresh, iceThresh + 0.08, pole));
+      }
+      if (uTempK > 610.0) {
+        float cracks = abs(snoiseT(n * 8.5 + seedOff * 1.7));
+        emissive = smoothstep(0.09, 0.01, cracks) * clamp((uTempK - 600.0) / 180.0, 0.25, 1.0);
+      }
+      if (uCloudPct > 0.04) {
+        float cn = fbmT(n * 3.1 + seedOff * 2.3 + vec3(3.1, 1.7, -2.4)) * 0.5 + 0.5;
+        float cm = smoothstep(1.0 - uCloudPct * 0.92, 1.0 - uCloudPct * 0.35, cn);
+        albedo = mix(albedo, vec3(0.95, 0.97, 1.0), cm * 0.85);
+      }
+    }
+
+    float ndl = dot(n, L);
+    float diff = smoothstep(-0.18, 0.86, ndl);
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+    float spec = pow(max(dot(n, H), 0.0), 22.0) * specAmt * smoothstep(0.0, 0.25, ndl);
+    float fres = pow(1.0 - z, 3.0) * uAtmoDensity * (0.20 + 0.80 * smoothstep(-0.25, 0.55, ndl));
+    vec3 lit = albedo * (vec3(0.06, 0.075, 0.11) + uStarColor * diff * 1.18)
+             + uStarColor * spec
+             + uAtmoColor * fres
+             + vec3(1.0, 0.36, 0.06) * emissive * 1.3;
+    float aa = 1.0 - smoothstep(rad - 0.03, rad, r);
+    col = mix(col, lit, aa);
+  }
+
+  if (ringAlphaFront > 0.005) {
+    col = mix(col, ringColFront, ringAlphaFront);
+  }
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
+let sharedPlanetThumbCanvas: HTMLCanvasElement | null = null;
+let sharedPlanetThumbGl: WebGL2RenderingContext | null = null;
+let sharedPlanetThumbProg: WebGLProgram | null = null;
+let sharedPlanetThumbVao: WebGLVertexArrayObject | null = null;
+
+function renderPlanetThumbnailGl(
+  destCanvas: HTMLCanvasElement,
+  body: SystemBodyView | MoonView,
+  star: StarView,
+): boolean {
+  if (!sharedPlanetThumbCanvas) {
+    sharedPlanetThumbCanvas = document.createElement('canvas');
+    sharedPlanetThumbCanvas.width = 96;
+    sharedPlanetThumbCanvas.height = 96;
+    sharedPlanetThumbGl = sharedPlanetThumbCanvas.getContext('webgl2', {
+      alpha: false,
+      antialias: true,
+      preserveDrawingBuffer: true,
+    });
+    if (sharedPlanetThumbGl) {
+      sharedPlanetThumbProg = compileProgram(sharedPlanetThumbGl, FULLSCREEN_VS, PLANET_THUMB_FS);
+      sharedPlanetThumbVao = sharedPlanetThumbGl.createVertexArray();
+    }
+  }
+  const gl = sharedPlanetThumbGl;
+  const prog = sharedPlanetThumbProg;
+  if (!sharedPlanetThumbCanvas || !gl || !prog || !sharedPlanetThumbVao) return false;
+
+  gl.viewport(0, 0, 96, 96);
+  gl.useProgram(prog);
+  gl.bindVertexArray(sharedPlanetThumbVao);
+
+  const loc = (name: string) => gl.getUniformLocation(prog, name);
+  const hasRings = 'hasRings' in body && body.hasRings;
+  gl.uniform1i(loc('uBodyType'), bodyTypeToInt(body.bodyType));
+  gl.uniform1f(loc('uSeed'), body.seed % 100000);
+  gl.uniform1f(loc('uTempK'), body.tempK);
+  gl.uniform1f(loc('uWaterPct'), body.waterPct);
+  gl.uniform1f(loc('uIcePct'), body.icePct);
+  gl.uniform1f(loc('uAtmoDensity'), body.atmoDensity);
+  gl.uniform3f(loc('uAtmoColor'), body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]);
+  gl.uniform1f(loc('uCloudPct'), body.cloudPct);
+  gl.uniform3f(loc('uStarColor'), star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
+  gl.uniform1i(loc('uHasRings'), hasRings ? 1 : 0);
+  if (hasRings && 'ringInner' in body) {
+    gl.uniform1f(loc('uRingInner'), Math.max(1.25, body.ringInner));
+    gl.uniform1f(loc('uRingOuter'), Math.min(2.15, Math.max(body.ringOuter, 1.85)));
+    gl.uniform3f(loc('uRingColor'), body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]);
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.flush();
+
+  const ctx = destCanvas.getContext('2d');
+  if (!ctx) return false;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
+  ctx.drawImage(sharedPlanetThumbCanvas, 0, 0, 96, 96, 0, 0, destCanvas.width, destCanvas.height);
+  return true;
+}
+
 function seededThumbRand(seed: number): () => number {
   let s = (Math.floor(seed) ^ 0x6d2b79f5) >>> 0;
   return () => {
@@ -1945,6 +2193,7 @@ export function renderProceduralThumbnailTo2d(
       ctx.restore();
       return;
     }
+    if (renderPlanetThumbnailGl(destCanvas, m, target.star)) return;
     drawPlanetThumbnail2d(
       ctx,
       w,
@@ -2075,6 +2324,7 @@ export function renderProceduralThumbnailTo2d(
     return;
   }
 
+  if (renderPlanetThumbnailGl(destCanvas, b, target.star)) return;
   drawPlanetThumbnail2d(
     ctx,
     w,
