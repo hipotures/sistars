@@ -299,6 +299,60 @@ uniform int uHasStarbase;
 ${NOISE_GLSL}
 ${SURFACE_EVAL_GLSL}
 
+// Realistic Saturn/Cassini-grade planetary ring optical depth & radial color tint
+vec2 evalRingProfile(float t, float seed) {
+  float s = fract(seed * 0.0137) * 6.2831;
+  float cassiniCenter = 0.58 + 0.06 * sin(s * 1.7);
+  float enckeCenter = 0.84 + 0.03 * cos(s * 2.3);
+
+  // Inner translucent C-ring (crepe), bright dense B-ring, moderate A-ring, faint outer F-ring
+  float cRing = smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.20, 0.27, t)) * 0.30;
+  float bRing = smoothstep(0.20, 0.26, t) * (1.0 - smoothstep(cassiniCenter - 0.038, cassiniCenter - 0.012, t)) * 0.92;
+  float aRing = smoothstep(cassiniCenter + 0.014, cassiniCenter + 0.042, t) * (1.0 - smoothstep(0.90, 0.935, t)) * 0.68;
+  float fRing = exp(-pow((t - 0.965) / 0.010, 2.0)) * 0.42;
+
+  // Encke gap inside A-ring
+  float enckeGap = 1.0 - 0.85 * exp(-pow((t - enckeCenter) / 0.011, 2.0));
+
+  // Multi-scale concentric ringlets
+  float r1 = 0.78 + 0.22 * sin(t * 48.0 + s);
+  float r2 = 0.86 + 0.14 * cos(t * 132.0 - s * 1.9);
+  float r3 = 0.91 + 0.09 * sin(t * 285.0 + s * 3.1);
+  float ringlets = r1 * r2 * r3;
+
+  float density = clamp((cRing + bRing + aRing * enckeGap + fRing) * ringlets, 0.0, 0.94);
+  // Subtle brightness/warmth variation across rings (B-ring brightest, C-ring darker)
+  float tint = mix(0.68, 1.12, clamp(bRing * 1.1 + aRing * 0.65, 0.0, 1.0)) * (0.88 + 0.20 * r2);
+  return vec2(density, tint);
+}
+
+// Smooth-min for organic bilobed comet nucleus (67P-style)
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float cometNucleusSdf(vec3 q, vec3 seedOff) {
+  // Two fused irregular lobes (main body + smaller head lobe)
+  vec3 q1 = (q - vec3(-0.045, -0.01, 0.0)) / vec3(1.18, 0.88, 0.92);
+  vec3 q2 = (q - vec3(0.075, 0.025, 0.02)) / vec3(0.78, 0.72, 0.74);
+  float d = smin(length(q1) - 0.105, length(q2) - 0.088, 0.055);
+  // Multi-octave craggy boulder/crater surface relief (bounded so silhouette stays rocky, never spiky)
+  float n1 = snoise(q * 14.0 + seedOff * 0.3);
+  float n2 = snoise(q * 30.0 - seedOff * 0.5);
+  d += n1 * 0.013 + n2 * 0.0055;
+  return d;
+}
+
+vec3 cometNucleusNormal(vec3 q, vec3 seedOff) {
+  vec2 e = vec2(0.0025, 0.0);
+  return normalize(vec3(
+    cometNucleusSdf(q + e.xyy, seedOff) - cometNucleusSdf(q - e.xyy, seedOff),
+    cometNucleusSdf(q + e.yxy, seedOff) - cometNucleusSdf(q - e.yxy, seedOff),
+    cometNucleusSdf(q + e.yyx, seedOff) - cometNucleusSdf(q - e.yyx, seedOff)
+  ));
+}
+
 void main() {
   vec2 p = (vUv * 2.0 - 1.0) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
   vec3 seedOff = vec3(
@@ -456,91 +510,287 @@ void main() {
     return;
   }
 
-  // Asteroid Belt (9) & Kuiper Belt (10): tilted dust band + orbiting procedural rock/ice chunks
+  // Asteroid Belt (9) & Kuiper Belt (10): 3D perspective disk + resonant gaps + 3D-lit rocky/icy bodies + hero foreground asteroids
   if (uBodyType == 9 || uBodyType == 10) {
     bool isKuiper = uBodyType == 10;
     vec3 col = bg;
-    // Tilted disk projection
-    vec2 dp = vec2(p.x * 0.88, p.y * 2.15 + p.x * 0.24);
-    float r = length(dp);
-    float ang = atan(dp.y, dp.x);
-    float innerR = isKuiper ? 0.38 : 0.42;
-    float outerR = isKuiper ? 0.94 : 0.90;
-    float band = smoothstep(innerR, innerR + 0.12, r) * (1.0 - smoothstep(outerR - 0.14, outerR, r));
-    if (band > 0.001) {
-      float dust = fbm(vec3(cos(ang - uTime * 0.08) * r * 4.5, sin(ang - uTime * 0.08) * r * 4.5, uSeed * 0.01)) * 0.5 + 0.5;
-      vec3 dustCol = isKuiper ? vec3(0.46, 0.72, 0.96) : vec3(0.72, 0.64, 0.54);
-      col += dustCol * uStarColor * band * (0.12 + 0.22 * dust);
 
-      // Multi-ring Keplerian asteroid / ice speckles
-      for (int layer = 0; layer < 3; layer++) {
-        float fl = float(layer);
-        float speed = 0.24 / (0.6 + fl * 0.35);
-        float aRot = ang - uTime * speed + fl * 2.1;
-        vec2 polarCell = vec2(aRot * (24.0 + fl * 14.0), r * (34.0 + fl * 16.0));
-        vec2 cid = floor(polarCell);
-        vec2 cf = fract(polarCell) - 0.5;
-        vec3 rnd = hash33(vec3(cid, uSeed * 0.01 + fl * 13.7));
-        vec2 off = (rnd.xy - 0.5) * 0.55;
-        float dist = length(cf - off);
-        float rockRad = mix(0.06, 0.20, rnd.z);
-        float rock = smoothstep(rockRad, rockRad * 0.35, dist) * step(0.58 - fl * 0.06, rnd.z);
-        vec3 rockCol = isKuiper ? mix(vec3(0.70, 0.88, 1.0), vec3(0.95, 0.98, 1.0), rnd.x)
-                                : mix(vec3(0.55, 0.50, 0.46), vec3(0.86, 0.78, 0.66), rnd.x);
-        col = mix(col, rockCol * uStarColor * (0.65 + 0.5 * rnd.y), rock * band);
+    // Subtle background starfield
+    vec2 bgCell = floor(p * 42.0);
+    vec2 bgF = fract(p * 42.0) - 0.5;
+    vec3 bgRnd = hash33(vec3(bgCell, uSeed * 0.013));
+    if (bgRnd.z > 0.94) {
+      float sd = length(bgF - (bgRnd.xy - 0.5) * 0.6);
+      col += vec3(0.75, 0.84, 1.0) * smoothstep(0.11, 0.01, sd) * (0.25 + 0.45 * bgRnd.x);
+    }
+
+    // True 3D camera ray looking down at an angled orbital belt plane (y = 0)
+    vec3 ro = vec3(0.0, 1.52, 2.85);
+    vec3 lookAt = vec3(0.0, -0.05, 0.0);
+    vec3 fwd = normalize(lookAt - ro);
+    vec3 right = normalize(cross(fwd, vec3(0.0, 1.0, 0.0)));
+    vec3 up = cross(right, fwd);
+    vec3 rd = normalize(fwd * 2.05 + right * p.x + up * p.y);
+
+    float innerR = isKuiper ? 0.82 : 0.86;
+    float outerR = isKuiper ? 1.88 : 1.78;
+
+    // Intersect central ecliptic plane y = 0 for delicate zodiacal dust & distant belt bodies
+    if (abs(rd.y) > 1e-4) {
+      float tPlane = -ro.y / rd.y;
+      if (tPlane > 0.2 && tPlane < 18.0) {
+        vec3 hit = ro + rd * tPlane;
+        float r = length(hit.xz);
+        float ang = atan(hit.z, hit.x);
+        float tNorm = (r - innerR) / max(0.01, outerR - innerR);
+
+        // Soft inner/outer belt envelope + Kirkwood / Kuiper resonant gaps
+        float env = smoothstep(0.0, 0.14, tNorm) * (1.0 - smoothstep(0.84, 1.0, tNorm));
+        float gap1 = 1.0 - 0.62 * exp(-pow((tNorm - 0.38) / 0.045, 2.0));
+        float gap2 = 1.0 - 0.48 * exp(-pow((tNorm - 0.68) / 0.038, 2.0));
+        float band = env * gap1 * gap2;
+
+        if (band > 0.002) {
+          // Very delicate, wispy zodiacal dust (no muddy solid donut!)
+          float dustN = fbm(vec3(cos(ang - uTime * 0.04) * r * 2.8, sin(ang - uTime * 0.04) * r * 2.8, uSeed * 0.01)) * 0.5 + 0.5;
+          float ringlets = 0.72 + 0.28 * sin(tNorm * 34.0 + uSeed);
+          vec3 dustCol = isKuiper ? vec3(0.32, 0.54, 0.78) : vec3(0.62, 0.52, 0.42);
+          float depthAtten = clamp(3.4 / tPlane, 0.45, 1.25);
+          col += dustCol * uStarColor * band * (0.045 + 0.095 * dustN * ringlets) * depthAtten;
+
+          // Multi-layer 3D-lit irregular asteroid / KBO clumps in world disk space (true perspective!)
+          for (int layer = 0; layer < 4; layer++) {
+            float fl = float(layer);
+            float yOff = (fl - 1.5) * (isKuiper ? 0.045 : 0.028);
+            float tL = (yOff - ro.y) / rd.y;
+            if (tL <= 0.2) continue;
+            vec3 hL = ro + rd * tL;
+            float rL = length(hL.xz);
+            float tNL = (rL - innerR) / max(0.01, outerR - innerR);
+            float envL = smoothstep(0.0, 0.12, tNL) * (1.0 - smoothstep(0.86, 1.0, tNL));
+            if (envL < 0.01) continue;
+
+            float speed = (0.14 - fl * 0.018) / max(0.7, sqrt(rL));
+            float rot = -uTime * speed + fl * 1.9;
+            float cs = cos(rot), sn = sin(rot);
+            vec2 rotXZ = vec2(hL.x * cs - hL.z * sn, hL.x * sn + hL.z * cs);
+
+            // Cartesian world-space grid (no polar stretching!)
+            float gridScale = 14.0 + fl * 7.5;
+            vec2 cell = floor(rotXZ * gridScale);
+            vec2 cf = fract(rotXZ * gridScale) - 0.5;
+            vec3 rnd = hash33(vec3(cell, uSeed * 0.017 + fl * 19.3));
+
+            if (rnd.z > 0.46 - fl * 0.04) {
+              vec2 off = (rnd.xy - 0.5) * 0.58;
+              vec2 dVec = cf - off;
+              // Irregular craggy asteroid silhouette using angular modulation
+              float rockAng = atan(dVec.y, dVec.x) + rnd.x * 6.28;
+              float crag = 1.0 + 0.22 * sin(rockAng * 3.0 + rnd.y * 6.0) + 0.12 * cos(rockAng * 5.0 - rnd.x * 9.0);
+              float rockRad = mix(0.075, 0.22, pow(rnd.z, 2.0)) * crag;
+              float dist = length(dVec);
+
+              if (dist < rockRad) {
+                float edgeAA = smoothstep(rockRad, rockRad * 0.55, dist);
+                // Shade rock from central star direction (inner face bright, outer face shadowed)
+                vec2 toStar = normalize(-hL.xz);
+                vec2 rockNormal2D = normalize(dVec + vec2(1e-4));
+                float ndl = clamp(dot(rockNormal2D, toStar) * 0.65 + 0.45, 0.12, 1.0);
+                // Asteroid belt: dark carbonaceous + warm silicate + occasional metallic glint
+                // Kuiper belt: pale blue-white water/methane ice + reddish tholin bodies
+                vec3 rockBase;
+                if (isKuiper) {
+                  rockBase = rnd.x > 0.78
+                    ? mix(vec3(0.66, 0.48, 0.44), vec3(0.84, 0.68, 0.60), rnd.y)
+                    : mix(vec3(0.56, 0.74, 0.90), vec3(0.92, 0.97, 1.0), rnd.y);
+                } else {
+                  rockBase = rnd.x > 0.80
+                    ? vec3(0.76, 0.72, 0.66)
+                    : mix(vec3(0.32, 0.29, 0.27), vec3(0.68, 0.56, 0.44), rnd.y);
+                }
+                vec3 rockLit = rockBase * uStarColor * (0.22 + 0.95 * ndl) * clamp(3.6 / tL, 0.55, 1.3);
+                col = mix(col, rockLit, edgeAA * envL);
+              }
+            }
+          }
+        }
       }
     }
-    // Faint central starlight point for spatial orientation
-    float starGlow = exp(-length(p) * 9.0) * 0.38;
-    col += uStarColor * starGlow;
+
+    // 5 Hero 3D ray-traced foreground asteroids / icy Kuiper dwarf planetoids along the near arc
+    for (int hi = 0; hi < 5; hi++) {
+      float fh = float(hi);
+      vec3 hr = hash33(vec3(fh * 7.1, uSeed * 0.031, isKuiper ? 9.0 : 3.0));
+      float hOrbR = mix(innerR + 0.14, outerR - 0.14, hr.x);
+      // Concentrate hero rocks on the camera-facing arc so they showcase crisp 3D rock/ice detail
+      float hAng = 1.05 + fh * 0.26 + (hr.y - 0.5) * 0.22 + uTime * (0.045 + fh * 0.008);
+      vec3 hPos = vec3(cos(hAng) * hOrbR, (hr.z - 0.5) * 0.16, sin(hAng) * hOrbR);
+      float hRad = mix(0.042, 0.088, pow(hr.z, 1.4));
+
+      vec3 oc = ro - hPos;
+      float b = dot(oc, rd);
+      float c = dot(oc, oc) - hRad * hRad * 1.45;
+      float disc = b * b - c;
+      if (disc > 0.0) {
+        float tHit = -b - sqrt(disc);
+        if (tHit > 0.2) {
+          vec3 pHit = ro + rd * tHit;
+          vec3 loc = (pHit - hPos) / hRad;
+          // Organic rocky displacement on normal + silhouette
+          float spin = uTime * (0.35 + fh * 0.12) + fh * 2.1;
+          float cs = cos(spin), sn = sin(spin);
+          vec3 locR = vec3(loc.x * cs - loc.z * sn, loc.y, loc.x * sn + loc.z * cs);
+          float lump = 0.86 + 0.18 * snoise(locR * 2.1 + vec3(fh * 5.3, uSeed * 0.01, 0.0));
+          float rNorm = length(loc) / lump;
+          if (rNorm < 1.0) {
+            vec3 n = normalize(loc + 0.24 * vec3(
+              snoise(locR * 4.5 + vec3(1.1, 0.0, 0.0)),
+              snoise(locR * 4.5 + vec3(0.0, 2.3, 0.0)),
+              snoise(locR * 4.5 + vec3(0.0, 0.0, 3.7))
+            ));
+            vec3 lDir = normalize(-hPos);
+            float ndl = smoothstep(-0.15, 0.88, dot(n, lDir));
+            float craters = fbm(locR * 5.8 + vec3(fh * 3.7, uSeed * 0.01, 1.2)) * 0.5 + 0.5;
+            vec3 baseCol = isKuiper
+              ? mix(vec3(0.45, 0.62, 0.78), vec3(0.88, 0.95, 1.0), craters)
+              : mix(vec3(0.28, 0.25, 0.22), vec3(0.68, 0.58, 0.48), craters);
+            float spec = isKuiper ? pow(max(0.0, dot(n, normalize(lDir - rd))), 18.0) * 0.35 : 0.0;
+            vec3 litRock = baseCol * uStarColor * (0.07 + 0.98 * ndl) + uStarColor * spec;
+            float aa = smoothstep(1.0, 0.84, rNorm);
+            col = mix(col, litRock, aa);
+          }
+        }
+      }
+    }
+
+    // Subtle central host star glow (gives spatial reference to the belt's center)
+    vec3 starDir = normalize(-ro);
+    float starDot = max(0.0, dot(rd, starDir));
+    float starCore = pow(starDot, 900.0) * 1.15;
+    float starHalo = pow(starDot, 36.0) * 0.22;
+    col += uStarColor * (starCore + starHalo);
+
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
 
-  // Comet (11): irregular dark icy nucleus + coma + curved dust tail + straight blue ion tail
+  // Comet (11): 3D raymarched bilobed icy nucleus + sunlit outgassing jets + asymmetric coma + filamentary ion & curved dust tails
   if (uBodyType == 11) {
     vec3 col = bg;
-    vec2 headPos = vec2(-0.32, 0.14);
+
+    // Subtle background starfield
+    vec2 bgCell = floor(p * 38.0);
+    vec2 bgF = fract(p * 38.0) - 0.5;
+    vec3 bgRnd = hash33(vec3(bgCell, uSeed * 0.019));
+    if (bgRnd.z > 0.945) {
+      float sd = length(bgF - (bgRnd.xy - 0.5) * 0.6);
+      col += vec3(0.76, 0.86, 1.0) * smoothstep(0.10, 0.01, sd) * (0.22 + 0.42 * bgRnd.x);
+    }
+
+    vec2 headPos = vec2(-0.34, 0.14);
     vec2 q = p - headPos;
 
-    // Anti-solar tail coordinates (pointing down-right away from star)
-    vec2 ionDir = normalize(vec2(0.88, -0.46));
+    // Anti-solar tail frame (star is upper-left, tails stream down-right)
+    vec2 ionDir = normalize(vec2(0.89, -0.45));
     vec2 ionPerp = vec2(-ionDir.y, ionDir.x);
     float along = dot(q, ionDir);
     float across = dot(q, ionPerp);
 
-    if (along > -0.15) {
+    // 1. Curved warm-ivory dust tail (broad fan with delicate synchrone striae)
+    if (along > -0.18) {
       float tAlong = max(0.0, along);
-      // 1. Straight electric-blue ion tail
-      float ionWidth = 0.035 + tAlong * 0.11;
-      float ionNoise = 0.72 + 0.28 * snoise(vec3(along * 6.5 - uTime * 1.4, across * 14.0, uSeed * 0.01));
-      float ionMask = exp(-(across * across) / (ionWidth * ionWidth)) * exp(-tAlong * 1.25) * smoothstep(-0.04, 0.08, along);
-      col += vec3(0.28, 0.72, 1.0) * ionMask * ionNoise * 0.95;
+      float dustCurve = across - tAlong * tAlong * 0.26 - tAlong * 0.07;
+      float dustWidth = 0.055 + tAlong * 0.26;
+      float striae = 0.78 + 0.22 * sin((dustCurve / max(0.04, dustWidth)) * 9.0 + tAlong * 4.0);
+      float dustNoise = 0.72 + 0.28 * fbm(vec3(along * 3.8 - uTime * 0.35, dustCurve * 7.5, uSeed * 0.01));
+      float dustMask = exp(-(dustCurve * dustCurve) / (dustWidth * dustWidth))
+                     * exp(-tAlong * 1.05)
+                     * smoothstep(-0.08, 0.08, along);
+      vec3 dustCol = mix(vec3(0.98, 0.94, 0.84), vec3(0.86, 0.74, 0.58), clamp(tAlong * 0.8, 0.0, 1.0));
+      col += dustCol * uStarColor * dustMask * dustNoise * striae * 0.62;
 
-      // 2. Curved warm-white dust tail
-      float dustAcross = across - tAlong * tAlong * 0.24 - tAlong * 0.08;
-      float dustWidth = 0.06 + tAlong * 0.24;
-      float dustNoise = 0.75 + 0.25 * fbm(vec3(along * 4.0 - uTime * 0.45, dustAcross * 8.0, uSeed * 0.01));
-      float dustMask = exp(-(dustAcross * dustAcross) / (dustWidth * dustWidth)) * exp(-tAlong * 1.15) * smoothstep(-0.04, 0.06, along);
-      col += vec3(0.95, 0.90, 0.78) * uStarColor * dustMask * dustNoise * 0.72;
+      // 2. Straight electric-blue ion tail (sharp rayed plasma streamers + subtle kinks)
+      float kink = 0.014 * sin(tAlong * 7.5 - uTime * 1.9 + uSeed);
+      float ionAcross = across + kink;
+      float ionWidth = 0.022 + tAlong * 0.085;
+      float rays = 0.62 + 0.38 * pow(0.5 + 0.5 * sin(ionAcross / max(0.015, ionWidth) * 11.0 + sin(tAlong * 5.0 - uTime * 1.6)), 1.6);
+      float ionFlow = 0.74 + 0.26 * snoise(vec3(along * 7.5 - uTime * 1.8, ionAcross * 18.0, uSeed * 0.01));
+      float ionMask = exp(-(ionAcross * ionAcross) / (ionWidth * ionWidth))
+                    * exp(-tAlong * 1.12)
+                    * smoothstep(-0.03, 0.07, along);
+      vec3 ionCol = mix(vec3(0.52, 0.88, 1.0), vec3(0.18, 0.52, 0.98), clamp(tAlong * 0.9, 0.0, 1.0));
+      col += ionCol * ionMask * rays * ionFlow * 0.92;
     }
 
-    // Bright cyan-white coma around nucleus
-    float dHead = length(q);
-    float coma = exp(-dHead * 5.8) * 0.95 + exp(-dHead * 14.0) * 0.65;
-    col += mix(vec3(0.45, 0.85, 1.0), vec3(1.0, 0.98, 0.95), exp(-dHead * 9.0)) * coma;
+    // 3. Asymmetric parabolic coma (compressed on sunward side, sweeping anti-solar)
+    float sunShift = along < 0.0 ? along * 1.85 : along * 0.75;
+    float dComa = length(vec2(sunShift, across * 1.15));
+    float outerComa = exp(-dComa * 4.4) * 0.52;
+    float innerComa = exp(-length(q) * 11.5) * 0.75;
+    col += mix(vec3(0.28, 0.74, 0.96), vec3(0.92, 0.98, 1.0), exp(-length(q) * 8.5)) * (outerComa + innerComa);
 
-    // Irregular dark icy/rocky nucleus (noise-deformed silhouette)
-    float nucAngle = atan(q.y, q.x) + uTime * 0.4;
-    float nucRad = 0.115 + 0.025 * snoise(vec3(cos(nucAngle) * 2.2, sin(nucAngle) * 2.2, uSeed * 0.01));
-    if (dHead < nucRad) {
-      float z = sqrt(max(0.0, 1.0 - (dHead / nucRad) * (dHead / nucRad)));
-      vec3 nn = normalize(vec3(q / nucRad, z));
-      float nTex = fbm(nn * 6.0 + seedOff) * 0.5 + 0.5;
-      float ndl = smoothstep(-0.2, 0.85, dot(nn, normalize(vec3(-0.85, 0.42, 0.35))));
-      vec3 nucCol = mix(vec3(0.10, 0.12, 0.16), vec3(0.55, 0.68, 0.78), nTex) * (0.18 + 0.95 * ndl);
-      float edgeAA = smoothstep(nucRad, nucRad - 0.015, dHead);
-      col = mix(col, nucCol, edgeAA);
+    // 4. Sunlit outgassing jets erupting from the sunward side of the nucleus
+    float dHead = length(q);
+    if (dHead > 0.06 && dHead < 0.34) {
+      vec2 sunDir2D = -ionDir;
+      float jetAng = atan(dot(q, ionPerp), dot(q, sunDir2D));
+      float j1 = exp(-pow((jetAng - 0.18) / 0.24, 2.0));
+      float j2 = exp(-pow((jetAng + 0.52) / 0.20, 2.0)) * 0.72;
+      float j3 = exp(-pow((jetAng - 0.68) / 0.18, 2.0)) * 0.55;
+      float jetPulse = 0.80 + 0.20 * snoise(vec3(dHead * 22.0 - uTime * 2.2, jetAng * 4.0, uSeed * 0.01));
+      float jetFade = smoothstep(0.07, 0.12, dHead) * exp(-(dHead - 0.10) * 11.0);
+      col += vec3(0.74, 0.94, 1.0) * (j1 + j2 + j3) * jetFade * jetPulse * 0.48;
+    }
+
+    // 5. True 3D raymarched bilobed icy-rocky nucleus (Comet 67P-style)
+    if (dHead < 0.24) {
+      vec3 cRo = vec3(0.0, 0.0, 1.2);
+      vec3 cRd = normalize(vec3(q, -1.2));
+      float rotY = uTime * 0.28 + fract(uSeed * 0.017) * 6.28;
+      float rotX = 0.28;
+      float cy = cos(rotY), sy = sin(rotY);
+      float cx = cos(rotX), sx = sin(rotX);
+
+      float t = 0.85;
+      bool hitNuc = false;
+      vec3 hitLoc = vec3(0.0);
+      for (int stepIdx = 0; stepIdx < 36; stepIdx++) {
+        vec3 wp = cRo + cRd * t;
+        // Rotate into nucleus local space
+        vec3 lp = vec3(wp.x, wp.y * cx - wp.z * sx, wp.y * sx + wp.z * cx);
+        lp = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
+        float d = cometNucleusSdf(lp, seedOff);
+        if (d < 0.0018) {
+          hitNuc = true;
+          hitLoc = lp;
+          break;
+        }
+        t += max(d * 0.85, 0.004);
+        if (t > 1.65) break;
+      }
+
+      if (hitNuc) {
+        vec3 nLoc = cometNucleusNormal(hitLoc, seedOff);
+        // Rotate normal back to view space
+        vec3 nW = vec3(nLoc.x * cy + nLoc.z * sy, nLoc.y, -nLoc.x * sy + nLoc.z * cy);
+        nW = normalize(vec3(nW.x, nW.y * cx + nW.z * sx, -nW.y * sx + nW.z * cx));
+
+        vec3 sunDir3D = normalize(vec3(-0.84, 0.42, 0.34));
+        float ndl = smoothstep(-0.14, 0.85, dot(nW, sunDir3D));
+        float detail = fbm(hitLoc * 24.0 + seedOff) * 0.5 + 0.5;
+        float frostMask = smoothstep(0.58, 0.82, fbm(hitLoc * 14.0 - seedOff * 0.7) * 0.5 + 0.5);
+
+        // Dark carbonaceous crust + bright sublimating water-ice frost patches
+        vec3 crust = mix(vec3(0.09, 0.10, 0.13), vec3(0.26, 0.28, 0.32), detail);
+        vec3 albedo = mix(crust, vec3(0.68, 0.84, 0.94), frostMask * 0.58);
+        vec3 nucCol = albedo * uStarColor * (0.06 + 1.05 * ndl);
+
+        // Subtle cyan coma rim scattering around silhouette
+        float fresnel = pow(1.0 - max(0.0, dot(nW, -cRd)), 2.8);
+        nucCol += vec3(0.45, 0.85, 1.0) * fresnel * (0.28 + 0.55 * ndl);
+
+        col = nucCol;
+      }
     }
 
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -629,15 +879,19 @@ void main() {
         if (rDist >= uRingInner && rDist <= uRingOuter) {
           tRing = tr;
           float bandPos = (rDist - uRingInner) / max(0.01, uRingOuter - uRingInner);
-          float stripes = 0.6 + 0.4 * sin(bandPos * 38.0 + uSeed) * cos(bandPos * 17.0);
-          float edgeFade = smoothstep(0.0, 0.08, bandPos) * (1.0 - smoothstep(0.90, 1.0, bandPos));
-          // Planet shadow cast onto ring
+          vec2 rp = evalRingProfile(bandPos, uSeed);
+          // Soft-penumbra planet shadow cast onto ring
           float lb = dot(hitR, lightDir);
           float lc = dot(hitR, hitR) - planetRad * planetRad;
           float ldisc = lb * lb - lc;
-          float inShadow = (ldisc > 0.0 && lb < 0.0) ? 0.16 : 1.0;
-          ringAlpha = clamp(stripes * edgeFade * 0.82, 0.0, 0.88);
-          ringCol = uRingColor * uStarColor * (0.75 + 0.25 * stripes) * inShadow;
+          float penumbra = (ldisc > 0.0 && lb < 0.0)
+            ? mix(1.0, 0.10, smoothstep(0.0, 0.16, sqrt(ldisc) / planetRad))
+            : 1.0;
+          // Subtle icy backscatter shimmer on sunlit side
+          float sunSide = clamp(dot(normalize(hitR), lightDir) * 0.35 + 0.85, 0.65, 1.15);
+          vec3 radialTint = mix(uRingColor * vec3(0.84, 0.80, 0.78), uRingColor * vec3(1.06, 1.05, 1.08), smoothstep(0.18, 0.55, bandPos));
+          ringAlpha = rp.x;
+          ringCol = radialTint * uStarColor * rp.y * sunSide * penumbra;
         }
       }
     }
@@ -694,7 +948,7 @@ void main() {
     float totalIllum = clamp(diff + diff2, 0.0, 1.0);
     float nightMask = smoothstep(0.14, -0.18, ndl) * (1.0 - smoothstep(0.15, 0.65, diff2));
 
-    // Ring shadow cast onto planet
+    // Accurate ring shadow cast onto planet (Cassini Division lets a sliver of starlight through!)
     float ringShadow = 1.0;
     if (uHasRings == 1) {
       float denom = dot(lightDir, ringN);
@@ -703,7 +957,9 @@ void main() {
         if (ts > 0.0) {
           float rdSh = length(hitP + lightDir * ts) / planetRad;
           if (rdSh >= uRingInner && rdSh <= uRingOuter) {
-            ringShadow = 0.45;
+            float shBand = (rdSh - uRingInner) / max(0.01, uRingOuter - uRingInner);
+            vec2 shProf = evalRingProfile(shBand, uSeed);
+            ringShadow = 1.0 - shProf.x * 0.72;
           }
         }
       }
@@ -826,6 +1082,60 @@ uniform vec3 uStarColor;
 
 ${NOISE_GLSL}
 ${SURFACE_EVAL_GLSL}
+
+// Realistic Saturn/Cassini-grade planetary ring optical depth & radial color tint
+vec2 evalRingProfile(float t, float seed) {
+  float s = fract(seed * 0.0137) * 6.2831;
+  float cassiniCenter = 0.58 + 0.06 * sin(s * 1.7);
+  float enckeCenter = 0.84 + 0.03 * cos(s * 2.3);
+
+  // Inner translucent C-ring (crepe), bright dense B-ring, moderate A-ring, faint outer F-ring
+  float cRing = smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.20, 0.27, t)) * 0.30;
+  float bRing = smoothstep(0.20, 0.26, t) * (1.0 - smoothstep(cassiniCenter - 0.038, cassiniCenter - 0.012, t)) * 0.92;
+  float aRing = smoothstep(cassiniCenter + 0.014, cassiniCenter + 0.042, t) * (1.0 - smoothstep(0.90, 0.935, t)) * 0.68;
+  float fRing = exp(-pow((t - 0.965) / 0.010, 2.0)) * 0.42;
+
+  // Encke gap inside A-ring
+  float enckeGap = 1.0 - 0.85 * exp(-pow((t - enckeCenter) / 0.011, 2.0));
+
+  // Multi-scale concentric ringlets
+  float r1 = 0.78 + 0.22 * sin(t * 48.0 + s);
+  float r2 = 0.86 + 0.14 * cos(t * 132.0 - s * 1.9);
+  float r3 = 0.91 + 0.09 * sin(t * 285.0 + s * 3.1);
+  float ringlets = r1 * r2 * r3;
+
+  float density = clamp((cRing + bRing + aRing * enckeGap + fRing) * ringlets, 0.0, 0.94);
+  // Subtle brightness/warmth variation across rings (B-ring brightest, C-ring darker)
+  float tint = mix(0.68, 1.12, clamp(bRing * 1.1 + aRing * 0.65, 0.0, 1.0)) * (0.88 + 0.20 * r2);
+  return vec2(density, tint);
+}
+
+// Smooth-min for organic bilobed comet nucleus (67P-style)
+float smin(float a, float b, float k) {
+  float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
+  return mix(b, a, h) - k * h * (1.0 - h);
+}
+
+float cometNucleusSdf(vec3 q, vec3 seedOff) {
+  // Two fused irregular lobes (main body + smaller head lobe)
+  vec3 q1 = (q - vec3(-0.045, -0.01, 0.0)) / vec3(1.18, 0.88, 0.92);
+  vec3 q2 = (q - vec3(0.075, 0.025, 0.02)) / vec3(0.78, 0.72, 0.74);
+  float d = smin(length(q1) - 0.105, length(q2) - 0.088, 0.055);
+  // Multi-octave craggy boulder/crater surface relief (bounded so silhouette stays rocky, never spiky)
+  float n1 = snoise(q * 14.0 + seedOff * 0.3);
+  float n2 = snoise(q * 30.0 - seedOff * 0.5);
+  d += n1 * 0.013 + n2 * 0.0055;
+  return d;
+}
+
+vec3 cometNucleusNormal(vec3 q, vec3 seedOff) {
+  vec2 e = vec2(0.0025, 0.0);
+  return normalize(vec3(
+    cometNucleusSdf(q + e.xyy, seedOff) - cometNucleusSdf(q - e.xyy, seedOff),
+    cometNucleusSdf(q + e.yxy, seedOff) - cometNucleusSdf(q - e.yxy, seedOff),
+    cometNucleusSdf(q + e.yyx, seedOff) - cometNucleusSdf(q - e.yyx, seedOff)
+  ));
+}
 
 void main() {
   float theta = vUv.x * 6.28318530718;

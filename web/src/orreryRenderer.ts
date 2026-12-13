@@ -40,6 +40,7 @@ interface OrbitingPlanetEntry {
   mesh: THREE.Mesh;
   hitMesh: THREE.Mesh;
   planetMat?: THREE.ShaderMaterial;
+  ringMat?: THREE.ShaderMaterial;
   moons: {
     name: string;
     bodyType: BodyType;
@@ -52,6 +53,17 @@ interface OrbitingPlanetEntry {
     mesh: THREE.Mesh;
   }[];
   cometTailGroup?: THREE.Group;
+}
+
+interface OrbitingBeltEntry {
+  bodyIndex: number;
+  body: SystemBodyView;
+  group: THREE.Group;
+  orbitRadius: number;
+  halfWidth: number;
+  speed: number;
+  isKuiper: boolean;
+  focusAngle: number;
 }
 
 interface OrbitingShipEntry {
@@ -231,9 +243,12 @@ const PLANET_3D_FRAG = /* glsl */ `
 
 const RING_3D_VERT = /* glsl */ `
   varying vec3 vLocal;
+  varying vec3 vWorldPos;
   void main() {
     vLocal = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
@@ -241,17 +256,71 @@ const RING_3D_FRAG = /* glsl */ `
   uniform float uInner;
   uniform float uOuter;
   uniform vec3 uColor;
+  uniform vec3 uStarPos;
+  uniform vec3 uPlanetPos;
+  uniform float uPlanetRad;
+  uniform float uSeed;
   varying vec3 vLocal;
+  varying vec3 vWorldPos;
+
   void main() {
     float r = length(vLocal.xy);
     float t = clamp((r - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);
-    float edge = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.90, 1.0, t));
-    float bands = 0.52 + 0.28 * sin(t * 42.0) + 0.20 * cos(t * 95.0);
-    float cassini = 1.0 - 0.78 * exp(-pow((t - 0.62) / 0.035, 2.0));
-    float alpha = clamp(edge * bands * cassini * 0.66, 0.0, 0.85);
-    if (alpha < 0.02) discard;
-    vec3 col = uColor * (0.78 + 0.34 * bands);
+    float s = fract(uSeed * 0.0137) * 6.2831;
+    float cassiniCenter = 0.58 + 0.06 * sin(s * 1.7);
+    float enckeCenter = 0.84 + 0.03 * cos(s * 2.3);
+
+    // Distinct C-ring (crepe), bright B-ring, Cassini Division, A-ring + Encke Gap, delicate outer F-ring
+    float cRing = smoothstep(0.0, 0.07, t) * (1.0 - smoothstep(0.20, 0.27, t)) * 0.28;
+    float bRing = smoothstep(0.20, 0.26, t) * (1.0 - smoothstep(cassiniCenter - 0.038, cassiniCenter - 0.012, t)) * 0.90;
+    float aRing = smoothstep(cassiniCenter + 0.014, cassiniCenter + 0.042, t) * (1.0 - smoothstep(0.90, 0.935, t)) * 0.66;
+    float fRing = exp(-pow((t - 0.965) / 0.010, 2.0)) * 0.40;
+    float enckeGap = 1.0 - 0.84 * exp(-pow((t - enckeCenter) / 0.011, 2.0));
+
+    float r1 = 0.78 + 0.22 * sin(t * 50.0 + s);
+    float r2 = 0.86 + 0.14 * cos(t * 136.0 - s * 1.9);
+    float r3 = 0.92 + 0.08 * sin(t * 290.0 + s * 3.1);
+    float ringlets = r1 * r2 * r3;
+
+    float alpha = clamp((cRing + bRing + aRing * enckeGap + fRing) * ringlets * 0.86, 0.0, 0.90);
+    if (alpha < 0.015) discard;
+
+    // Real 3D planet shadow cast onto the ring plane (with soft penumbra)
+    vec3 toStar = normalize(uStarPos - vWorldPos);
+    vec3 oc = vWorldPos - uPlanetPos;
+    float b = dot(oc, toStar);
+    float c = dot(oc, oc) - uPlanetRad * uPlanetRad;
+    float disc = b * b - c;
+    float shadow = (disc > 0.0 && b < 0.0)
+      ? mix(1.0, 0.10, smoothstep(0.0, 0.18, sqrt(disc) / max(0.05, uPlanetRad)))
+      : 1.0;
+
+    float radialBright = mix(0.68, 1.14, clamp(bRing * 1.1 + aRing * 0.65, 0.0, 1.0)) * (0.88 + 0.18 * r2);
+    vec3 radialTint = mix(uColor * vec3(0.84, 0.80, 0.78), uColor * vec3(1.06, 1.05, 1.08), smoothstep(0.18, 0.55, t));
+    vec3 col = radialTint * radialBright * shadow;
     gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const BELT_DUST_FRAG = /* glsl */ `
+  uniform float uInner;
+  uniform float uOuter;
+  uniform vec3 uColor;
+  uniform float uSeed;
+  uniform float uOpacity;
+  varying vec3 vLocal;
+
+  void main() {
+    float r = length(vLocal.xy);
+    float t = clamp((r - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);
+    float env = smoothstep(0.0, 0.20, t) * (1.0 - smoothstep(0.80, 1.0, t));
+    float gap1 = 1.0 - 0.58 * exp(-pow((t - 0.38) / 0.05, 2.0));
+    float gap2 = 1.0 - 0.45 * exp(-pow((t - 0.68) / 0.04, 2.0));
+    float ang = atan(vLocal.y, vLocal.x);
+    float wisp = 0.72 + 0.28 * sin(ang * 5.0 + t * 18.0 + uSeed) * cos(ang * 9.0 - t * 11.0);
+    float a = env * gap1 * gap2 * wisp * uOpacity;
+    if (a < 0.004) discard;
+    gl_FragColor = vec4(uColor, a);
   }
 `;
 
@@ -327,6 +396,7 @@ const COMET_TAIL_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uOpacity;
   uniform float uSpeed;
+  uniform float uIsIon;
   varying vec2 vUv;
   varying vec3 vNormalW;
   varying vec3 vViewDir;
@@ -334,25 +404,25 @@ const COMET_TAIL_FRAG = /* glsl */ `
   void main() {
     // vUv.y = 0 at comet head, 1 at far tail tip
     float along = clamp(vUv.y, 0.0, 1.0);
-    // Soft edge falloff using view normal so no hard cone edges are ever visible
+    // Soft volumetric falloff at silhouette edges so no cone walls ever show
     float ndv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
-    float softEdge = pow(ndv, 1.85);
+    float softEdge = pow(ndv, mix(1.65, 2.15, uIsIon));
 
-    // Smooth entry near coma and long exponential fade toward tip
-    float fadeIn = smoothstep(0.0, 0.14, along);
-    float fadeOut = pow(1.0 - along, 1.85);
+    float fadeIn = smoothstep(0.0, 0.11, along);
+    float fadeOut = pow(1.0 - along, mix(1.65, 1.95, uIsIon));
 
-    // Animated wispy filaments streaming outward from the head
+    // Fine plasma rays for ion tail vs sweeping striae for dust tail
     float ang = vUv.x * 6.2831853;
-    float w1 = sin(ang * 5.0 + along * 9.0 - uTime * uSpeed) * 0.5 + 0.5;
-    float w2 = sin(ang * 11.0 - along * 15.0 - uTime * uSpeed * 1.45) * 0.5 + 0.5;
-    float w3 = sin(ang * 3.0 + along * 5.0 - uTime * uSpeed * 0.7) * 0.5 + 0.5;
-    float wisps = 0.42 + 0.58 * (w1 * 0.45 + w2 * 0.35 + w3 * 0.20);
+    float w1 = sin(ang * mix(4.0, 7.0, uIsIon) + along * 8.0 - uTime * uSpeed) * 0.5 + 0.5;
+    float w2 = sin(ang * mix(9.0, 15.0, uIsIon) - along * 14.0 - uTime * uSpeed * 1.4) * 0.5 + 0.5;
+    float w3 = sin(ang * 3.0 + along * 4.5 - uTime * uSpeed * 0.65) * 0.5 + 0.5;
+    float rays = pow(w1 * 0.45 + w2 * 0.35 + w3 * 0.20, mix(1.0, 1.45, uIsIon));
+    float wisps = mix(0.48, 0.28, uIsIon) + mix(0.52, 0.72, uIsIon) * rays;
 
     float alpha = softEdge * fadeIn * fadeOut * wisps * uOpacity;
     if (alpha < 0.004) discard;
 
-    vec3 col = mix(uColor * 1.35, uColor * 0.75, along);
+    vec3 col = mix(uColor * 1.45, uColor * 0.65, along);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -460,7 +530,7 @@ export class SystemOrreryRenderer {
   private starLight1: THREE.PointLight | null = null;
   private starLight2: THREE.PointLight | null = null;
   private planets: OrbitingPlanetEntry[] = [];
-  private belts: { mesh: THREE.InstancedMesh; speed: number }[] = [];
+  private belts: OrbitingBeltEntry[] = [];
   private ships: OrbitingShipEntry[] = [];
   private stargatePortalMat: THREE.ShaderMaterial | null = null;
   private stargateRingGroup: THREE.Group | null = null;
@@ -468,7 +538,7 @@ export class SystemOrreryRenderer {
   private ecmDomeMat: THREE.ShaderMaterial | null = null;
   private pickables: {
     mesh: THREE.Object3D;
-    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet';
+    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt';
     index: number;
     moonIndex?: number;
     label: string;
@@ -615,6 +685,13 @@ export class SystemOrreryRenderer {
             this.focusOn('star2');
           } else if (hit.kind === 'moon') {
             this.focusOn({ bodyIdx: hit.index, moonIdx: hit.moonIndex ?? 0 });
+          } else if (hit.kind === 'belt') {
+            const belt = this.belts.find((b) => b.bodyIndex === hit.index);
+            if (belt && hit.hitPoint) {
+              const worldAng = Math.atan2(hit.hitPoint.z, hit.hitPoint.x);
+              belt.focusAngle = worldAng - this.simTime * belt.speed;
+            }
+            this.focusOn({ bodyIdx: hit.index, moonIdx: null });
           } else {
             this.focusOn({ bodyIdx: hit.index, moonIdx: null });
           }
@@ -646,7 +723,17 @@ export class SystemOrreryRenderer {
         const factor = e.deltaY > 0 ? 1.14 : 1 / 1.14;
         const isMoon =
           typeof this.focusTarget === 'object' && this.focusTarget.moonIdx !== null;
-        const minDist = this.focusTarget === 'overview' ? 8 : isMoon ? 0.9 : 2.1;
+        const isBeltOrComet =
+          typeof this.focusTarget === 'object' &&
+          this.focusTarget.moonIdx === null &&
+          (this.belts.some((b) => b.bodyIndex === (this.focusTarget as { bodyIdx: number }).bodyIdx) ||
+            this.planets.some(
+              (p) =>
+                p.bodyIndex === (this.focusTarget as { bodyIdx: number }).bodyIdx &&
+                p.body.bodyType === 'Comet',
+            ));
+        const minDist =
+          this.focusTarget === 'overview' ? 8 : isMoon || isBeltOrComet ? 0.85 : 2.1;
         this.targetDist = Math.max(minDist, Math.min(95, this.targetDist * factor));
       },
       { passive: false },
@@ -656,7 +743,13 @@ export class SystemOrreryRenderer {
   private pickAt(
     clientX: number,
     clientY: number,
-  ): { kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet'; index: number; moonIndex?: number; label: string } | null {
+  ): {
+    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet' | 'belt';
+    index: number;
+    moonIndex?: number;
+    label: string;
+    hitPoint?: THREE.Vector3;
+  } | null {
     if (this.pickables.length === 0) return null;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -667,8 +760,23 @@ export class SystemOrreryRenderer {
     const meshes = this.pickables.map((p) => p.mesh);
     const hits = this.raycaster.intersectObjects(meshes, false);
     if (hits.length === 0) return null;
-    const hitObj = hits[0].object;
-    return this.pickables.find((p) => p.mesh === hitObj) ?? null;
+
+    // Prefer discrete objects (stars, planets, moons, comets, fleets) over wide belt toruses
+    let bestBelt: { entry: SystemOrreryRenderer['pickables'][number]; pt: THREE.Vector3 } | null = null;
+    for (const h of hits) {
+      const entry = this.pickables.find((p) => p.mesh === h.object);
+      if (!entry) continue;
+      if (entry.kind !== 'belt') {
+        return { ...entry, hitPoint: h.point.clone() };
+      }
+      if (!bestBelt) {
+        bestBelt = { entry, pt: h.point.clone() };
+      }
+    }
+    if (bestBelt) {
+      return { ...bestBelt.entry, hitPoint: bestBelt.pt };
+    }
+    return null;
   }
 
   public setSystem(
@@ -743,10 +851,23 @@ export class SystemOrreryRenderer {
           (entry.body.liveState?.hasStargate ||
             entry.body.liveState?.hasStarbase ||
             this.ships.length > 0);
-        this.targetDist = Math.max(3.1, entry.visualRadius * (hasInfra ? 5.8 : 4.6));
-        this.targetPitch = 0.36;
+        this.targetDist =
+          entry.body.bodyType === 'Comet'
+            ? 2.2
+            : Math.max(3.1, entry.visualRadius * (hasInfra ? 5.8 : 4.6));
+        this.targetPitch = entry.body.bodyType === 'Comet' ? 0.24 : 0.36;
         this.callbacks.onFocusChange?.(
           `${isPrimary ? '★ ' : ''}${entry.body.name} (${entry.body.bodyType})`,
+          target,
+        );
+        return;
+      }
+      const belt = this.belts.find((b) => b.bodyIndex === target.bodyIdx);
+      if (belt) {
+        this.targetDist = belt.isKuiper ? 4.2 : 3.2;
+        this.targetPitch = 0.30;
+        this.callbacks.onFocusChange?.(
+          `${belt.body.name} (${belt.body.orbitAu.toFixed(1)} AU)`,
           target,
         );
       }
@@ -974,46 +1095,197 @@ export class SystemOrreryRenderer {
   }
 
   private buildAsteroidBelt(
+    bodyIndex: number,
+    body: SystemBodyView,
     orbitRadius: number,
     isKuiper: boolean,
     seed: number,
   ): void {
-    const count = isKuiper ? 1100 : 850;
+    const count = isKuiper ? 1500 : 1150;
     const rand = seededRand(seed);
-    const geo = this.trackGeo(new THREE.DodecahedronGeometry(1, 0));
+    const beltGroup = new THREE.Group();
+    const halfWidth = isKuiper ? 1.85 : 1.08;
+    const maxY = isKuiper ? 0.52 : 0.28;
+
+    // Deformed craggy space-rock geometry (organic potato/faceted asteroid instead of uniform dodecahedron)
+    const geo = this.trackGeo(new THREE.IcosahedronGeometry(1, 1));
+    const gPos = geo.attributes.position;
+    for (let vi = 0; vi < gPos.count; vi++) {
+      const vx = gPos.getX(vi);
+      const vy = gPos.getY(vi);
+      const vz = gPos.getZ(vi);
+      const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+      const nx = vx / len;
+      const ny = vy / len;
+      const nz = vz / len;
+      const lump =
+        0.86 +
+        0.22 * Math.sin(nx * 3.1 + ny * 2.4 + seed * 0.1) * Math.cos(nz * 2.9 - nx * 1.7) +
+        0.10 * Math.cos(ny * 5.3 + nz * 4.7);
+      gPos.setXYZ(vi, vx * lump * 1.15, vy * lump * 0.82, vz * lump * 0.96);
+    }
+    geo.computeVertexNormals();
+
     const mat = this.trackMat(
       new THREE.MeshStandardMaterial({
-        color: isKuiper ? 0x9ec5e8 : 0xb09b82,
-        roughness: 0.88,
-        metalness: 0.12,
+        color: 0xffffff,
+        roughness: isKuiper ? 0.72 : 0.90,
+        metalness: isKuiper ? 0.08 : 0.16,
       }),
     );
     const inst = new THREE.InstancedMesh(geo, mat, count);
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
-    const halfWidth = isKuiper ? 1.8 : 1.05;
-    const maxY = isKuiper ? 0.55 : 0.30;
 
     for (let i = 0; i < count; i++) {
       const ang = rand() * Math.PI * 2;
-      const r = orbitRadius + (rand() + rand() - 1.0) * halfWidth;
+      // Radial distribution with subtle Kirkwood / Kuiper resonant gaps
+      let tNorm = (rand() + rand()) * 0.5;
+      if (Math.abs(tNorm - 0.38) < 0.032) {
+        tNorm += tNorm < 0.38 ? -0.045 : 0.045;
+      } else if (Math.abs(tNorm - 0.68) < 0.025) {
+        tNorm += tNorm < 0.68 ? -0.035 : 0.035;
+      }
+      const r = orbitRadius + (tNorm * 2.0 - 1.0) * halfWidth;
       const y = (rand() + rand() - 1.0) * maxY;
       dummy.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
       dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
-      const s = (isKuiper ? 0.055 : 0.048) + Math.pow(rand(), 3.0) * 0.14;
-      dummy.scale.set(s * (0.7 + rand() * 0.6), s * (0.6 + rand() * 0.5), s * (0.7 + rand() * 0.6));
+      const s = (isKuiper ? 0.045 : 0.040) + Math.pow(rand(), 3.2) * (isKuiper ? 0.16 : 0.14);
+      dummy.scale.set(
+        s * (0.68 + rand() * 0.65),
+        s * (0.55 + rand() * 0.55),
+        s * (0.68 + rand() * 0.65),
+      );
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
 
-      const shade = 0.62 + rand() * 0.5;
-      if (isKuiper) col.setRGB(0.62 * shade, 0.78 * shade, 0.94 * shade);
-      else col.setRGB(0.74 * shade, 0.66 * shade, 0.56 * shade);
+      const shade = 0.55 + rand() * 0.55;
+      const kindRoll = rand();
+      if (isKuiper) {
+        if (kindRoll > 0.80) {
+          // Reddish tholin / Pluto-like KBO
+          col.setRGB(0.76 * shade, 0.56 * shade, 0.48 * shade);
+        } else {
+          // Frost-white & pale methane/water ice
+          col.setRGB(0.68 * shade, 0.82 * shade, 0.96 * shade);
+        }
+      } else {
+        if (kindRoll > 0.82) {
+          // Metallic M-type
+          col.setRGB(0.80 * shade, 0.78 * shade, 0.74 * shade);
+        } else if (kindRoll > 0.38) {
+          // Silicate S-type
+          col.setRGB(0.74 * shade, 0.63 * shade, 0.51 * shade);
+        } else {
+          // Dark carbonaceous C-type
+          col.setRGB(0.42 * shade, 0.40 * shade, 0.39 * shade);
+        }
+      }
       inst.setColorAt(i, col);
     }
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    this.systemRoot.add(inst);
-    this.belts.push({ mesh: inst, speed: isKuiper ? 0.015 : 0.032 });
+    beltGroup.add(inst);
+
+    // 6 Hero larger dwarf planetoids / major asteroids (Ceres/Vesta or Pluto/Eris scale)
+    const heroCount = 6;
+    const heroGeo = this.trackGeo(new THREE.IcosahedronGeometry(1, 2));
+    const hPos = heroGeo.attributes.position;
+    for (let vi = 0; vi < hPos.count; vi++) {
+      const vx = hPos.getX(vi);
+      const vy = hPos.getY(vi);
+      const vz = hPos.getZ(vi);
+      const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+      const nx = vx / len;
+      const ny = vy / len;
+      const nz = vz / len;
+      const lump =
+        0.90 +
+        0.16 * Math.sin(nx * 2.8 + ny * 3.2 + seed) * Math.cos(nz * 3.1 - ny * 2.0) +
+        0.07 * Math.sin(nx * 6.4 - nz * 5.8);
+      hPos.setXYZ(vi, vx * lump * 1.12, vy * lump * 0.88, vz * lump * 0.96);
+    }
+    heroGeo.computeVertexNormals();
+    for (let hi = 0; hi < heroCount; hi++) {
+      const hAng = (hi / heroCount) * Math.PI * 2 + rand() * 0.6;
+      const hR = orbitRadius + (rand() - 0.5) * halfWidth * 1.1;
+      const hY = (rand() - 0.5) * maxY * 0.6;
+      const hScale = (isKuiper ? 0.22 : 0.18) + rand() * 0.12;
+      const hMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: isKuiper
+            ? hi % 3 === 0
+              ? 0xc4957e
+              : 0xbcd8ee
+            : hi % 2 === 0
+              ? 0x9b8977
+              : 0x76726e,
+          roughness: isKuiper ? 0.68 : 0.88,
+          metalness: isKuiper ? 0.06 : 0.14,
+        }),
+      );
+      const hMesh = new THREE.Mesh(heroGeo, hMat);
+      hMesh.position.set(Math.cos(hAng) * hR, hY, Math.sin(hAng) * hR);
+      hMesh.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+      hMesh.scale.setScalar(hScale);
+      beltGroup.add(hMesh);
+    }
+
+    // Subtle translucent zodiacal dust ring so belts are legible from overview without looking muddy
+    const dustGeo = this.trackGeo(
+      new THREE.RingGeometry(
+        Math.max(0.5, orbitRadius - halfWidth * 1.05),
+        orbitRadius + halfWidth * 1.05,
+        128,
+        1,
+      ),
+    );
+    const dustMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        vertexShader: RING_3D_VERT,
+        fragmentShader: BELT_DUST_FRAG,
+        uniforms: {
+          uInner: { value: Math.max(0.5, orbitRadius - halfWidth * 1.05) },
+          uOuter: { value: orbitRadius + halfWidth * 1.05 },
+          uColor: { value: new THREE.Color(isKuiper ? 0x6ba6d8 : 0xb39a7d) },
+          uSeed: { value: seed },
+          uOpacity: { value: isKuiper ? 0.11 : 0.09 },
+        },
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const dustRing = new THREE.Mesh(dustGeo, dustMat);
+    dustRing.rotation.x = Math.PI * 0.5;
+    beltGroup.add(dustRing);
+
+    // Invisible torus hit mesh so the user can click & zoom right into any section of the belt
+    const hitGeo = this.trackGeo(new THREE.TorusGeometry(orbitRadius, halfWidth * 0.82, 10, 64));
+    hitGeo.rotateX(Math.PI * 0.5);
+    const hitMesh = new THREE.Mesh(
+      hitGeo,
+      this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    beltGroup.add(hitMesh);
+
+    this.systemRoot.add(beltGroup);
+    this.pickables.push({
+      mesh: hitMesh,
+      kind: 'belt',
+      index: bodyIndex,
+      label: `${body.name} · ${isKuiper ? 'Kuiper Belt' : 'Asteroid Belt'} (${body.orbitAu.toFixed(1)} AU) — click to zoom`,
+    });
+    this.belts.push({
+      bodyIndex,
+      body,
+      group: beltGroup,
+      orbitRadius,
+      halfWidth,
+      speed: isKuiper ? 0.015 : 0.032,
+      isKuiper,
+      focusAngle: 0.72,
+    });
   }
 
   private buildOrbitalInfrastructure(
@@ -1353,7 +1625,7 @@ export class SystemOrreryRenderer {
       const orbitR = resolvedOrbitR.get(idx) ?? rawOrbitR(body.orbitAu);
 
       if (body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt') {
-        this.buildAsteroidBelt(orbitR, body.bodyType === 'KuiperBelt', body.seed);
+        this.buildAsteroidBelt(idx, body, orbitR, body.bodyType === 'KuiperBelt', body.seed);
         return;
       }
 
@@ -1384,9 +1656,10 @@ export class SystemOrreryRenderer {
       let planetMat: THREE.ShaderMaterial | undefined;
 
       if (isComet) {
-        // Irregular craggy icy comet nucleus (deformed icosahedron)
-        const nucGeo = this.trackGeo(new THREE.IcosahedronGeometry(visualRadius, 2));
+        // High-detail smooth-shaded bilobed icy-rocky comet nucleus (67P-style) with dark carbonaceous crust & frost patches
+        const nucGeo = this.trackGeo(new THREE.IcosahedronGeometry(visualRadius, 4));
         const posAttr = nucGeo.attributes.position;
+        const colors = new Float32Array(posAttr.count * 3);
         for (let vi = 0; vi < posAttr.count; vi++) {
           const vx = posAttr.getX(vi);
           const vy = posAttr.getY(vi);
@@ -1395,47 +1668,78 @@ export class SystemOrreryRenderer {
           const nx = vx / len;
           const ny = vy / len;
           const nz = vz / len;
-          const lump =
+          // Bilobed peanut pinch in the middle + organic boulder relief
+          const neckPinch = 1.0 - 0.34 * Math.exp(-Math.pow((nx - 0.12) / 0.28, 2.0));
+          const lobeScale = nx > 0.12 ? 0.82 : 1.06;
+          const crag =
             1.0 +
-            0.26 * Math.sin(nx * 3.7 + ny * 2.9 + body.seed) * Math.cos(nz * 4.1 - ny * 2.3) +
-            0.14 * Math.sin(nx * 8.2 - nz * 7.5 + body.seed * 0.3);
-          posAttr.setXYZ(vi, vx * lump * 1.25, vy * lump * 0.82, vz * lump * 0.95);
+            0.14 * Math.sin(nx * 4.3 + ny * 3.1 + body.seed) * Math.cos(nz * 4.7 - ny * 2.5) +
+            0.07 * Math.sin(nx * 9.8 - nz * 8.4 + body.seed * 0.3) +
+            0.035 * Math.cos(ny * 15.0 + nx * 13.0);
+          const rScale = neckPinch * lobeScale * crag;
+          posAttr.setXYZ(vi, vx * rScale * 1.42, vy * rScale * 0.86, vz * rScale * 0.94);
+
+          // Dark charcoal-slate dust crust with pale icy frost patches on ridges/pockets
+          const frostNoise =
+            0.5 +
+            0.5 *
+              Math.sin(nx * 6.5 + body.seed * 0.7) *
+              Math.cos(ny * 5.8 - nz * 6.2 + body.seed * 0.2);
+          const frost = Math.max(0, Math.min(1, (frostNoise - 0.56) * 2.8));
+          colors[vi * 3] = 0.22 + frost * 0.52;
+          colors[vi * 3 + 1] = 0.24 + frost * 0.60;
+          colors[vi * 3 + 2] = 0.28 + frost * 0.66;
         }
+        nucGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         nucGeo.computeVertexNormals();
         const nucMat = this.trackMat(
           new THREE.MeshStandardMaterial({
-            color: 0xa8c8dc,
-            roughness: 0.92,
-            metalness: 0.05,
-            flatShading: true,
+            vertexColors: true,
+            roughness: 0.88,
+            metalness: 0.04,
+            flatShading: false,
           }),
         );
         mesh = new THREE.Mesh(nucGeo, nucMat);
         pivot.add(mesh);
 
-        // Soft glowing icy coma around nucleus
-        const comaTex = this.trackTex(createRadialGlowTexture([0.55, 0.88, 1.0], false));
-        const coma = new THREE.Sprite(
+        // Tight inner cyan-white coma + delicate outer halo (preserves crisp nucleus visibility up close)
+        const innerComaTex = this.trackTex(createRadialGlowTexture([0.72, 0.94, 1.0], true));
+        const innerComa = new THREE.Sprite(
           this.trackMat(
             new THREE.SpriteMaterial({
-              map: comaTex,
+              map: innerComaTex,
               blending: THREE.AdditiveBlending,
               transparent: true,
               depthWrite: false,
-              opacity: 0.85,
+              opacity: 0.58,
             }),
           ),
         );
-        coma.scale.set(1.55, 1.55, 1);
-        pivot.add(coma);
+        innerComa.scale.set(0.95, 0.95, 1);
+        pivot.add(innerComa);
+
+        const outerComaTex = this.trackTex(createRadialGlowTexture([0.32, 0.76, 1.0], false));
+        const outerComa = new THREE.Sprite(
+          this.trackMat(
+            new THREE.SpriteMaterial({
+              map: outerComaTex,
+              blending: THREE.AdditiveBlending,
+              transparent: true,
+              depthWrite: false,
+              opacity: 0.28,
+            }),
+          ),
+        );
+        outerComa.scale.set(1.9, 1.9, 1);
+        pivot.add(outerComa);
 
         // Volumetric soft-edged dual anti-solar tails (flaring outward from head along +Z)
         const tailGroup = new THREE.Group();
 
-        // 1. Straight electric-blue ion tail (narrow at head, gentle flare outward)
-        const ionLen = 5.4;
-        const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.62, 0.14, ionLen, 24, 1, true));
-        // CylinderGeometry has +Y at top (radiusTop=0.62, uv.y=1) and -Y at bottom (radiusBottom=0.14, uv.y=0)
+        // 1. Straight slender electric-blue ion tail (rayed plasma streamers)
+        const ionLen = 5.8;
+        const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.42, 0.10, ionLen, 32, 16, true));
         ionGeo.rotateX(Math.PI * 0.5);
         ionGeo.translate(0, 0, ionLen * 0.5 + 0.04);
         const ionMat = this.trackMat(
@@ -1445,8 +1749,9 @@ export class SystemOrreryRenderer {
             uniforms: {
               uColor: { value: new THREE.Color(0x38bdf8) },
               uTime: { value: 0 },
-              uOpacity: { value: 0.58 },
-              uSpeed: { value: 4.2 },
+              uOpacity: { value: 0.64 },
+              uSpeed: { value: 4.5 },
+              uIsIon: { value: 1.0 },
             },
             transparent: true,
             blending: THREE.AdditiveBlending,
@@ -1457,20 +1762,28 @@ export class SystemOrreryRenderer {
         this.starShaderMats.push(ionMat);
         tailGroup.add(new THREE.Mesh(ionGeo, ionMat));
 
-        // 2. Broader warm golden-cream dust tail slightly offset
-        const dustLen = 4.4;
-        const dustGeo = this.trackGeo(new THREE.CylinderGeometry(1.05, 0.18, dustLen, 24, 1, true));
+        // 2. Gracefully curved warm golden-ivory dust tail (bent along +X as Z increases)
+        const dustLen = 4.9;
+        const dustGeo = this.trackGeo(new THREE.CylinderGeometry(0.92, 0.14, dustLen, 32, 20, true));
         dustGeo.rotateX(Math.PI * 0.5);
         dustGeo.translate(0, 0, dustLen * 0.5 + 0.06);
+        const dPos = dustGeo.attributes.position;
+        for (let vi = 0; vi < dPos.count; vi++) {
+          const dz = dPos.getZ(vi);
+          const frac = Math.max(0, dz / dustLen);
+          dPos.setX(vi, dPos.getX(vi) + frac * frac * 1.45 + frac * 0.24);
+        }
+        dustGeo.computeVertexNormals();
         const dustMat = this.trackMat(
           new THREE.ShaderMaterial({
             vertexShader: COMET_TAIL_VERT,
             fragmentShader: COMET_TAIL_FRAG,
             uniforms: {
-              uColor: { value: new THREE.Color(0xfbbf24) },
+              uColor: { value: new THREE.Color(0xf6d598) },
               uTime: { value: 0 },
-              uOpacity: { value: 0.34 },
-              uSpeed: { value: 2.1 },
+              uOpacity: { value: 0.36 },
+              uSpeed: { value: 1.9 },
+              uIsIon: { value: 0.0 },
             },
             transparent: true,
             blending: THREE.AdditiveBlending,
@@ -1479,9 +1792,7 @@ export class SystemOrreryRenderer {
           }),
         );
         this.starShaderMats.push(dustMat);
-        const dustMesh = new THREE.Mesh(dustGeo, dustMat);
-        dustMesh.rotation.y = 0.24;
-        tailGroup.add(dustMesh);
+        tailGroup.add(new THREE.Mesh(dustGeo, dustMat));
         pivot.add(tailGroup);
 
         const hitMesh = new THREE.Mesh(
@@ -1556,12 +1867,13 @@ export class SystemOrreryRenderer {
       mesh.rotation.z = (rand() - 0.5) * 0.42;
       pivot.add(mesh);
 
-      // Planetary rings
+      // Planetary rings (Saturn/Cassini-grade multi-band with live 3D planet shadow)
+      let ringMat: THREE.ShaderMaterial | undefined;
       if (body.hasRings) {
         const inner = visualRadius * Math.max(1.25, body.ringInner);
         const outer = visualRadius * Math.min(2.6, Math.max(body.ringOuter, 1.85));
-        const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 72, 1));
-        const ringMat = this.trackMat(
+        const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 128, 1));
+        ringMat = this.trackMat(
           new THREE.ShaderMaterial({
             vertexShader: RING_3D_VERT,
             fragmentShader: RING_3D_FRAG,
@@ -1571,6 +1883,10 @@ export class SystemOrreryRenderer {
               uColor: {
                 value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
               },
+              uStarPos: { value: new THREE.Vector3(0, 0, 0) },
+              uPlanetPos: { value: new THREE.Vector3(0, 0, 0) },
+              uPlanetRad: { value: visualRadius },
+              uSeed: { value: body.seed },
             },
             transparent: true,
             side: THREE.DoubleSide,
@@ -1672,6 +1988,7 @@ export class SystemOrreryRenderer {
         mesh,
         hitMesh,
         planetMat,
+        ringMat,
         moons: moonEntries,
       });
     });
@@ -1726,7 +2043,7 @@ export class SystemOrreryRenderer {
 
     // 2. Rotate asteroid & Kuiper belts prograde (matching planet orbital direction)
     for (const b of this.belts) {
-      b.mesh.rotation.y = -t * b.speed;
+      b.group.rotation.y = -t * b.speed;
     }
 
     // 3. Update planets, moons & comet tails
@@ -1745,6 +2062,10 @@ export class SystemOrreryRenderer {
       p.mesh.rotation.y = t * 0.32;
       if (p.planetMat) {
         p.planetMat.uniforms.uStarPos.value.copy(primaryStarPos);
+      }
+      if (p.ringMat) {
+        p.ringMat.uniforms.uStarPos.value.copy(primaryStarPos);
+        p.ringMat.uniforms.uPlanetPos.value.copy(p.pivot.position);
       }
 
       if (p.cometTailGroup) {
@@ -1815,6 +2136,16 @@ export class SystemOrreryRenderer {
           entry.moons[ft.moonIdx].pivot.getWorldPosition(this.desiredFocusPos);
         } else {
           this.desiredFocusPos.copy(entry.pivot.position);
+        }
+      } else {
+        const belt = this.belts.find((b) => b.bodyIndex === ft.bodyIdx);
+        if (belt) {
+          const worldAng = belt.focusAngle + t * belt.speed;
+          this.desiredFocusPos.set(
+            Math.cos(worldAng) * belt.orbitRadius,
+            0,
+            Math.sin(worldAng) * belt.orbitRadius,
+          );
         }
       }
     }
