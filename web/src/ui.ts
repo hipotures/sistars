@@ -1727,7 +1727,7 @@ export class UiController {
           row.maxPlanetRadiusEarth > 0
             ? `${formatAstrophysicalRadius(row.maxPlanetRadiusEarth)} • ${formatAstrophysicalMass(row.maxPlanetMassEarth)}`
             : '—';
-        const minStr = `<span class="c-iron">${Math.round(row.iron * 100)}</span>/<span class="c-bora">${Math.round(row.boranium * 100)}</span>/<span class="c-germ">${Math.round(row.germanium * 100)}</span>`;
+        const minStr = `<span class="c-iron">${Math.round(row.iron)}</span>/<span class="c-bora">${Math.round(row.boranium)}</span>/<span class="c-germ">${Math.round(row.germanium)}</span>`;
         return `<tr data-astro-sys="${row.systemIdx}" data-astro-x="${row.x}" data-astro-y="${row.y}" style="cursor:pointer;">
           <td><strong>#${row.systemIdx + 1}</strong></td>
           <td>${starBadge}${row.spectralClass}${binTag} <span style="color:var(--muted);font-size:0.62rem;">(${row.starMassSolar.toFixed(1)} M☉)</span></td>

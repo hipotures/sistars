@@ -6765,7 +6765,7 @@ impl Simulation {
                     records.richest_iron = Some(AstrographyRecord {
                         system_idx: i,
                         system_label: sys_label.clone(),
-                        detail: format!("Fe {:.0}%", iron * 100.0),
+                        detail: format!("Fe {:.0} kt", iron),
                         value: iron as f64,
                     });
                 }
@@ -6777,7 +6777,7 @@ impl Simulation {
                     records.richest_boranium = Some(AstrographyRecord {
                         system_idx: i,
                         system_label: sys_label.clone(),
-                        detail: format!("Bo {:.0}%", boranium * 100.0),
+                        detail: format!("Bo {:.0} kt", boranium),
                         value: boranium as f64,
                     });
                 }
@@ -6789,7 +6789,7 @@ impl Simulation {
                     records.richest_germanium = Some(AstrographyRecord {
                         system_idx: i,
                         system_label: sys_label.clone(),
-                        detail: format!("Ge {:.0}%", germanium * 100.0),
+                        detail: format!("Ge {:.0} kt", germanium),
                         value: germanium as f64,
                     });
                 }
