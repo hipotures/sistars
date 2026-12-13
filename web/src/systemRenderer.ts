@@ -389,7 +389,58 @@ void main() {
   vec3 bg = vec3(0.022, 0.032, 0.058);
 
   if (uIsStar == 1) {
-    float r = length(p);
+    if (uBodyType == 12) {
+    // Fast 3D cratered irregular asteroid / Centaur / captured moon (0 raymarching -> instant compile!)
+    float ang = fract(uSeed * 0.037) * 6.2831;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    // Subtle Eros/Ida elongated curved potato silhouette
+    float bend = (fract(uSeed * 0.091) - 0.5) * 0.28;
+    rp.y -= bend * (rp.x * rp.x - 0.12);
+    vec2 ep = vec2(rp.x / 0.78, rp.y / 0.48);
+    float edgeMod = 0.92 + 0.11 * snoiseT(vec3(normalize(ep + 0.001) * 2.1, fract(uSeed * 0.013) * 19.0));
+    float rr = length(ep) / edgeMod;
+    if (rr <= 1.0) {
+      vec2 sp = ep / edgeMod;
+      float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+      vec3 n = normalize(vec3(sp.x * 0.78, sp.y * 1.15, z));
+      vec3 cp = n * 4.8 + seedOff * 0.35;
+      float c1 = snoiseT(cp);
+      float c2 = snoiseT(cp * 2.4 + vec3(5.1, -3.7, 2.9));
+      float pit1 = smoothstep(0.32, 0.78, abs(c1));
+      float pit2 = smoothstep(0.28, 0.72, abs(c2));
+      float craterShade = clamp(0.62 + 0.28 * pit1 + 0.18 * pit2, 0.40, 1.15);
+      // Match exact spectral palettes from createAsteroidRockMaterial in orreryRenderer.ts
+      int pal = int(mod(floor(uSeed * 37.0 + 11.0), 5.0));
+      vec3 cDark = vec3(0.37, 0.26, 0.18);
+      vec3 cLight = vec3(0.78, 0.64, 0.49);
+      if (uIcePct > 0.2) {
+        if (pal == 0 || pal == 2 || pal == 4) {
+          cDark = vec3(0.16, 0.24, 0.31); cLight = vec3(0.59, 0.77, 0.89);
+        } else {
+          cDark = vec3(0.30, 0.18, 0.16); cLight = vec3(0.72, 0.48, 0.41);
+        }
+      } else if (pal == 1) {
+        cDark = vec3(0.11, 0.10, 0.12); cLight = vec3(0.32, 0.31, 0.30);
+      } else if (pal == 2) {
+        cDark = vec3(0.27, 0.31, 0.35); cLight = vec3(0.74, 0.77, 0.81);
+      } else if (pal == 3) {
+        cDark = vec3(0.30, 0.15, 0.13); cLight = vec3(0.69, 0.40, 0.32);
+      } else if (pal == 4) {
+        cDark = vec3(0.36, 0.35, 0.32); cLight = vec3(0.84, 0.82, 0.77);
+      }
+      vec3 albedo = mix(cDark, cLight, clamp(0.5 + 0.45 * c1 + 0.25 * c2, 0.0, 1.0)) * craterShade;
+      vec3 nBump = normalize(n + vec3(c2 * 0.28, c1 * 0.28, 0.0));
+      float ndl = smoothstep(-0.14, 0.84, dot(nBump, L)) * smoothstep(-0.20, 0.28, dot(n, L));
+      vec3 lit = albedo * (vec3(0.03, 0.035, 0.048) + uStarColor * ndl * 1.18);
+      float aa = 1.0 - smoothstep(0.94, 1.0, rr);
+      col = mix(col, lit, aa);
+    }
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  float r = length(p);
 
     if (uStarKind == 4) {
       // Black Hole: pitch-black event horizon, blazing photon ring & gravitationally lensed accretion disk
@@ -1688,6 +1739,57 @@ void main() {
     }
   }
 
+  if (uBodyType == 12) {
+    // Fast 3D cratered irregular asteroid / Centaur / captured moon (0 raymarching -> instant compile!)
+    float ang = fract(uSeed * 0.037) * 6.2831;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    // Subtle Eros/Ida elongated curved potato silhouette
+    float bend = (fract(uSeed * 0.091) - 0.5) * 0.28;
+    rp.y -= bend * (rp.x * rp.x - 0.12);
+    vec2 ep = vec2(rp.x / 0.78, rp.y / 0.48);
+    float edgeMod = 0.92 + 0.11 * snoiseT(vec3(normalize(ep + 0.001) * 2.1, fract(uSeed * 0.013) * 19.0));
+    float rr = length(ep) / edgeMod;
+    if (rr <= 1.0) {
+      vec2 sp = ep / edgeMod;
+      float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+      vec3 n = normalize(vec3(sp.x * 0.78, sp.y * 1.15, z));
+      vec3 cp = n * 4.8 + seedOff * 0.35;
+      float c1 = snoiseT(cp);
+      float c2 = snoiseT(cp * 2.4 + vec3(5.1, -3.7, 2.9));
+      float pit1 = smoothstep(0.32, 0.78, abs(c1));
+      float pit2 = smoothstep(0.28, 0.72, abs(c2));
+      float craterShade = clamp(0.62 + 0.28 * pit1 + 0.18 * pit2, 0.40, 1.15);
+      // Match exact spectral palettes from createAsteroidRockMaterial in orreryRenderer.ts
+      int pal = int(mod(floor(uSeed * 37.0 + 11.0), 5.0));
+      vec3 cDark = vec3(0.37, 0.26, 0.18);
+      vec3 cLight = vec3(0.78, 0.64, 0.49);
+      if (uIcePct > 0.2) {
+        if (pal == 0 || pal == 2 || pal == 4) {
+          cDark = vec3(0.16, 0.24, 0.31); cLight = vec3(0.59, 0.77, 0.89);
+        } else {
+          cDark = vec3(0.30, 0.18, 0.16); cLight = vec3(0.72, 0.48, 0.41);
+        }
+      } else if (pal == 1) {
+        cDark = vec3(0.11, 0.10, 0.12); cLight = vec3(0.32, 0.31, 0.30);
+      } else if (pal == 2) {
+        cDark = vec3(0.27, 0.31, 0.35); cLight = vec3(0.74, 0.77, 0.81);
+      } else if (pal == 3) {
+        cDark = vec3(0.30, 0.15, 0.13); cLight = vec3(0.69, 0.40, 0.32);
+      } else if (pal == 4) {
+        cDark = vec3(0.36, 0.35, 0.32); cLight = vec3(0.84, 0.82, 0.77);
+      }
+      vec3 albedo = mix(cDark, cLight, clamp(0.5 + 0.45 * c1 + 0.25 * c2, 0.0, 1.0)) * craterShade;
+      vec3 nBump = normalize(n + vec3(c2 * 0.28, c1 * 0.28, 0.0));
+      float ndl = smoothstep(-0.14, 0.84, dot(nBump, L)) * smoothstep(-0.20, 0.28, dot(n, L));
+      vec3 lit = albedo * (vec3(0.03, 0.035, 0.048) + uStarColor * ndl * 1.18);
+      float aa = 1.0 - smoothstep(0.94, 1.0, rr);
+      col = mix(col, lit, aa);
+    }
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
   float r = length(p);
   if (r <= rad) {
     vec2 sp = p / rad;
@@ -1798,7 +1900,8 @@ function renderPlanetThumbnailGl(
 
   const loc = (name: string) => gl.getUniformLocation(prog, name);
   const hasRings = 'hasRings' in body && body.hasRings;
-  gl.uniform1i(loc('uBodyType'), bodyTypeToInt(body.bodyType));
+  const isIrregMoon = 'isIrregular' in body && body.isIrregular;
+  gl.uniform1i(loc('uBodyType'), isIrregMoon ? 12 : bodyTypeToInt(body.bodyType));
   gl.uniform1f(loc('uSeed'), body.seed % 100000);
   gl.uniform1f(loc('uTempK'), body.tempK);
   gl.uniform1f(loc('uWaterPct'), body.waterPct);
@@ -2170,6 +2273,7 @@ export function renderProceduralThumbnailTo2d(
 
   if (target.kind === 'moon') {
     const m = target.moon;
+    if (renderPlanetThumbnailGl(destCanvas, m, target.star)) return;
     if (m.isIrregular) {
       const rand = seededThumbRand(m.seed);
       const rad = w * 0.28;
@@ -2294,6 +2398,7 @@ export function renderProceduralThumbnailTo2d(
   }
 
   if (b.bodyType === 'MinorAsteroid') {
+    if (renderPlanetThumbnailGl(destCanvas, b, target.star)) return;
     const rand = seededThumbRand(b.seed);
     const rad = w * 0.27;
     const paletteRoll = Math.abs(Math.floor(b.seed * 37 + 11)) % 5;
