@@ -1602,12 +1602,13 @@ function drawPlanetThumbnail2d(
   icePct: number,
   atmoDensity: number,
   atmoRgb: [number, number, number],
+  cloudPct: number,
   hasRings: boolean,
   ringRgb: [number, number, number],
 ): void {
   const cx = w * 0.5;
   const cy = h * 0.5;
-  const rad = Math.min(w, h) * (hasRings ? 0.25 : 0.36);
+  const rad = Math.min(w, h) * (hasRings ? 0.25 : 0.37);
   const rand = seededThumbRand(seed);
 
   const drawRingHalf = (front: boolean) => {
@@ -1618,14 +1619,19 @@ function drawPlanetThumbnail2d(
     ctx.rect(-w, front ? 0 : -h, w * 2, h);
     ctx.clip();
     const inner = rad * 1.32;
-    const outer = rad * 1.98;
+    const outer = rad * 2.02;
     const tilt = 0.34;
     for (let i = 0; i < 3; i++) {
       const rMid = inner + ((i + 0.5) / 3) * (outer - inner);
-      const bandW = (outer - inner) * (i === 1 ? 0.34 : 0.22);
+      const bandW = (outer - inner) * (i === 1 ? 0.36 : 0.22);
       ctx.beginPath();
       ctx.ellipse(0, 0, rMid, rMid * tilt, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = rgbStr(ringRgb[0], ringRgb[1], ringRgb[2], i === 1 ? 0.72 : 0.42);
+      ctx.strokeStyle = rgbStr(
+        Math.min(1, ringRgb[0] * 1.15),
+        Math.min(1, ringRgb[1] * 1.15),
+        Math.min(1, ringRgb[2] * 1.15),
+        i === 1 ? 0.82 : 0.48,
+      );
       ctx.lineWidth = bandW;
       ctx.stroke();
     }
@@ -1634,56 +1640,66 @@ function drawPlanetThumbnail2d(
 
   if (hasRings) drawRingHalf(false);
 
-  // Sphere base palette by biome
-  let cLight: [number, number, number] = [0.46, 0.70, 0.50];
-  let cDark: [number, number, number] = [0.12, 0.26, 0.38];
+  // Match the exact biome + atmosphere color palette used in SURFACE_EVAL_GLSL
+  const mixC = (
+    a: [number, number, number],
+    b: [number, number, number],
+    t: number,
+  ): [number, number, number] => [
+    a[0] * (1 - t) + b[0] * t,
+    a[1] * (1 - t) + b[1] * t,
+    a[2] * (1 - t) + b[2] * t,
+  ];
+
+  let cLight: [number, number, number] = [0.46, 0.72, 0.52];
+  let cMid: [number, number, number] = [0.24, 0.50, 0.62];
   let cBand: [number, number, number] = [0.76, 0.84, 0.78];
 
   switch (bodyType) {
     case 'GasGiant':
-      cLight = [0.88, 0.74, 0.54];
-      cDark = [0.44, 0.28, 0.18];
-      cBand = [0.96, 0.90, 0.78];
+      cLight = mixC([0.92, 0.80, 0.60], atmoRgb, 0.38);
+      cMid = mixC([0.66, 0.46, 0.30], atmoRgb, 0.35);
+      cBand = mixC([0.98, 0.92, 0.82], atmoRgb, 0.20);
       break;
     case 'IceGiant':
-      cLight = [0.46, 0.76, 0.96];
-      cDark = [0.14, 0.34, 0.62];
-      cBand = [0.76, 0.92, 1.0];
+      cLight = mixC([0.54, 0.82, 1.0], atmoRgb, 0.45);
+      cMid = mixC([0.22, 0.52, 0.84], atmoRgb, 0.40);
+      cBand = [0.82, 0.94, 1.0];
       break;
     case 'Oceanic':
-      cLight = [0.16, 0.54, 0.84];
-      cDark = [0.04, 0.18, 0.42];
-      cBand = [0.86, 0.94, 1.0];
+      cLight = [0.22, 0.64, 0.94];
+      cMid = [0.08, 0.34, 0.66];
+      cBand = [0.88, 0.95, 1.0];
       break;
     case 'Terrestrial':
-      cLight = [0.22, 0.54, 0.76];
-      cDark = [0.07, 0.22, 0.40];
-      cBand = [0.34, 0.62, 0.34];
+      cLight = [0.24, 0.60, 0.86];
+      cMid = [0.10, 0.34, 0.60];
+      cBand = [0.34, 0.66, 0.34];
       break;
     case 'Desert':
-      cLight = [0.88, 0.66, 0.40];
-      cDark = [0.48, 0.28, 0.16];
-      cBand = [0.74, 0.48, 0.26];
+      cLight = [0.92, 0.70, 0.44];
+      cMid = [0.68, 0.42, 0.24];
+      cBand = [0.82, 0.56, 0.32];
       break;
     case 'Ice':
-      cLight = [0.80, 0.90, 0.98];
-      cDark = [0.38, 0.54, 0.70];
+      cLight = mixC([0.76, 0.90, 1.0], atmoRgb, 0.30);
+      cMid = mixC([0.36, 0.60, 0.84], atmoRgb, 0.35);
       cBand = [0.95, 0.98, 1.0];
       break;
     case 'Volcanic':
-      cLight = [0.34, 0.22, 0.18];
-      cDark = [0.12, 0.08, 0.08];
-      cBand = [1.0, 0.42, 0.10];
+      cLight = [0.42, 0.28, 0.23];
+      cMid = [0.22, 0.14, 0.12];
+      cBand = [1.0, 0.44, 0.10];
       break;
     case 'Dwarf':
-      cLight = [0.74, 0.66, 0.58];
-      cDark = [0.32, 0.24, 0.22];
-      cBand = [0.92, 0.94, 0.98];
+      cLight = [0.80, 0.72, 0.64];
+      cMid = [0.46, 0.38, 0.34];
+      cBand = [0.95, 0.97, 1.0];
       break;
     default: // Rock
-      cLight = [0.64, 0.62, 0.60];
-      cDark = [0.28, 0.27, 0.28];
-      cBand = [0.46, 0.45, 0.44];
+      cLight = [0.70, 0.68, 0.65];
+      cMid = [0.42, 0.40, 0.39];
+      cBand = [0.56, 0.54, 0.52];
       break;
   }
 
@@ -1692,94 +1708,126 @@ function drawPlanetThumbnail2d(
   ctx.arc(cx, cy, rad, 0, Math.PI * 2);
   ctx.clip();
 
-  // Lit base sphere
+  // Bright sunlit sphere gradient (light coming from top-left)
   const baseGrad = ctx.createRadialGradient(
-    cx - rad * 0.38,
-    cy - rad * 0.34,
-    rad * 0.1,
+    cx - rad * 0.36,
+    cy - rad * 0.32,
+    rad * 0.08,
     cx,
     cy,
-    rad * 1.12,
+    rad * 1.15,
   );
-  baseGrad.addColorStop(0, rgbStr(cLight[0], cLight[1], cLight[2]));
-  baseGrad.addColorStop(0.68, rgbStr((cLight[0] + cDark[0]) * 0.5, (cLight[1] + cDark[1]) * 0.5, (cLight[2] + cDark[2]) * 0.5));
-  baseGrad.addColorStop(1, rgbStr(cDark[0] * 0.55, cDark[1] * 0.55, cDark[2] * 0.55));
+  baseGrad.addColorStop(0, rgbStr(Math.min(1, cLight[0] * 1.12), Math.min(1, cLight[1] * 1.12), Math.min(1, cLight[2] * 1.12)));
+  baseGrad.addColorStop(0.58, rgbStr(cLight[0], cLight[1], cLight[2]));
+  baseGrad.addColorStop(1, rgbStr(cMid[0], cMid[1], cMid[2]));
   ctx.fillStyle = baseGrad;
   ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
 
-  // Surface details: latitude bands for giants, continents/craters/lava for rocky worlds
+  // Surface features
   if (bodyType === 'GasGiant' || bodyType === 'IceGiant') {
-    for (let i = 0; i < 6; i++) {
-      const y = cy - rad + ((i + 0.5) / 6) * rad * 2;
-      const bh = rad * (0.14 + rand() * 0.14);
-      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.16 + rand() * 0.22);
+    for (let i = 0; i < 7; i++) {
+      const y = cy - rad + ((i + 0.5) / 7) * rad * 2;
+      const bh = rad * (0.14 + rand() * 0.16);
+      const useDark = i % 2 === 1;
+      ctx.fillStyle = useDark
+        ? rgbStr(cMid[0] * 0.85, cMid[1] * 0.85, cMid[2] * 0.85, 0.34 + rand() * 0.22)
+        : rgbStr(cBand[0], cBand[1], cBand[2], 0.28 + rand() * 0.24);
       ctx.fillRect(cx - rad, y - bh * 0.5, rad * 2, bh);
     }
   } else if (bodyType === 'Volcanic') {
-    ctx.strokeStyle = rgbStr(1.0, 0.42, 0.08, 0.72);
-    ctx.lineWidth = Math.max(1, rad * 0.06);
-    for (let i = 0; i < 5; i++) {
+    ctx.strokeStyle = rgbStr(1.0, 0.44, 0.08, 0.85);
+    ctx.lineWidth = Math.max(1.2, rad * 0.065);
+    for (let i = 0; i < 6; i++) {
       ctx.beginPath();
-      const sx = cx + (rand() - 0.5) * rad * 1.2;
-      const sy = cy + (rand() - 0.5) * rad * 1.2;
+      const sx = cx + (rand() - 0.55) * rad * 1.2;
+      const sy = cy + (rand() - 0.55) * rad * 1.2;
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (rand() - 0.5) * rad * 0.7, sy + (rand() - 0.5) * rad * 0.7);
+      ctx.lineTo(sx + (rand() - 0.5) * rad * 0.75, sy + (rand() - 0.5) * rad * 0.75);
       ctx.stroke();
     }
   } else if (bodyType === 'Terrestrial' || (bodyType === 'Oceanic' && waterPct < 0.92)) {
-    for (let i = 0; i < 6; i++) {
-      const px = cx + (rand() - 0.55) * rad * 1.2;
-      const py = cy + (rand() - 0.5) * rad * 1.1;
+    for (let i = 0; i < 7; i++) {
+      const px = cx + (rand() - 0.55) * rad * 1.25;
+      const py = cy + (rand() - 0.5) * rad * 1.15;
       const pr = rad * (0.18 + rand() * 0.26);
-      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.55);
+      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.68);
       ctx.beginPath();
-      ctx.ellipse(px, py, pr, pr * (0.6 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(px, py, pr, pr * (0.55 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
   } else {
-    // Craters / albedo patches
-    for (let i = 0; i < 7; i++) {
+    // Crisp crater rings & bowls for Rock / Dwarf / Desert / Ice
+    for (let i = 0; i < 8; i++) {
       const px = cx + (rand() - 0.55) * rad * 1.3;
-      const py = cy + (rand() - 0.5) * rad * 1.3;
+      const py = cy + (rand() - 0.55) * rad * 1.3;
       const pr = rad * (0.08 + rand() * 0.14);
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillStyle = 'rgba(0,0,0,0.20)';
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
+    if (bodyType === 'Dwarf') {
+      // Bright Occator-style salt/ice deposit
+      const sx = cx + (rand() - 0.5) * rad * 0.6;
+      const sy = cy + (rand() - 0.5) * rad * 0.6;
+      const sg = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, rad * 0.18);
+      sg.addColorStop(0, 'rgba(255,255,255,0.92)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad * 0.18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Soft white cloud wisps when cloudPct > 0.08
+  if (cloudPct > 0.08 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
+    const cloudCount = Math.min(8, Math.max(3, Math.round(cloudPct * 10)));
+    for (let i = 0; i < cloudCount; i++) {
+      const px = cx + (rand() - 0.55) * rad * 1.3;
+      const py = cy + (rand() - 0.5) * rad * 1.2;
+      const pr = rad * (0.18 + rand() * 0.24);
+      ctx.fillStyle = `rgba(242,248,255,${Math.min(0.62, cloudPct * 0.72).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(px, py, pr * 1.35, pr * 0.58, (rand() - 0.5) * 0.8, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   // Polar ice caps
-  if (icePct > 0.12 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
-    const capH = rad * Math.min(0.45, icePct * 0.5);
-    ctx.fillStyle = 'rgba(232,244,255,0.72)';
+  if (icePct > 0.14 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
+    const capH = rad * Math.min(0.42, icePct * 0.45);
+    ctx.fillStyle = 'rgba(236,246,255,0.78)';
     ctx.fillRect(cx - rad, cy - rad, rad * 2, capH);
     ctx.fillRect(cx - rad, cy + rad - capH, rad * 2, capH);
   }
 
-  // Crisp 3D crescent night shadow
+  // Clean sunlit crescent terminator (leaves ~70% of the globe bright & vivid, dark only on far bottom-right limb)
   const shadowGrad = ctx.createRadialGradient(
-    cx - rad * 0.42,
-    cy - rad * 0.30,
-    rad * 0.48,
-    cx + rad * 0.28,
-    cy + rad * 0.22,
-    rad * 1.25,
+    cx - rad * 0.34,
+    cy - rad * 0.28,
+    rad * 0.58,
+    cx - rad * 0.14,
+    cy - rad * 0.12,
+    rad * 1.18,
   );
   shadowGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  shadowGrad.addColorStop(0.62, 'rgba(3,6,14,0.26)');
-  shadowGrad.addColorStop(1, 'rgba(2,4,10,0.86)');
+  shadowGrad.addColorStop(0.68, 'rgba(4,8,18,0.14)');
+  shadowGrad.addColorStop(1, 'rgba(2,5,14,0.82)');
   ctx.fillStyle = shadowGrad;
   ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
   ctx.restore();
 
-  // Atmospheric rim glow
+  // Soft atmospheric Fresnel rim glow
   if (atmoDensity > 0.08) {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.strokeStyle = rgbStr(atmoRgb[0], atmoRgb[1], atmoRgb[2], Math.min(0.65, atmoDensity * 0.7));
-    ctx.lineWidth = Math.max(1.2, rad * 0.09);
+    ctx.strokeStyle = rgbStr(atmoRgb[0], atmoRgb[1], atmoRgb[2], Math.min(0.72, 0.25 + atmoDensity * 0.55));
+    ctx.lineWidth = Math.max(1.3, rad * 0.09);
     ctx.stroke();
     ctx.restore();
   }
@@ -1907,6 +1955,7 @@ export function renderProceduralThumbnailTo2d(
       m.icePct,
       m.atmoDensity,
       m.atmoColorRgb,
+      m.cloudPct,
       false,
       [0.8, 0.8, 0.8],
     );
@@ -2036,6 +2085,7 @@ export function renderProceduralThumbnailTo2d(
     b.icePct,
     b.atmoDensity,
     b.atmoColorRgb,
+    b.cloudPct,
     b.hasRings,
     b.ringColorRgb,
   );
