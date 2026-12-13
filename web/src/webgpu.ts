@@ -1198,6 +1198,8 @@ const FLEET_LINES_WGSL =
 struct LineOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) color: vec4<f32>,
+  @location(1) worldPos: vec2<f32>,
+  @location(2) ownFleet: f32,
 };
 
 @vertex
@@ -1219,6 +1221,8 @@ fn vs_main(
     var emptyOut: LineOut;
     emptyOut.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     emptyOut.color = vec4<f32>(0.0);
+    emptyOut.worldPos = vec2<f32>(0.0);
+    emptyOut.ownFleet = 0.0;
     return emptyOut;
   }
 
@@ -1234,11 +1238,16 @@ fn vs_main(
   var out: LineOut;
   out.pos = screenToClip(worldToScreen(worldP));
   out.color = col;
+  out.worldPos = worldP;
+  out.ownFleet = select(0.0, 1.0, inMask);
   return out;
 }
 
 @fragment
 fn fs_main(in: LineOut) -> @location(0) vec4<f32> {
+  if (isLensActive() && in.ownFleet < 0.5 && !isPointScanned(in.worldPos)) {
+    discard;
+  }
   return in.color;
 }
 `;
@@ -1328,10 +1337,12 @@ fn fs_main(in: FleetOut) -> @location(0) vec4<f32> {
 
 const DYNAMIC_LINES_WGSL =
   COMMON_WGSL +
+  PLANET_FOW_BINDINGS_WGSL +
   /* wgsl */ `
 struct DynLineOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) color: vec4<f32>,
+  @location(1) worldPos: vec2<f32>,
 };
 
 @vertex
@@ -1342,11 +1353,15 @@ fn vs_main(
   var out: DynLineOut;
   out.pos = screenToClip(worldToScreen(worldPos));
   out.color = color;
+  out.worldPos = worldPos;
   return out;
 }
 
 @fragment
 fn fs_main(in: DynLineOut) -> @location(0) vec4<f32> {
+  if (isLensActive() && !isPointScanned(in.worldPos)) {
+    discard;
+  }
   return in.color;
 }
 `;
@@ -1899,10 +1914,10 @@ export class WebGpuGalaxyBackend {
       primitive: { topology: 'triangle-list', cullMode: 'none' },
     });
 
-    // 7. Dynamic lines pipeline (wormholes, jump FX, combat lasers)
+    // 7. Dynamic lines pipeline (wormholes, jump FX, combat lasers — FoW-clipped in Civ Mode)
     const dynLinesMod = device.createShaderModule({ code: DYNAMIC_LINES_WGSL });
     this.dynamicLinesPipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: compositePipelineLayout,
       vertex: {
         module: dynLinesMod,
         entryPoint: 'vs_main',
@@ -2242,16 +2257,16 @@ export class WebGpuGalaxyBackend {
       pass.draw(3);
     }
 
-    // Layer 2: Dynamic lines (wormhole links, jump FX, combat lasers)
-    if (dynLineVerts > 0 && this.dynamicLinesGpuBuf.gpuBuffer) {
-      pass.setPipeline(this.dynamicLinesPipeline);
-      pass.setVertexBuffer(0, this.dynamicLinesGpuBuf.gpuBuffer);
-      pass.draw(dynLineVerts);
-    }
-
     // Bind scanner signal textures at @group(1) for Fog-of-War Empire Lens filtering
     if (this.fieldTexBindGroup) {
       pass.setBindGroup(1, this.fieldTexBindGroup);
+
+      // Layer 2: Dynamic lines (wormhole links, jump FX, combat lasers — FoW-clipped in Civ Mode)
+      if (dynLineVerts > 0 && this.dynamicLinesGpuBuf.gpuBuffer) {
+        pass.setPipeline(this.dynamicLinesPipeline);
+        pass.setVertexBuffer(0, this.dynamicLinesGpuBuf.gpuBuffer);
+        pass.draw(dynLineVerts);
+      }
 
       // Layer 3: Debris fields
       if (dBuf && debrisCount > 0) {

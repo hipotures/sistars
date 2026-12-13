@@ -528,7 +528,16 @@ export class GalaxyRenderer {
 
     // Lightweight 2D overlay: #ID labels (<= 250 visible planets), selection/hover outlines,
     // fuel range circles, wormhole endpoints, combat rings, selected fleet trajectory, scale bar.
-    this.drawOverlay(frame, transform, denseFactor, selection, hovered, selectedFleet);
+    this.drawOverlay(
+      frame,
+      transform,
+      denseFactor,
+      selection,
+      hovered,
+      selectedFleet,
+      empRanges,
+      fieldSettings.empireMask,
+    );
 
     // Advance ephemeral FX TTLs once per frame
     for (let i = this.jumpFx.length - 1; i >= 0; i--) {
@@ -814,6 +823,8 @@ export class GalaxyRenderer {
     selection: MapSelection,
     hovered: HitTarget,
     selectedFleet: FleetView | null,
+    empRanges: [number, number, number, number][],
+    empireMask: number,
   ): void {
     const ctx = this.overlayCtx;
     const W = this.cssW;
@@ -875,9 +886,31 @@ export class GalaxyRenderer {
       ctx.lineWidth = 1.0;
     };
 
+    // Fog-of-War helper for overlay FX (wormholes & combat shockwaves) when Civ Mode / Empire Lens is active
+    const lensActive = (empireMask & 0x8000) === 0;
+    const planetCountTotal = Math.floor(planetsBuf.length / PLANET_STRIDE);
+    const isWorldPointScanned = (wx: number, wy: number): boolean => {
+      if (!lensActive) return true;
+      for (let i = 0; i < planetCountTotal; i++) {
+        const off = i * PLANET_STRIDE;
+        const owner = Math.round(planetsBuf[off + 2]);
+        if (owner <= 0) continue;
+        if ((empireMask & (1 << (owner - 1))) === 0) continue;
+        const range = empRanges[owner]?.[0] ?? 0;
+        if (range <= 0) continue;
+        const dx = wx - planetsBuf[off];
+        const dy = wy - planetsBuf[off + 1];
+        if (dx * dx + dy * dy <= range * range) return true;
+      }
+      return false;
+    };
+
     // 1. Wormhole portal rings & selection/hover highlight (<= 5 pairs, negligible cost)
     for (let i = 0; i < hud.wormholes.length; i++) {
       const wh = hud.wormholes[i];
+      const v1 = isWorldPointScanned(wh.x1, wh.y1);
+      const v2 = isWorldPointScanned(wh.x2, wh.y2);
+      if (!v1 && !v2) continue;
       const isSel = i === selectedWormhole;
       const isHov = i === hoveredWormhole;
       const x1 = sx(wh.x1);
@@ -885,7 +918,7 @@ export class GalaxyRenderer {
       const x2 = sx(wh.x2);
       const y2 = sy(wh.y2);
 
-      if (isSel || isHov) {
+      if ((isSel || isHov) && v1 && v2) {
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
@@ -896,10 +929,12 @@ export class GalaxyRenderer {
         ctx.setLineDash([]);
       }
 
-      for (const [wx, wy] of [
-        [x1, y1],
-        [x2, y2],
-      ]) {
+      const endpoints: [number, number, boolean][] = [
+        [x1, y1, v1],
+        [x2, y2, v2],
+      ];
+      for (const [wx, wy, vis] of endpoints) {
+        if (!vis) continue;
         if (isSel) {
           drawSelectionBeacon(wx, wy, 12, '240,171,252');
         } else {
@@ -917,9 +952,10 @@ export class GalaxyRenderer {
       ctx.lineWidth = 1.0;
     }
 
-    // 2. Combat explosion shockwave rings (<= 35 active)
+    // 2. Combat explosion shockwave rings (<= 35 active, FoW-filtered in Civ Mode)
     for (let i = 0; i < this.combatFx.length; i++) {
       const fx = this.combatFx[i];
+      if (!isWorldPointScanned(fx.mx, fx.my)) continue;
       ctx.beginPath();
       ctx.arc(sx(fx.mx), sy(fx.my), (11 - fx.ttl) * 2.1, 0, Math.PI * 2);
       ctx.strokeStyle = fx.col;
