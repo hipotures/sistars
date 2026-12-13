@@ -621,6 +621,220 @@ fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
 }
 `;
 
+const PLANETARY_NEBULA_WGSL =
+  COMMON_WGSL +
+  /* wgsl */ `
+struct PNebOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,         // rotated local quad coord in [-1..1]
+  @location(1) pxRad: f32,
+  @location(2) kind: f32,             // 0=Ring/Helix, 1=Bipolar/Dumbbell, 2=CatEye/Shells, 3=Torn SNR
+  @location(3) hasCore: f32,          // 1.0 = central white dwarf, 0.0 = disrupted / empty core
+  @location(4) paletteVar: f32,
+  @location(5) seed: f32,
+};
+
+fn pnMod289_3(x: vec3<f32>) -> vec3<f32> {
+  return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn pnMod289_2(x: vec2<f32>) -> vec2<f32> {
+  return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn pnPermute3(x: vec3<f32>) -> vec3<f32> {
+  return pnMod289_3(((x * 34.0) + vec3<f32>(1.0)) * x);
+}
+
+fn pnNoise(v: vec2<f32>) -> f32 {
+  let C = vec4<f32>(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  var i = floor(v + vec2<f32>(dot(v, C.yy)));
+  let x0 = v - i + vec2<f32>(dot(i, C.xx));
+  let i1 = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), x0.x > x0.y);
+  var x12 = x0.xyxy + C.xxzz;
+  x12 = vec4<f32>(x12.xy - i1, x12.zw);
+  i = pnMod289_2(i);
+  let p = pnPermute3(
+    pnPermute3(vec3<f32>(i.y) + vec3<f32>(0.0, i1.y, 1.0))
+      + vec3<f32>(i.x) + vec3<f32>(0.0, i1.x, 1.0),
+  );
+  var m = max(vec3<f32>(0.5) - vec3<f32>(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3<f32>(0.0));
+  m = m * m;
+  m = m * m;
+  let x = 2.0 * fract(p * C.www) - vec3<f32>(1.0);
+  let h = abs(x) - vec3<f32>(0.5);
+  let ox = floor(x + vec3<f32>(0.5));
+  let a0 = x - ox;
+  m = m * (vec3<f32>(1.79284291400159) - 0.85373472095314 * (a0 * a0 + h * h));
+  let g = vec3<f32>(
+    a0.x * x0.x + h.x * x0.y,
+    a0.y * x12.x + h.y * x12.y,
+    a0.z * x12.z + h.z * x12.w,
+  );
+  return 0.5 + 0.5 * clamp(130.0 * dot(m, g), -1.0, 1.0);
+}
+
+fn pnFbm4(p0: vec2<f32>) -> f32 {
+  var p = p0;
+  var v = 0.0;
+  var a = 0.52;
+  var norm = 0.0;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+    v = v + a * pnNoise(p);
+    norm = norm + a;
+    p = rot * p * 2.06 + vec2<f32>(5.7, -4.3);
+    a = a * 0.52;
+  }
+  return v / max(0.001, norm);
+}
+
+@vertex
+fn vs_main(
+  @builtin(vertex_index) vid: u32,
+  @location(0) a0: vec4<f32>, // [worldX, worldY, radiusWorld, angle]
+  @location(1) a1: vec4<f32>, // [kind, hasCore, paletteVar, seed]
+) -> PNebOut {
+  var out: PNebOut;
+  let centerPx = worldToScreen(a0.xy);
+  let pxRad = a0.z * cam.scale;
+
+  // Vertex-stage frustum & macro-LOD culling (0 fragment cost when zoomed out or off-screen)
+  if (
+    pxRad < 2.4 ||
+    centerPx.x + pxRad < 0.0 ||
+    centerPx.x - pxRad > cam.viewportW ||
+    centerPx.y + pxRad < 0.0 ||
+    centerPx.y - pxRad > cam.viewportH
+  ) {
+    out.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    out.uv = vec2<f32>(0.0);
+    out.pxRad = 0.0;
+    out.kind = 0.0;
+    out.hasCore = 0.0;
+    out.paletteVar = 0.0;
+    out.seed = 0.0;
+    return out;
+  }
+
+  let corner = QUAD[vid];
+  let c = cos(a0.w);
+  let s = sin(a0.w);
+  let rotCorner = vec2<f32>(corner.x * c - corner.y * s, corner.x * s + corner.y * c);
+
+  out.pos = screenToClip(centerPx + rotCorner * pxRad);
+  out.uv = corner;
+  out.pxRad = pxRad;
+  out.kind = a1.x;
+  out.hasCore = a1.y;
+  out.paletteVar = a1.z;
+  out.seed = a1.w;
+  return out;
+}
+
+@fragment
+fn fs_main(in: PNebOut) -> @location(0) vec4<f32> {
+  let rRaw = length(in.uv);
+  if (rRaw >= 1.0) {
+    discard;
+  }
+
+  // Smooth fade-in as the user zooms in (invisible in macro galaxy overview, crisp jewel when zoomed)
+  let zoomVis = smoothstep(3.0, 18.0, in.pxRad);
+  if (zoomVis < 0.004) {
+    discard;
+  }
+
+  let sOff = vec2<f32>(in.seed * 7.31, in.seed * -5.17);
+  let nBroad = pnFbm4(in.uv * 3.1 + sOff);
+  let nFine = pnFbm4(in.uv * 7.4 - sOff * 0.7 + vec2<f32>(nBroad * 0.45));
+  let turb = (nBroad - 0.5) * 0.16 + (nFine - 0.5) * 0.08;
+  let wispy = smoothstep(0.24, 0.84, nBroad * 0.55 + nFine * 0.45);
+  let edgeFade = 1.0 - smoothstep(0.68, 0.98, rRaw);
+
+  // Spectral palette variations (O-III teal/cyan, H-alpha crimson, N-II/S-II amber-gold, He-II sapphire)
+  var innerCol = vec3<f32>(0.14, 0.78, 0.86);   // O-III cyan-teal
+  var midCol = vec3<f32>(0.88, 0.64, 0.24);     // transition gold-amber
+  var outerCol = vec3<f32>(0.90, 0.22, 0.36);   // H-alpha crimson
+  if (in.paletteVar > 0.66) {
+    innerCol = vec3<f32>(0.24, 0.62, 0.98);     // sapphire-blue ionized core
+    midCol = vec3<f32>(0.62, 0.32, 0.88);       // violet-magenta transition
+    outerCol = vec3<f32>(0.94, 0.36, 0.26);     // warm orange-red outer shell
+  } else if (in.paletteVar > 0.33) {
+    innerCol = vec3<f32>(0.16, 0.86, 0.64);     // emerald-mint O-III
+    midCol = vec3<f32>(0.36, 0.72, 0.92);       // sky-cyan veil
+    outerCol = vec3<f32>(0.86, 0.24, 0.48);     // rose-crimson rim
+  }
+
+  let kind = u32(round(in.kind));
+  var col = vec3<f32>(0.0);
+
+  if (kind == 0u) {
+    // 0: Ring / Helix Nebula (M57 / NGC 7293 "Eye of God")
+    let p = in.uv * vec2<f32>(1.0, 1.22);
+    let ang = atan2(p.y, p.x);
+    let radialStreaks = 0.72 + 0.28 * pnNoise(vec2<f32>(ang * 5.5 + in.seed, length(p) * 3.5));
+    let r = length(p) + turb * 0.75;
+    let outerRing = exp(-pow((r - 0.56) / 0.14, 2.0)) * (0.58 + 0.52 * wispy) * radialStreaks;
+    let midRing = exp(-pow((r - 0.44) / 0.12, 2.0)) * (0.55 + 0.45 * nFine);
+    let innerFill = exp(-pow(r / 0.40, 2.0)) * (0.34 + 0.30 * nBroad);
+    col = innerCol * innerFill * 0.62 + midCol * midRing * 0.58 + outerCol * outerRing * 0.82;
+  } else if (kind == 1u) {
+    // 1: Bipolar / Dumbbell / Butterfly Nebula (M27 / NGC 6302)
+    let p = in.uv;
+    let l1 = length((p - vec2<f32>(0.30, 0.0)) * vec2<f32>(1.15, 0.86)) + turb * 0.7;
+    let l2 = length((p + vec2<f32>(0.30, 0.0)) * vec2<f32>(1.15, 0.86)) + turb * 0.7;
+    let lobeShell = (exp(-pow((l1 - 0.32) / 0.12, 2.0)) + exp(-pow((l2 - 0.32) / 0.12, 2.0))) * (0.55 + 0.55 * wispy);
+    let lobeGlow = (exp(-l1 * l1 * 5.5) + exp(-l2 * l2 * 5.5)) * (0.42 + 0.36 * nBroad);
+    let waist = exp(-p.x * p.x * 28.0) * exp(-p.y * p.y * 8.0) * (0.5 + 0.5 * nFine);
+    col = innerCol * lobeGlow * 0.56 + outerCol * lobeShell * 0.74 + midCol * waist * 0.55;
+  } else if (kind == 2u) {
+    // 2: Cat's Eye / Concentric Twisted Shells (NGC 6543)
+    let p1 = in.uv * vec2<f32>(1.0, 1.38);
+    let p2 = vec2<f32>(in.uv.x * 0.78 - in.uv.y * 0.62, in.uv.x * 0.62 + in.uv.y * 0.78) * vec2<f32>(1.0, 1.32);
+    let r1 = length(p1) + turb * 0.6;
+    let r2 = length(p2) + turb * 0.6;
+    let innerShell = exp(-pow((r1 - 0.30) / 0.085, 2.0)) * (0.65 + 0.45 * nFine);
+    let outerShell = exp(-pow((r2 - 0.54) / 0.11, 2.0)) * (0.52 + 0.58 * wispy);
+    let coreMist = exp(-rRaw * rRaw * 6.5) * (0.35 + 0.30 * nBroad);
+    col = innerCol * (innerShell * 0.85 + coreMist * 0.42) + outerCol * outerShell * 0.72 + midCol * innerShell * outerShell * 0.9;
+  } else {
+    // 3: Torn Supernova Remnant (disrupted shell, NO central star — Veil / SN 1006 / Cas A)
+    let p = in.uv * vec2<f32>(1.0, 1.08);
+    let ang = atan2(p.y, p.x);
+    // Asymmetric blowout gaps where the blast tore open the shell
+    let gap1 = smoothstep(-0.35, 0.55, sin(ang + in.seed * 2.1));
+    let gap2 = smoothstep(-0.55, 0.40, cos(ang * 2.0 - in.seed * 1.3));
+    let blowout = clamp(gap1 * 0.75 + gap2 * 0.45, 0.08, 1.0);
+    let r = length(p) + (nBroad - 0.5) * 0.24 + (nFine - 0.5) * 0.12;
+    let shockFront = exp(-pow((r - 0.56) / 0.10, 2.0)) * blowout * smoothstep(0.20, 0.82, nFine);
+    let trailingWisp = exp(-pow((r - 0.45) / 0.16, 2.0)) * blowout * smoothstep(0.28, 0.86, nBroad) * 0.55;
+    // Empty dark cavity inside the blast wave
+    let cavity = smoothstep(0.18, 0.42, rRaw);
+    col = (innerCol * shockFront * 0.72 + outerCol * (shockFront * 0.52 + trailingWisp * 0.68) + midCol * shockFront * nFine * 0.42) * cavity;
+  }
+
+  // Optional central white dwarf / hot remnant star (only when star was NOT disrupted!)
+  if (in.hasCore > 0.5) {
+    let pxDist = rRaw * in.pxRad;
+    let wdCore = exp(-(pxDist * pxDist) / 2.2) * 1.15;
+    let wdHalo = exp(-pxDist / 3.8) * 0.32;
+    let ax = abs(in.uv.x) * in.pxRad;
+    let ay = abs(in.uv.y) * in.pxRad;
+    let spikes = (exp(-ay * 1.8) * exp(-ax / 7.5) + exp(-ax * 1.8) * exp(-ay / 7.5)) * 0.34 * smoothstep(14.0, 42.0, in.pxRad);
+    col = col + vec3<f32>(0.78, 0.92, 1.0) * (wdCore + wdHalo + spikes);
+  }
+
+  // Soft controlled intensity so stars, fleets & scanner fields remain crystal clear
+  let finalRgb = col * edgeFade * zoomVis * 0.56;
+  let lum = max(finalRgb.r, max(finalRgb.g, finalRgb.b));
+  if (lum < 0.003) {
+    discard;
+  }
+  return vec4<f32>(finalRgb, 1.0);
+}
+`;
+
 const SIGNAL_FIELD_WGSL =
   COMMON_WGSL +
   /* wgsl */ `
@@ -1528,6 +1742,8 @@ export class WebGpuGalaxyBackend {
 
   private readonly bgStarsBuf: GPUBuffer;
   private readonly bgStarCount: number;
+  private readonly planetaryNebulaGpuBuf: DynamicGpuBuffer;
+  private planetaryNebulaCount = 0;
 
   private readonly planetsGpuBuf: DynamicGpuBuffer;
   private readonly fleetsGpuBuf: DynamicGpuBuffer;
@@ -1546,6 +1762,7 @@ export class WebGpuGalaxyBackend {
   private readonly galaxyDensityPipeline: GPURenderPipeline;
   private readonly cosmicBgPipeline: GPURenderPipeline;
   private readonly bgStarsPipeline: GPURenderPipeline;
+  private readonly planetaryNebulaPipeline: GPURenderPipeline;
   private readonly signalFieldPipeline: GPURenderPipeline;
   private readonly ecmJammerPipeline: GPURenderPipeline;
   private readonly signalCompositePipeline: GPURenderPipeline;
@@ -1770,6 +1987,7 @@ export class WebGpuGalaxyBackend {
     this.fleetsGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
     this.debrisGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
     this.dynamicLinesGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
+    this.planetaryNebulaGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
 
     // 0a. Galactic star-density splat pipeline (offscreen 256x192 rgba16float)
     const densityMod = device.createShaderModule({ code: GALAXY_DENSITY_WGSL });
@@ -1832,6 +2050,32 @@ export class WebGpuGalaxyBackend {
         module: bgMod,
         entryPoint: 'fs_main',
         targets: [{ format, blend: ALPHA_BLEND }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+
+    // 1b. Instanced Planetary Nebulae & Disrupted Supernova Remnants (additive deep-sky jewels)
+    const pNebMod = device.createShaderModule({ code: PLANETARY_NEBULA_WGSL });
+    this.planetaryNebulaPipeline = device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: {
+        module: pNebMod,
+        entryPoint: 'vs_main',
+        buffers: [
+          {
+            arrayStride: 32,
+            stepMode: 'instance',
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x4' },
+              { shaderLocation: 1, offset: 16, format: 'float32x4' },
+            ],
+          },
+        ],
+      },
+      fragment: {
+        module: pNebMod,
+        entryPoint: 'fs_main',
+        targets: [{ format, blend: ADD_BLEND }],
       },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
     });
@@ -2261,6 +2505,7 @@ export class WebGpuGalaxyBackend {
       const layoutKey = `${planetCount}:${Math.round(cam.worldW)}:${Math.round(cam.worldH)}:${cam.galaxyShape}:${p0x},${p0y}:${pmx},${pmy}`;
       if (layoutKey !== this.lastGalaxyLayoutKey) {
         this.lastGalaxyLayoutKey = layoutKey;
+        this.rebuildPlanetaryNebulae(planetsBuf, planetCount, cam.worldW, cam.worldH, cam.galaxySeed);
         const densityPass = encoder.beginRenderPass({
           colorAttachments: [
             {
@@ -2348,6 +2593,13 @@ export class WebGpuGalaxyBackend {
       pass.draw(6, this.bgStarCount);
     }
 
+    // Layer 0c: Planetary Nebulae (with white dwarf) & Disrupted Supernova Remnants (empty core)
+    if (this.planetaryNebulaCount > 0 && this.planetaryNebulaGpuBuf.gpuBuffer) {
+      pass.setPipeline(this.planetaryNebulaPipeline);
+      pass.setVertexBuffer(0, this.planetaryNebulaGpuBuf.gpuBuffer);
+      pass.draw(6, this.planetaryNebulaCount);
+    }
+
     // Layer 1 (Pass 2): Smooth signal field composite, equilibrium line & antialiased isolines
     if (pBuf && planetCount > 0 && this.fieldTexBindGroup && fieldSettings.empireMask !== 0) {
       pass.setPipeline(this.signalCompositePipeline);
@@ -2396,11 +2648,105 @@ export class WebGpuGalaxyBackend {
     this.device.queue.submit([encoder.finish()]);
   }
 
+  private rebuildPlanetaryNebulae(
+    planetsBuf: Float32Array,
+    planetCount: number,
+    worldW: number,
+    worldH: number,
+    galaxySeed: number,
+  ): void {
+    if (planetCount <= 0 || worldW <= 0 || worldH <= 0) {
+      this.planetaryNebulaCount = 0;
+      return;
+    }
+
+    // Deterministic Mulberry32 PRNG keyed by galaxy seed + star count
+    let s = ((Math.round(galaxySeed * 10000) ^ (planetCount * 2654435761)) >>> 0) || 1;
+    const rand = (): number => {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(s ^ (s >>> 15), 1 | s);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const targetCount = Math.max(5, Math.min(56, Math.round(Math.sqrt(planetCount) * 0.48)));
+    const minDim = Math.min(worldW, worldH);
+    const scaleFactor = planetCount >= 5000 ? 0.0082 : planetCount >= 800 ? 0.0125 : 0.0175;
+    const minSpacing = minDim * scaleFactor * 2.8;
+    const minSpacingSq = minSpacing * minSpacing;
+
+    const placedX: number[] = [];
+    const placedY: number[] = [];
+    const out = new Float32Array(targetCount * 8);
+    let count = 0;
+    const maxAttempts = targetCount * 14;
+
+    for (let attempt = 0; attempt < maxAttempts && count < targetCount; attempt++) {
+      const idx = Math.floor(rand() * planetCount);
+      const baseX = planetsBuf[idx * 7];
+      const baseY = planetsBuf[idx * 7 + 1];
+
+      // ~38% disrupted supernova remnants (NO central star — offset into open arm space)
+      // ~62% planetary nebulae (Ring/Helix, Bipolar/Dumbbell, Cat's Eye) with central white dwarf
+      const isDisrupted = rand() < 0.38;
+      let wx = baseX;
+      let wy = baseY;
+      let kind = 0;
+      let hasCore = 1.0;
+
+      if (isDisrupted) {
+        kind = 3;
+        hasCore = 0.0;
+        const shiftAng = rand() * Math.PI * 2;
+        const shiftDist = minDim * scaleFactor * (0.9 + rand() * 1.4);
+        wx = Math.max(worldW * 0.05, Math.min(worldW * 0.95, baseX + Math.cos(shiftAng) * shiftDist));
+        wy = Math.max(worldH * 0.05, Math.min(worldH * 0.95, baseY + Math.sin(shiftAng) * shiftDist));
+      } else {
+        const kRoll = rand();
+        kind = kRoll < 0.44 ? 0 : kRoll < 0.76 ? 1 : 2;
+        hasCore = 1.0;
+      }
+
+      let tooClose = false;
+      for (let j = 0; j < count; j++) {
+        const dx = wx - placedX[j];
+        const dy = wy - placedY[j];
+        if (dx * dx + dy * dy < minSpacingSq) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      const radScale = isDisrupted ? 1.15 + rand() * 0.85 : 0.72 + rand() * 0.78;
+      const radiusWorld = minDim * scaleFactor * radScale;
+      const o = count * 8;
+      out[o] = wx;
+      out[o + 1] = wy;
+      out[o + 2] = radiusWorld;
+      out[o + 3] = rand() * Math.PI * 2;
+      out[o + 4] = kind;
+      out[o + 5] = hasCore;
+      out[o + 6] = rand();
+      out[o + 7] = 1.0 + rand() * 40.0;
+
+      placedX.push(wx);
+      placedY.push(wy);
+      count++;
+    }
+
+    this.planetaryNebulaCount = count;
+    if (count > 0) {
+      this.planetaryNebulaGpuBuf.upload(out, count * 8 * 4);
+    }
+  }
+
   public dispose(): void {
     this.planetsGpuBuf.destroy();
     this.fleetsGpuBuf.destroy();
     this.debrisGpuBuf.destroy();
     this.dynamicLinesGpuBuf.destroy();
+    this.planetaryNebulaGpuBuf.destroy();
     this.bgStarsBuf.destroy();
     this.cameraUniformBuf.destroy();
     this.paletteUniformBuf.destroy();
