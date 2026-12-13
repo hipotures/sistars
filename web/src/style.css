@@ -2972,26 +2972,78 @@ input[type='range']::-moz-range-thumb {
   color: var(--text);
 }
 
-/* Subtle cosmic scrollbars */
-.drawer::-webkit-scrollbar,
-.sys-modal-card::-webkit-scrollbar,
-.rep-table-wrap::-webkit-scrollbar,
-.race-list::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+/* Global theme-adapted cosmic scrollbars (covers all drawers, strips, tables & modals) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(92, 200, 255, 0.34) rgba(7, 12, 22, 0.55);
 }
 
-.drawer::-webkit-scrollbar-track,
-.sys-modal-card::-webkit-scrollbar-track,
-.rep-table-wrap::-webkit-scrollbar-track {
+html[data-theme='tactical'],
+html[data-theme='tactical'] * {
+  scrollbar-color: rgba(92, 200, 255, 0.38) rgba(6, 11, 20, 0.72);
+}
+
+html[data-theme='atlas'],
+html[data-theme='atlas'] * {
+  scrollbar-color: rgba(226, 185, 111, 0.42) rgba(10, 14, 24, 0.65);
+}
+
+html[data-theme='glass'],
+html[data-theme='glass'] * {
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: rgba(6, 10, 18, 0.45);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(92, 200, 255, 0.32);
+  border-radius: 3px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(92, 200, 255, 0.56);
+}
+
+html[data-theme='tactical'] *::-webkit-scrollbar-thumb {
+  background: rgba(92, 200, 255, 0.34);
+  border-radius: 0;
+}
+
+html[data-theme='tactical'] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(92, 200, 255, 0.62);
+}
+
+html[data-theme='atlas'] *::-webkit-scrollbar-track {
+  background: rgba(10, 14, 24, 0.50);
+}
+
+html[data-theme='atlas'] *::-webkit-scrollbar-thumb {
+  background: rgba(226, 185, 111, 0.36);
+  border-radius: 4px;
+}
+
+html[data-theme='atlas'] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(226, 185, 111, 0.65);
+}
+
+html[data-theme='glass'] *::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.drawer::-webkit-scrollbar-thumb,
-.sys-modal-card::-webkit-scrollbar-thumb,
-.rep-table-wrap::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+html[data-theme='glass'] *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.20);
   border-radius: 999px;
+}
+
+html[data-theme='glass'] *::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.40);
 }
 
 /* Theme Picker cards inside Settings */
