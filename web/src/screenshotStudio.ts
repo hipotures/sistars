@@ -124,7 +124,7 @@ class TabCaptureSession {
     if (!navigator.mediaDevices?.getDisplayMedia) return false;
     try {
       const constraints: DisplayMediaStreamOptions & { preferCurrentTab?: boolean } = {
-        video: { frameRate: 15, cursor: 'never' } as MediaTrackConstraints & { cursor?: string },
+        video: { frameRate: 30, cursor: 'never' } as MediaTrackConstraints & { cursor?: string },
         audio: false,
         preferCurrentTab: true,
       };
@@ -160,6 +160,7 @@ class TabCaptureSession {
     document.body.classList.add('capturing-shot');
     try {
       await nextFrame();
+      await sleep(140);
       await nextFrame();
       const vidW = this.video.videoWidth;
       const vidH = this.video.videoHeight;
