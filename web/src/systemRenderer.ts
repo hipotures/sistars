@@ -2319,28 +2319,76 @@ export function renderProceduralThumbnailTo2d(
   if (b.bodyType === 'AsteroidBelt' || b.bodyType === 'KuiperBelt') {
     const isKuiper = b.bodyType === 'KuiperBelt';
     const rand = seededThumbRand(b.seed);
-    // Central star dot
-    const sg = ctx.createRadialGradient(cx, cy, 1, cx, cy, w * 0.16);
-    sg.addColorStop(0, '#fff');
-    sg.addColorStop(0.5, rgbStr(target.star.colorRgb[0], target.star.colorRgb[1], target.star.colorRgb[2], 0.65));
-    sg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, w * 0.16, 0, Math.PI * 2);
-    ctx.fill();
 
-    // Tilted ring of rocky/icy particles
-    for (let i = 0; i < 65; i++) {
-      const a = rand() * Math.PI * 2;
-      const r = w * (0.26 + rand() * 0.16);
-      const px = cx + Math.cos(a) * r;
-      const py = cy + Math.sin(a) * r * 0.56;
-      const sz = 0.8 + rand() * 1.4;
-      ctx.fillStyle = isKuiper
-        ? `rgba(155,205,245,${(0.35 + rand() * 0.55).toFixed(2)})`
-        : `rgba(195,175,150,${(0.35 + rand() * 0.55).toFixed(2)})`;
+    // 1. Diagonal zodiacal dust veil sweeping across the frame
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.42);
+    const bandGrad = ctx.createLinearGradient(0, -h * 0.34, 0, h * 0.34);
+    if (isKuiper) {
+      bandGrad.addColorStop(0, 'rgba(70,150,220,0)');
+      bandGrad.addColorStop(0.5, 'rgba(110,185,245,0.22)');
+      bandGrad.addColorStop(1, 'rgba(70,150,220,0)');
+    } else {
+      bandGrad.addColorStop(0, 'rgba(190,155,115,0)');
+      bandGrad.addColorStop(0.5, 'rgba(205,172,130,0.20)');
+      bandGrad.addColorStop(1, 'rgba(190,155,115,0)');
+    }
+    ctx.fillStyle = bandGrad;
+    ctx.fillRect(-w * 0.8, -h * 0.34, w * 1.6, h * 0.68);
+
+    // 2. Fine debris & dust pebbles along the belt stream
+    for (let i = 0; i < 75; i++) {
+      const px = (rand() - 0.5) * w * 1.15;
+      const py = (rand() + rand() - 1.0) * h * 0.32;
+      const sz = 0.7 + Math.pow(rand(), 2.2) * 1.9;
+      const a = 0.25 + rand() * 0.65;
+      if (isKuiper) {
+        ctx.fillStyle = rand() > 0.8 ? `rgba(210,155,135,${a.toFixed(2)})` : `rgba(170,218,255,${a.toFixed(2)})`;
+      } else {
+        ctx.fillStyle = rand() > 0.7 ? `rgba(225,212,195,${a.toFixed(2)})` : `rgba(175,155,132,${a.toFixed(2)})`;
+      }
       ctx.fillRect(px, py, sz, sz);
     }
+
+    // 3. 7 distinct 3D-shaded rocky/icy boulders in perspective (no distracting giant star!)
+    const rocks: { x: number; y: number; r: number; rot: number; kind: number }[] = [
+      { x: -w * 0.26, y: h * 0.06, r: w * 0.105, rot: rand() * 3, kind: 0 },
+      { x: w * 0.02, y: -h * 0.04, r: w * 0.135, rot: rand() * 3, kind: 1 },
+      { x: w * 0.28, y: -h * 0.09, r: w * 0.095, rot: rand() * 3, kind: 2 },
+      { x: -w * 0.11, y: -h * 0.14, r: w * 0.068, rot: rand() * 3, kind: 1 },
+      { x: w * 0.17, y: h * 0.12, r: w * 0.075, rot: rand() * 3, kind: 0 },
+      { x: -w * 0.32, y: -h * 0.11, r: w * 0.058, rot: rand() * 3, kind: 2 },
+      { x: w * 0.33, y: h * 0.08, r: w * 0.056, rot: rand() * 3, kind: 1 },
+    ];
+    for (const rk of rocks) {
+      ctx.save();
+      ctx.translate(rk.x, rk.y);
+      ctx.rotate(rk.rot);
+      ctx.beginPath();
+      for (let v = 0; v < 10; v++) {
+        const a = (v / 10) * Math.PI * 2;
+        const rx = Math.cos(a) * rk.r * 1.22 * (0.76 + rand() * 0.34);
+        const ry = Math.sin(a) * rk.r * 0.82 * (0.76 + rand() * 0.34);
+        if (v === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      const rg = ctx.createRadialGradient(-rk.r * 0.42, -rk.r * 0.36, 0.5, rk.r * 0.15, rk.r * 0.15, rk.r * 1.45);
+      if (isKuiper) {
+        rg.addColorStop(0, rk.kind === 2 ? '#d6a08b' : '#cde8ff');
+        rg.addColorStop(0.55, rk.kind === 2 ? '#785046' : '#5882a8');
+        rg.addColorStop(1, '#121a24');
+      } else {
+        rg.addColorStop(0, rk.kind === 0 ? '#d8bfa2' : rk.kind === 1 ? '#b8b2aa' : '#948678');
+        rg.addColorStop(0.55, rk.kind === 0 ? '#78624d' : rk.kind === 1 ? '#5e5b58' : '#4a423b');
+        rg.addColorStop(1, '#161414');
+      }
+      ctx.fillStyle = rg;
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
     return;
   }
 
