@@ -3717,6 +3717,113 @@ html[data-theme='glass'] .lock-badge {
 
 
 /* ============================================================================
+   GROUPING PANELS (.mode-switch), SUB-CARDS & BADGES ACROSS ALL 3 THEMES
+   (Eliminates dark rectangular corners behind rounded/pill buttons & cards)
+   ============================================================================ */
+/* 1. Tactical CIC (sharp 0px precision frames) */
+html[data-theme='tactical'] .mode-switch {
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+  background: rgba(7, 13, 24, 0.88);
+  border-color: rgba(92, 200, 255, 0.30);
+}
+
+html[data-theme='tactical'] .mode-switch .hud-btn {
+  border-radius: 0;
+}
+
+html[data-theme='tactical'] .sys-body-card,
+html[data-theme='tactical'] .sys-moon-card,
+html[data-theme='tactical'] .sys-preview-box,
+html[data-theme='tactical'] .sys-orrery-badge,
+html[data-theme='tactical'] .sys-orrery-hover,
+html[data-theme='tactical'] .insp-badge,
+html[data-theme='tactical'] .arena-badge,
+html[data-theme='tactical'] .arena-mcp-chip,
+html[data-theme='tactical'] .winrate-bar,
+html[data-theme='tactical'] .min-bar-track {
+  border-radius: 0;
+}
+
+/* 2. Celestial Atlas (warm gold hairlines & subtle 5-8px rounding) */
+html[data-theme='atlas'] .mode-switch {
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+  background: rgba(11, 15, 26, 0.78);
+  border-color: rgba(226, 185, 111, 0.30);
+  overflow: hidden;
+}
+
+html[data-theme='atlas'] .mode-switch .hud-btn {
+  border-radius: 4px;
+}
+
+html[data-theme='atlas'] .sys-body-card,
+html[data-theme='atlas'] .sys-moon-card,
+html[data-theme='atlas'] .sys-preview-box,
+html[data-theme='atlas'] .winrate-bar,
+html[data-theme='atlas'] .min-bar-track {
+  border-radius: 6px;
+  border-color: rgba(226, 185, 111, 0.24);
+  overflow: hidden;
+}
+
+html[data-theme='atlas'] .sys-orrery-badge,
+html[data-theme='atlas'] .sys-orrery-hover,
+html[data-theme='atlas'] .insp-badge,
+html[data-theme='atlas'] .arena-badge,
+html[data-theme='atlas'] .arena-mcp-chip {
+  border-radius: 4px;
+  border-color: rgba(226, 185, 111, 0.34);
+}
+
+/* 3. Astronomical Glass (pill wrappers & frosted 10-12px cards, zero dark corner gaps) */
+html[data-theme='glass'] .mode-switch {
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+}
+
+html[data-theme='glass'] .mode-switch .hud-btn {
+  border-radius: 999px;
+}
+
+html[data-theme='glass'] .sys-body-card,
+html[data-theme='glass'] .sys-moon-card,
+html[data-theme='glass'] .sys-preview-box {
+  border-radius: 10px;
+  border-color: rgba(255, 255, 255, 0.13);
+  overflow: hidden;
+}
+
+html[data-theme='glass'] .winrate-bar,
+html[data-theme='glass'] .min-bar-track {
+  border-radius: 999px;
+  border-color: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+html[data-theme='glass'] .sys-orrery-badge,
+html[data-theme='glass'] .sys-orrery-hover,
+html[data-theme='glass'] .insp-badge,
+html[data-theme='glass'] .arena-badge,
+html[data-theme='glass'] .arena-mcp-chip {
+  border-radius: 999px;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(10, 16, 30, 0.68);
+  backdrop-filter: blur(10px);
+  padding-left: 9px;
+  padding-right: 9px;
+}
+
+
+/* ============================================================================
    AUTO SCREENSHOT STUDIO (inside Replays drawer)
    ============================================================================ */
 .shot-studio-list {
