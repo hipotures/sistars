@@ -247,6 +247,16 @@ export class GalaxyRenderer {
     this.panY = 0;
   }
 
+  public getCameraState(): { zoom: number; panX: number; panY: number } {
+    return { zoom: this.zoom, panX: this.panX, panY: this.panY };
+  }
+
+  public setCameraState(state: { zoom: number; panX: number; panY: number }): void {
+    this.zoom = state.zoom;
+    this.panX = state.panX;
+    this.panY = state.panY;
+  }
+
   public panBy(dx: number, dy: number): void {
     this.panX += dx;
     this.panY += dy;
@@ -922,34 +932,37 @@ export class GalaxyRenderer {
     const planetCount = Math.floor(planetsBuf.length / PLANET_STRIDE);
     let visibleCount = 0;
     let tooMany = false;
-    for (let i = 0; i < planetCount; i++) {
-      const off = i * PLANET_STRIDE;
-      const px = offX + planetsBuf[off] * scale;
-      if (px < 0 || px > W) continue;
-      const py = offY + planetsBuf[off + 1] * scale;
-      if (py < 0 || py > H) continue;
-      if (visibleCount >= MAX_VISIBLE_PLANET_LABELS) {
-        tooMany = true;
-        break;
-      }
-      this.visiblePlanetIndices[visibleCount++] = i;
-    }
-
-    if (!tooMany && visibleCount > 0) {
-      ctx.font = '10px monospace';
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.72)';
-      for (let k = 0; k < visibleCount; k++) {
-        const i = this.visiblePlanetIndices[k];
+    if (this.zoom >= 2.2) {
+      for (let i = 0; i < planetCount; i++) {
         const off = i * PLANET_STRIDE;
         const px = offX + planetsBuf[off] * scale;
+        if (px < 0 || px > W) continue;
         const py = offY + planetsBuf[off + 1] * scale;
-        const r = this.planetRadius(
-          planetsBuf[off + 2],
-          planetsBuf[off + 3],
-          planetsBuf[off + 4],
-          denseFactor,
-        );
-        ctx.fillText(`#${i + 1}`, px + r + 4, py + 3);
+        if (py < 0 || py > H) continue;
+        if (visibleCount >= MAX_VISIBLE_PLANET_LABELS) {
+          tooMany = true;
+          break;
+        }
+        this.visiblePlanetIndices[visibleCount++] = i;
+      }
+
+      if (!tooMany && visibleCount > 0) {
+        const labelAlpha = Math.min(1, (this.zoom - 2.2) / 1.0) * 0.72;
+        ctx.font = '10px monospace';
+        ctx.fillStyle = `rgba(203, 213, 225, ${labelAlpha.toFixed(3)})`;
+        for (let k = 0; k < visibleCount; k++) {
+          const i = this.visiblePlanetIndices[k];
+          const off = i * PLANET_STRIDE;
+          const px = offX + planetsBuf[off] * scale;
+          const py = offY + planetsBuf[off + 1] * scale;
+          const r = this.planetRadius(
+            planetsBuf[off + 2],
+            planetsBuf[off + 3],
+            planetsBuf[off + 4],
+            denseFactor,
+          );
+          ctx.fillText(`#${i + 1}`, px + r + 4, py + 3);
+        }
       }
     }
 

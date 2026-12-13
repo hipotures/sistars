@@ -294,9 +294,12 @@ pub fn generate_galaxy(
             GalaxyShape::Spiral => {
                 let roll = next_rand(rng_seed);
                 if roll < 0.18 {
-                    // Dense central galactic bulge + subtle barred core
-                    let u = next_rand(rng_seed).max(0.001);
-                    let r = ((-u.ln()) * 0.105).min(0.32);
+                    // Dense central galactic bulge + subtle barred core (rejection-sampled, no clamped ring)
+                    let u = next_rand(rng_seed).max(0.0005);
+                    let r = (-u.ln()) * 0.105;
+                    if r > 0.48 {
+                        continue;
+                    }
                     let local_a = next_rand(rng_seed) * TAU;
                     let lx = local_a.cos() * r * (1.0 + bar_strength * 2.2);
                     let ly = local_a.sin() * r * (1.0 - bar_strength * 1.1);
@@ -321,9 +324,12 @@ pub fn generate_galaxy(
                     } else {
                         1
                     };
-                    // Exponential disk radial falloff (dense inner-mid disk, graceful fade at edges)
-                    let u = (1.0 - next_rand(rng_seed) * 0.945).max(0.02);
-                    let r = ((-u.ln()) * 0.34 + 0.06).min(1.06);
+                    // Exponential disk radial falloff (rejection-sampled so no outer oval fence forms)
+                    let u = next_rand(rng_seed).max(0.001);
+                    let r = (-u.ln()) * 0.32 + 0.05;
+                    if r > 1.12 {
+                        continue;
+                    }
                     let arm_base = base_angle + (arm as f32 / num_arms as f32) * TAU;
                     let spiral_angle = (1.0 + r * 5.2).ln() * log_twist;
 
@@ -344,12 +350,18 @@ pub fn generate_galaxy(
                     let scatter = rand_normal(rng_seed) * ang_sigma;
                     let theta = arm_base + spiral_angle + spur_offset + scatter;
                     let radial_fuzz = rand_normal(rng_seed) * (0.045 + 0.04 * r);
-                    let rr = (r + radial_fuzz).clamp(0.04, 1.06);
+                    let rr = r + radial_fuzz;
+                    if rr < 0.02 || rr > 1.12 {
+                        continue;
+                    }
                     (cx + theta.cos() * rx * rr, cy + theta.sin() * ry * rr)
                 } else if roll < 0.94 || sat_clusters.is_empty() {
                     // Continuous exponential inter-arm disk & faint outer stellar halo
-                    let u = (1.0 - next_rand(rng_seed) * 0.95).max(0.02);
-                    let r = ((-u.ln()) * 0.37).clamp(0.03, 1.08);
+                    let u = next_rand(rng_seed).max(0.001);
+                    let r = (-u.ln()) * 0.34;
+                    if r < 0.02 || r > 1.12 {
+                        continue;
+                    }
                     let theta = next_rand(rng_seed) * TAU;
                     (cx + theta.cos() * rx * r, cy + theta.sin() * ry * r)
                 } else {
@@ -358,8 +370,11 @@ pub fn generate_galaxy(
                         % sat_clusters.len();
                     let (scx, scy) = sat_clusters[s_idx];
                     let spread = (world_w.min(world_h) * 0.028).clamp(16.0, 220.0);
-                    let u = next_rand(rng_seed).max(0.002);
-                    let sr = ((-u.ln()) * 0.45).min(1.7) * spread;
+                    let u = next_rand(rng_seed).max(0.001);
+                    let sr = (-u.ln()) * 0.45 * spread;
+                    if sr > 2.4 * spread {
+                        continue;
+                    }
                     let sa = next_rand(rng_seed) * TAU;
                     (scx + sa.cos() * sr, scy + sa.sin() * sr)
                 }
@@ -386,9 +401,12 @@ pub fn generate_galaxy(
                 let cb = base_angle.cos();
                 let sb = base_angle.sin();
                 if roll < 0.28 {
-                    // Sharp, densely concentrated central nucleus
+                    // Sharp, densely concentrated central nucleus (rejection-sampled, no clamped ring)
                     let u = next_rand(rng_seed).max(0.0005);
-                    let r = ((-u.ln()) * 0.115).min(0.42);
+                    let r = (-u.ln()) * 0.115;
+                    if r > 0.55 {
+                        continue;
+                    }
                     let a = next_rand(rng_seed) * TAU;
                     let lx = a.cos() * r;
                     let ly = a.sin() * r * 0.72;
@@ -397,8 +415,11 @@ pub fn generate_galaxy(
                     (cx + gx * rx, cy + gy * ry)
                 } else if roll < 0.90 || sat_clusters.is_empty() {
                     // Broad, smoothly fading elliptical stellar halo (no hard outer edge)
-                    let u = (1.0 - next_rand(rng_seed) * 0.96).max(0.015);
-                    let r = ((-u.ln()) * 0.34).min(1.08);
+                    let u = next_rand(rng_seed).max(0.001);
+                    let r = (-u.ln()) * 0.33;
+                    if r > 1.12 {
+                        continue;
+                    }
                     let a = next_rand(rng_seed) * TAU;
                     let lx = a.cos() * r;
                     let ly = a.sin() * r * 0.72;
@@ -411,8 +432,11 @@ pub fn generate_galaxy(
                         % sat_clusters.len();
                     let (scx, scy) = sat_clusters[s_idx];
                     let spread = (world_w.min(world_h) * 0.032).clamp(18.0, 260.0);
-                    let u = next_rand(rng_seed).max(0.002);
-                    let sr = ((-u.ln()) * 0.45).min(1.8) * spread;
+                    let u = next_rand(rng_seed).max(0.001);
+                    let sr = (-u.ln()) * 0.45 * spread;
+                    if sr > 2.4 * spread {
+                        continue;
+                    }
                     let sa = next_rand(rng_seed) * TAU;
                     (scx + sa.cos() * sr, scy + sa.sin() * sr)
                 }
@@ -440,8 +464,11 @@ pub fn generate_galaxy(
                     (lx + dx * cr - dy * sr, ly + dx * sr + dy * cr)
                 } else if roll < 0.94 || sat_clusters.is_empty() {
                     // Asymmetric wispy outer stellar halo
-                    let u = (1.0 - next_rand(rng_seed) * 0.95).max(0.02);
-                    let r = ((-u.ln()) * 0.36).min(1.06);
+                    let u = next_rand(rng_seed).max(0.001);
+                    let r = (-u.ln()) * 0.35;
+                    if r > 1.12 {
+                        continue;
+                    }
                     let theta = next_rand(rng_seed) * TAU;
                     (irreg_bar_cx + theta.cos() * rx * r, irreg_bar_cy + theta.sin() * ry * r)
                 } else {

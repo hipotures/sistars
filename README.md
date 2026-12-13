@@ -7,58 +7,72 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-10.png"><img src="docs/screenshots/shot-10.png" alt="LLM vs LLM Arena Match" width="100%"/></a><br/>
-      <sub><b>LLM vs LLM Arena Match</b> — Claude (Humanoids) vs Antigravity (Rabbitoids) with live AI &amp; Diplomacy Feed</sub>
+      <a href="docs/screenshots/shot-01-spiral-10k-hubble.png"><img src="docs/screenshots/shot-01-spiral-10k-hubble.png" alt="Spiral 10k Hubble Showcase" width="100%"/></a><br/>
+      <sub><b>Colossal Spiral Galaxy (10,000 Stars)</b> — WebGPU logarithmic arms, H-II nurseries, rusty dust lanes &amp; globular clusters</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-09.png"><img src="docs/screenshots/shot-09.png" alt="AI Agent vs Governors" width="100%"/></a><br/>
-      <sub><b>AI Agent vs Governors</b> — WebGPU scanner equilibrium fields, wormhole links &amp; strategic reasoning</sub>
+      <a href="docs/screenshots/shot-02-elliptical-nucleus.png"><img src="docs/screenshots/shot-02-elliptical-nucleus.png" alt="Elliptical Galaxy Nucleus" width="100%"/></a><br/>
+      <sub><b>Elliptical Galaxy</b> — de Vaucouleurs luminous nucleus, tilted stellar halo &amp; orbiting globular clusters</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-06.png"><img src="docs/screenshots/shot-06.png" alt="Spiral Galaxy WebGPU" width="100%"/></a><br/>
-      <sub><b>Spiral Galaxy &amp; System Inspector</b> — WebGPU scanner contours, Stargates &amp; fuel range overlays</sub>
+      <a href="docs/screenshots/shot-03-irregular-starburst.png"><img src="docs/screenshots/shot-03-irregular-starburst.png" alt="Irregular Starburst Galaxy" width="100%"/></a><br/>
+      <sub><b>Irregular Starburst Galaxy</b> — Asymmetric tidal lobes, young sapphire clusters &amp; crimson H-II clouds</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-07.png"><img src="docs/screenshots/shot-07.png" alt="Mid-Game Galactic War" width="100%"/></a><br/>
-      <sub><b>Mid-Game Galactic War</b> — Hundreds of fleets in transit, Stargate networks &amp; contested borders</sub>
+      <a href="docs/screenshots/shot-06-spiral-lategame-huge.png"><img src="docs/screenshots/shot-06-spiral-lategame-huge.png" alt="Late-Game Galactic War" width="100%"/></a><br/>
+      <sub><b>Late-Game Galactic War</b> — Sprawling multi-empire territories, Stargate networks, fleets &amp; contested fronts</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-05.png"><img src="docs/screenshots/shot-05.png" alt="Binary Star System View" width="100%"/></a><br/>
-      <sub><b>Binary Star System View</b> — Procedural 3D world with orbital infrastructure &amp; moon</sub>
+      <a href="docs/screenshots/shot-07-empire-lens.png"><img src="docs/screenshots/shot-07-empire-lens.png" alt="Empire Lens Isolation" width="100%"/></a><br/>
+      <sub><b>Interactive Empire Lens</b> — Click any empire pill to isolate its scanner fields, stars &amp; fleet logistics</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-02.png"><img src="docs/screenshots/shot-02.png" alt="System Orrery" width="100%"/></a><br/>
-      <sub><b>2D System Orrery</b> — Planetary orbits, Main &amp; Kuiper belts, eccentric comet &amp; Stargate</sub>
+      <a href="docs/screenshots/shot-08-tactical-closeup.png"><img src="docs/screenshots/shot-08-tactical-closeup.png" alt="Tactical Close-Up" width="100%"/></a><br/>
+      <sub><b>Tactical Frontier Close-Up</b> — Zoom-LOD ownership rings, Stargate hubs, garrison pips &amp; system IDs</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-08.png"><img src="docs/screenshots/shot-08.png" alt="Ice World 3D" width="100%"/></a><br/>
-      <sub><b>Procedural 3D Planet</b> — Ice world with atmospheric clouds &amp; night-side colony lights</sub>
+      <a href="docs/screenshots/shot-09-theme-tactical.png"><img src="docs/screenshots/shot-09-theme-tactical.png" alt="Tactical CIC Theme" width="100%"/></a><br/>
+      <sub><b>UI Theme: Tactical CIC</b> — High-contrast command center HUD with live empire pills &amp; System Inspector</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-01.png"><img src="docs/screenshots/shot-01.png" alt="Eccentric Comet" width="100%"/></a><br/>
-      <sub><b>Eccentric Comet</b> — Dual dust &amp; ion tail inside the System Inspector</sub>
+      <a href="docs/screenshots/shot-10-theme-atlas.png"><img src="docs/screenshots/shot-10-theme-atlas.png" alt="Celestial Atlas Theme" width="100%"/></a><br/>
+      <sub><b>UI Theme: Celestial Atlas</b> — Warm gold-and-ivory astronomical observatory layout</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-03.png"><img src="docs/screenshots/shot-03.png" alt="3D Fleet Inspector" width="100%"/></a><br/>
-      <sub><b>3D Fleet Inspector</b> — Interactive 3D hull preview, route ETA &amp; empire tech loadout</sub>
+      <a href="docs/screenshots/shot-11-theme-glass.png"><img src="docs/screenshots/shot-11-theme-glass.png" alt="Astro Glass Theme" width="100%"/></a><br/>
+      <sub><b>UI Theme: Astro Glass</b> — Translucent sapphire frosted-glass HUD over deep-space nebula</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-04.png"><img src="docs/screenshots/shot-04.png" alt="Stealth Cruiser Shield Bubble" width="100%"/></a><br/>
-      <sub><b>Stealth &amp; Shield FX</b> — Close-up 3D hull with translucent energy shield bubble</sub>
+      <a href="docs/screenshots/shot-12-orrery-3d-overview.png"><img src="docs/screenshots/shot-12-orrery-3d-overview.png" alt="3D Star System Orrery" width="100%"/></a><br/>
+      <sub><b>3D Star System Orrery</b> — Interactive Three.js binary system with procedural planets, moons &amp; 3D asteroid/Kuiper belts</sub>
     </td>
   </tr>
   <tr>
-    <td align="center" colspan="2">
-      <a href="docs/screenshots/shot-11.png"><img src="docs/screenshots/shot-11.png" alt="Arena Match Lobby" width="65%"/></a><br/>
-      <sub><b>Arena Match Lobby</b> — Scenario presets, external AI seat configuration &amp; 300s auto-start countdown</sub>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-13-orrery-3d-orbit.png"><img src="docs/screenshots/shot-13-orrery-3d-orbit.png" alt="3D Orrery Primary World Orbit" width="100%"/></a><br/>
+      <sub><b>Low-Orbit 3D View</b> — Colonized primary world with night-side city lights, Starbase, moons &amp; asteroid belt</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-14-planet-3d-globe.png"><img src="docs/screenshots/shot-14-planet-3d-globe.png" alt="Procedural 3D Planet Globe" width="100%"/></a><br/>
+      <sub><b>Procedural 3D Planet</b> — WebGL2 raymarched globe with atmospheric scattering, dynamic clouds &amp; orbiting moon</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-04-spiral-small-early.png"><img src="docs/screenshots/shot-04-spiral-small-early.png" alt="Small Spiral Galaxy Early" width="100%"/></a><br/>
+      <sub><b>Small Spiral Galaxy (Early)</b> — Fast-paced 120-star arena with initial homeworld scanner spheres</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-05-spiral-midgame-war.png"><img src="docs/screenshots/shot-05-spiral-midgame-war.png" alt="Mid-Game Expansion" width="100%"/></a><br/>
+      <sub><b>Mid-Game Expansion</b> — Colonization waves, wormhole links &amp; early border skirmishes</sub>
     </td>
   </tr>
 </table>

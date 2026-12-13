@@ -95,7 +95,7 @@
 <!-- DRAWER: RECORDED MATCH REPLAYS -->
 <div class="drawer" id="drawerReplay">
   <div class="drawer-head">
-    <div class="drawer-title">🎬 Replays</div>
+    <div class="drawer-title">Replays, Video &amp; Screenshots</div>
     <button class="insp-close" data-close-drawer="drawerReplay">✕</button>
   </div>
 
@@ -185,6 +185,24 @@
   </div>
   <div class="replay-muted">Records whatever is on screen now (live, replay or local match) with the settings above. Same as ⏺ in the top bar.</div>
   <div id="recHint" class="replay-hint"></div>
+
+  <h3>Screenshots (Auto Studio)</h3>
+  <div class="replay-muted">Saves directly to <code>docs/screenshots/</code> in dev mode (or downloads in static builds).</div>
+  <div id="shotStudioList" class="shot-studio-list"></div>
+  <div class="replay-row">
+    <button class="hud-btn" id="btnShotSelectAll">All</button>
+    <button class="hud-btn" id="btnShotSelectNone">None</button>
+    <span class="replay-spacer"></span>
+    <button class="hud-btn active" id="btnShotRun">📸 Capture Selected</button>
+  </div>
+  <div class="shot-custom-box">
+    <div class="replay-row">
+      <input type="text" id="shotCustomName" class="text-input" placeholder="custom-name (optional)" style="flex:1; min-width:0;" />
+      <button class="hud-btn" id="btnShotCustom" title="Capture what is currently on screen (Galaxy Map, 3D Orrery, Planet Globe or 3D Fleet)">📷 Snap View</button>
+    </div>
+    <div class="replay-muted" style="margin-top:3px;">Shortcut: <b>Shift+P</b> anywhere — auto-detects Galaxy Map, 3D Orrery, Planet or Fleet view.</div>
+  </div>
+  <div id="shotStudioStatus" class="replay-progress-text" style="margin-top:4px;">Ready</div>
 </div>
 
 <!-- DRAWER: NEW ARENA MATCH CONFIGURATOR -->
@@ -953,6 +971,7 @@
             <button class="hud-btn" id="btnOrreryPrimary" title="Fly into low orbit of the Primary World (view 3D ships, Stargate &amp; Starbase)">★ Primary Orbit</button>
             <button class="hud-btn" id="btnOrreryPause" title="Pause / resume orbital motion">⏸ Orbits</button>
             <button class="hud-btn" id="btnOrreryInspect" style="display:none;" title="Inspect focused body details">🔍 Inspect</button>
+            <button class="hud-btn" id="btnOrrerySnap" title="Save custom PNG snapshot of this 3D Orrery view (Shift+P)">📸 Snap</button>
           </div>
           <div id="sysOrreryFocusBadge" class="sys-orrery-badge">System Overview</div>
         </div>
@@ -1002,6 +1021,14 @@
       </div>
     </div>
   </div>
+</div>
+
+<div id="shotStudioHud" class="shot-hud-toast" style="display:none;">
+  <div class="shot-hud-row">
+    <span id="shotStudioHudText">📸 Capturing...</span>
+    <span id="shotStudioHudCount" class="shot-hud-count"></span>
+  </div>
+  <div class="shot-hud-track"><div id="shotStudioHudBar" class="shot-hud-bar"></div></div>
 </div>
 
 <script type="module" src="/src/main.ts"></script>

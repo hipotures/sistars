@@ -13,6 +13,7 @@ import {
 import { UiController } from './ui';
 import { ReplayPanel } from './replayPanel';
 import { LiveRecorder, recordingSupported, type RecordSource } from './recorder';
+import { initScreenshotStudio } from './screenshotStudio';
 import {
   bindMcpSeat,
   createArenaMatch,
@@ -1263,6 +1264,208 @@ async function bootstrap(): Promise<void> {
 
   bindTransportHandlers(transport);
 
+  // Auto Screenshot Studio (inside Replays drawer)
+  let pendingMapShotResolve: ((blob: Blob | null) => void) | null = null;
+  const waitForDataVersionAdvance = (prevVer: number, timeoutMs = 4000): Promise<void> =>
+    new Promise((resolve) => {
+      const start = performance.now();
+      const poll = () => {
+        if (dataVersion > prevVer || performance.now() - start >= timeoutMs) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    });
+
+  interface StudioSessionBackup {
+    transport: SimTransport;
+    liveBacking: LiveBufferBacking;
+    liveViews: typeof liveViews;
+    lastHud: HudSnapshot;
+    config: typeof config;
+    liveSelectedFleet: FleetView | null;
+    historyBuffer: RenderFrame[];
+    historyViewIndex: number | null;
+    telemetrySamples: YearlyTelemetrySample[];
+    lastTelemetryYear: number;
+    lastRecordedTick: number;
+    hudLensEmpires: number[];
+    speed: number;
+    camera: { zoom: number; panX: number; panY: number };
+    persisted: PersistedSettings;
+  }
+  let studioBackup: StudioSessionBackup | null = null;
+  let studioSandboxTransport: LocalWasmTransport | null = null;
+
+  initScreenshotStudio({
+    beginStudioSession: async () => {
+      if (studioBackup) return;
+      const origTransport = transport;
+      const origSpeed = speed;
+      origTransport.setSpeed(0);
+      origTransport.onFrame(() => {});
+
+      studioBackup = {
+        transport: origTransport,
+        liveBacking,
+        liveViews,
+        lastHud,
+        config,
+        liveSelectedFleet,
+        historyBuffer: [...historyBuffer],
+        historyViewIndex,
+        telemetrySamples: [...telemetrySamples],
+        lastTelemetryYear,
+        lastRecordedTick,
+        hudLensEmpires: Array.from(hudLensEmpires),
+        speed: origSpeed,
+        camera: renderer.getCameraState(),
+        persisted: { ...persisted },
+      };
+
+      const sandbox = new LocalWasmTransport();
+      const res = await sandbox.init(4242, buildInitialLocalSettings());
+      studioSandboxTransport = sandbox;
+      transport = sandbox;
+      // Swap in empty dummy buffers so handleTransportFrame never returns/detaches the user's ArrayBuffers
+      liveBacking = {
+        planets: new ArrayBuffer(0),
+        fleets: new ArrayBuffer(0),
+        debris: new ArrayBuffer(0),
+      };
+      bindTransportHandlers(sandbox);
+      speed = 0;
+      ui.setActiveSpeedButton(0);
+      hudLensEmpires.clear();
+      applySelection(null);
+      handleTransportFrame(res.firstFrame);
+    },
+    endStudioSession: async () => {
+      if (!studioBackup) return;
+      const b = studioBackup;
+      studioBackup = null;
+
+      if (studioSandboxTransport) {
+        studioSandboxTransport.dispose();
+        studioSandboxTransport = null;
+      }
+
+      transport = b.transport;
+      liveBacking = b.liveBacking;
+      liveViews = b.liveViews;
+      lastHud = b.lastHud;
+      config = b.config;
+      liveSelectedFleet = b.liveSelectedFleet;
+      historyBuffer = b.historyBuffer;
+      historyViewIndex = b.historyViewIndex;
+      telemetrySamples = b.telemetrySamples;
+      lastTelemetryYear = b.lastTelemetryYear;
+      lastRecordedTick = b.lastRecordedTick;
+      hudLensEmpires.clear();
+      for (const e of b.hudLensEmpires) hudLensEmpires.add(e);
+      Object.assign(persisted, b.persisted);
+      speed = b.speed;
+
+      bindTransportHandlers(transport);
+      renderer.clearFx();
+      renderer.setWorldSize(lastHud.worldW, lastHud.worldH);
+      renderer.setCameraState(b.camera);
+      ui.setConfig(config);
+      ui.applyTheme(b.persisted.uiTheme);
+      ui.applyPersistedSettings({ ...persisted, speed });
+      ui.setActiveSpeedButton(speed);
+      ui.update(activeFrame().hud, true);
+      if (debugHistoryEnabled) syncHistoryBar();
+      transport.setSpeed(speed);
+      dataVersion++;
+      scheduleRender();
+    },
+    prepareLocalGalaxy: async (size, shape, seed) => {
+      speed = 0;
+      ui.setActiveSpeedButton(0);
+      transport.setSpeed(0);
+      historyViewIndex = null;
+      transport.setScrubIndex(null);
+      hudLensEmpires.clear();
+      applySelection(null);
+      persisted.galaxySize = size;
+      persisted.galaxyShape = shape;
+      const prevVer = dataVersion;
+      transport.newGalaxy(seed, size, shape);
+      await waitForDataVersionAdvance(prevVer, 5000);
+      scheduleRender();
+    },
+    stepTicks: async (ticks) => {
+      if (ticks <= 0) return;
+      speed = 0;
+      ui.setActiveSpeedButton(0);
+      transport.setSpeed(0);
+      let remaining = ticks;
+      while (remaining > 0) {
+        const batch = Math.min(remaining, 250);
+        const prevVer = dataVersion;
+        transport.step(batch);
+        await waitForDataVersionAdvance(prevVer, 10000);
+        remaining -= batch;
+      }
+      scheduleRender();
+    },
+    setTheme: (theme) => {
+      ui.applyTheme(theme);
+    },
+    setEmpireLens: (empireId) => {
+      hudLensEmpires.clear();
+      if (empireId !== null) hudLensEmpires.add(empireId);
+      scheduleRender();
+    },
+    selectPlanet: (planetIdx) => {
+      if (planetIdx === null) {
+        applySelection(null);
+      } else {
+        applySelection({ kind: 'planet', index: planetIdx });
+      }
+      scheduleRender();
+    },
+    resetCamera: () => {
+      renderer.resetCamera();
+      scheduleRender();
+    },
+    zoomToCenter: (zoom) => {
+      renderer.setCameraState({ zoom, panX: 0, panY: 0 });
+      scheduleRender();
+    },
+    clearSelection: () => {
+      hudLensEmpires.clear();
+      applySelection(null);
+      scheduleRender();
+    },
+    closeAllDrawers: () => {
+      ui.closeAllDrawers();
+    },
+    openReplaysDrawer: () => {
+      const drawer = document.getElementById('drawerReplay');
+      if (drawer && !drawer.classList.contains('open')) {
+        document.getElementById('tabReplays')?.click();
+      }
+    },
+    captureGalaxyMapPng: () =>
+      new Promise<Blob | null>((resolve) => {
+        pendingMapShotResolve = resolve;
+        scheduleRender();
+      }),
+    openOrreryForSystem: (planetIdx, focusPrimary) =>
+      ui.openOrreryForSystem(planetIdx, focusPrimary),
+    captureOrreryPng: () => ui.captureOrreryPng(),
+    openPlanetGlobeForSystem: (planetIdx) => ui.openPlanetGlobeForSystem(planetIdx),
+    capturePlanetGlobePng: () => ui.capturePlanetGlobePng(),
+    captureActiveModalPng: () => ui.captureActiveModalPng(),
+    closeSystemView: () => {
+      ui.closeSystemView();
+    },
+  });
+
   // Camera zoom (wheel + 2-finger pinch), pan (mouse drag + 1-finger drag),
   // reset (dblclick / Home / 0) & object tap/click
   const activePointers = new Map<number, { x: number; y: number }>();
@@ -1523,6 +1726,46 @@ async function bootstrap(): Promise<void> {
       liveRecorder.captureFrame();
     } catch (err) {
       console.warn('[REC] frame capture failed:', err);
+    }
+
+    // Synchronous WebGPU + overlay PNG capture for Auto Screenshot Studio
+    if (pendingMapShotResolve) {
+      const resolveShot = pendingMapShotResolve;
+      pendingMapShotResolve = null;
+      try {
+        const srcW = canvas.width || overlayCanvas.width;
+        const srcH = canvas.height || overlayCanvas.height;
+        if (srcW > 0 && srcH > 0) {
+          // Cap width to 1920px so Retina/4K displays produce crisp, GitHub-friendly PNGs (~1-2 MB)
+          const scale = srcW > 1920 ? 1920 / srcW : 1;
+          const w = Math.max(1, Math.round(srcW * scale));
+          const h = Math.max(1, Math.round(srcH * scale));
+          const off = document.createElement('canvas');
+          off.width = w;
+          off.height = h;
+          const octx = off.getContext('2d');
+          if (octx) {
+            octx.imageSmoothingEnabled = true;
+            octx.imageSmoothingQuality = 'high';
+            octx.fillStyle = '#05070d';
+            octx.fillRect(0, 0, w, h);
+            if (canvas.width > 0 && canvas.height > 0) {
+              octx.drawImage(canvas, 0, 0, w, h);
+            }
+            if (overlayCanvas.width > 0 && overlayCanvas.height > 0) {
+              octx.drawImage(overlayCanvas, 0, 0, w, h);
+            }
+            off.toBlob((blob) => resolveShot(blob), 'image/png');
+          } else {
+            resolveShot(null);
+          }
+        } else {
+          resolveShot(null);
+        }
+      } catch (err) {
+        console.warn('[SHOT] map capture failed:', err);
+        resolveShot(null);
+      }
     }
 
     if (measurePerf) {

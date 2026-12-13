@@ -771,6 +771,16 @@ export class SystemOrreryRenderer {
     return this.focusTarget;
   }
 
+  public capturePngBlob(): Promise<Blob | null> {
+    if (!this.renderer || !this.sys) return Promise.resolve(null);
+    this.resizeIfNeeded();
+    this.updateScene(this.simTime, 0.016);
+    this.renderer.render(this.scene, this.camera);
+    return new Promise((resolve) => {
+      this.canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  }
+
   public stop(): void {
     this.active = false;
     if (this.rafId !== null) {

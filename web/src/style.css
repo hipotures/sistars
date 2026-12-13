@@ -3451,3 +3451,123 @@ html[data-theme='glass'] .lock-badge {
   border-color: rgba(250, 204, 21, 0.30);
   color: #fde68a;
 }
+
+
+/* ============================================================================
+   AUTO SCREENSHOT STUDIO (inside Replays drawer)
+   ============================================================================ */
+.shot-studio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.shot-studio-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(8, 13, 24, 0.55);
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 4px);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.shot-studio-item:hover {
+  border-color: var(--accent);
+  background: rgba(16, 24, 42, 0.72);
+}
+
+.shot-studio-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.shot-studio-label {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.shot-studio-file {
+  font-size: 0.61rem;
+  font-family: monospace;
+  color: var(--muted);
+}
+
+.shot-studio-date {
+  margin-left: auto;
+  font-size: 0.59rem;
+  font-family: monospace;
+  color: var(--muted);
+  white-space: nowrap;
+  text-align: right;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.shot-studio-date.fresh {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.shot-custom-box {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.shot-hud-toast {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2500;
+  min-width: 280px;
+  max-width: 460px;
+  padding: 8px 14px;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: var(--ctrl-radius, 6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  color: var(--text);
+  font-size: 0.74rem;
+}
+
+.shot-hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.shot-hud-count {
+  font-family: monospace;
+  font-size: 0.7rem;
+  color: var(--accent);
+}
+
+.shot-hud-track {
+  margin-top: 6px;
+  height: 3px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.shot-hud-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 0.16s ease;
+}

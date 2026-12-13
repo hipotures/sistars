@@ -312,14 +312,14 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   let baseVoid = vec3<f32>(0.015, 0.023, 0.044);
   let cosmicWeb = vec3<f32>(0.022, 0.038, 0.074) * smoothstep(0.28, 0.86, fbmMain) * (0.24 + 0.42 * outerFade);
 
-  // Shape-tailored Hubble-style nebula palettes (low-luminance so scanner fields pop cleanly)
+  // Shape-tailored Hubble-style nebula palettes (luminous continuum + dark dust lanes)
   let shape = u32(round(cam.galaxyShape));
-  var armColA = vec3<f32>(0.09, 0.19, 0.36);  // cool sapphire-silver outer disk starlight
-  var armColB = vec3<f32>(0.24, 0.14, 0.30);  // dusty violet-rose arm wisps
-  var coreCol = vec3<f32>(0.48, 0.38, 0.25);  // luminous warm ivory-amber galactic bulge
-  var h2Col = vec3<f32>(0.82, 0.24, 0.42);    // iconic Hubble crimson-pink H-II star nurseries
-  var coreWeight = 0.48;
-  var h2Weight = 0.28;
+  var armColA = vec3<f32>(0.15, 0.32, 0.62);  // electric sapphire-blue outer spiral starlight
+  var armColB = vec3<f32>(0.34, 0.22, 0.34);  // warm dusty lavender-rose arm wisps
+  var coreCol = vec3<f32>(0.68, 0.52, 0.36);  // luminous creamy peach-ivory galactic bulge
+  var h2Col = vec3<f32>(0.88, 0.26, 0.44);    // iconic Hubble crimson-pink H-II star nurseries
+  var coreWeight = 0.62;
+  var h2Weight = 0.32;
 
   if (shape == 2u) {
     armColA = vec3<f32>(0.06, 0.23, 0.35);
@@ -366,26 +366,54 @@ fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
   let h2Detail = snoise2(pIso * 34.0 - q * 1.5);
   let h2Knots = smoothstep(0.68, 0.90, h2Field) * smoothstep(0.45, 0.85, h2Detail) * smoothstep(0.18, 0.75, tightArm);
 
+  // Smoothly dim unresolved-star continuum & bright core as camera zooms in
+  // (macro view = luminous Hubble glow; zoomed-in view = dark deep space for crisp stars & fleets)
+  let zoomNebulaDim = mix(1.0, 0.22, smoothstep(1.6, 8.0, cam.zoom));
+  let zoomCoreDim = mix(1.0, 0.08, smoothstep(1.4, 5.5, cam.zoom));
+
   // For Elliptical galaxies (shape == 4): add a sharp de Vaucouleurs cuspy luminous nucleus
   var ellipNucleus = vec3<f32>(0.0);
   if (shape == 4u) {
     let rSafe = max(0.001, rCenter);
     let sersicHalo = exp(-pow(rSafe, 0.58) * 3.8);
     let sharpCore = exp(-rCenter * rCenter * 75.0);
-    ellipNucleus = vec3<f32>(0.42, 0.34, 0.24) * sersicHalo * 0.45
-                 + vec3<f32>(0.95, 0.88, 0.76) * sharpCore * 0.55;
+    ellipNucleus = (vec3<f32>(0.42, 0.34, 0.24) * sersicHalo * 0.42
+                  + vec3<f32>(0.92, 0.84, 0.72) * sharpCore * 0.42) * zoomCoreDim;
   }
 
-  let nebulaGlow = armHue * (broadHalo * 0.26 + tightArm * wispMask * 0.36)
-                 + h2Col * h2Knots * h2Weight
-                 + coreCol * coreBulge * coreWeight * (0.68 + 0.32 * fbmMain)
-                 + ellipNucleus;
+  // For Spiral galaxies (shape == 0): add luminous creamy nucleus + milky unresolved-star continuum
+  var spiralCore = vec3<f32>(0.0);
+  var spiralContinuum = vec3<f32>(0.0);
+  if (shape == 0u) {
+    let nuc = exp(-rCenter * rCenter * 68.0);
+    let innerBar = exp(-rCenter * rCenter * 15.0) * smoothstep(0.15, 0.85, tightArm);
+    spiralCore = (vec3<f32>(0.94, 0.82, 0.68) * nuc * 0.28
+                + vec3<f32>(0.56, 0.40, 0.28) * innerBar * 0.18) * zoomCoreDim;
+    let outerBlueMask = smoothstep(0.14, 0.42, rCenter);
+    let armBlue = mix(vec3<f32>(0.42, 0.36, 0.38), vec3<f32>(0.20, 0.44, 0.86), outerBlueMask);
+    spiralContinuum = armBlue * (tightArm * (0.24 + 0.20 * wispMask) + broadHalo * 0.13) * zoomNebulaDim;
+  }
 
-  // Warm dark-umber absorbing dust lanes carving gentle Hubble-like depth along the arms
-  let dustRidge = 1.0 - abs(fbmFine * 2.0 - 1.0);
-  let dustMask = smoothstep(0.56, 0.92, dustRidge) * smoothstep(0.14, 0.82, broadHalo);
+  let rawNebula = (armHue * (broadHalo * 0.24 + tightArm * wispMask * 0.30)
+                 + h2Col * h2Knots * h2Weight) * zoomNebulaDim
+                 + spiralContinuum
+                 + coreCol * coreBulge * coreWeight * 0.68 * (0.68 + 0.32 * fbmMain) * zoomCoreDim
+                 + spiralCore
+                 + ellipNucleus;
+  // Soft filmic shoulder prevents the galactic core from ever clipping to flat white
+  let nebulaGlow = rawNebula / (vec3<f32>(1.0) + rawNebula * 0.48);
+
+  // Rusty-umber absorbing dust filaments carving Hubble-like contrast through spiral arms
+  let dustWarp = pIso * 7.2 + q * 2.8 + seedOff * 0.6;
+  let dustN1 = 1.0 - abs(snoise2(dustWarp));
+  let dustN2 = 1.0 - abs(snoise2(dustWarp * 2.15 - q * 1.4));
+  let dustFilament = pow(clamp(dustN1 * 0.65 + dustN2 * 0.35, 0.0, 1.0), 2.4);
+  let dustBand = smoothstep(0.06, 0.20, rCenter) * (1.0 - smoothstep(0.36, 0.62, rCenter));
+  let dustMask = smoothstep(0.42, 0.86, dustFilament) * smoothstep(0.14, 0.78, tightArm * 0.7 + broadHalo * 0.3);
   var col = baseVoid + cosmicWeb + nebulaGlow;
-  col = mix(col, vec3<f32>(0.032, 0.022, 0.018), dustMask * 0.34);
+  let dustStrength = select(0.34, 0.58 * (0.45 + 0.55 * dustBand), shape == 0u);
+  let dustCol = select(vec3<f32>(0.032, 0.022, 0.018), vec3<f32>(0.11, 0.042, 0.024), shape == 0u);
+  col = mix(col, dustCol, clamp(dustMask * dustStrength, 0.0, 0.72));
 
   // Subtle screen-space vignette so edges feel deep and focused
   let uvCenter = in.uv - vec2<f32>(0.5);
@@ -417,6 +445,7 @@ struct BgOut {
   @location(2) alpha: f32,
   @location(3) color: vec3<f32>,
   @location(4) sparkle: f32,
+  @location(5) quadRad: f32,
 };
 
 fn spectralTint(t: f32) -> vec3<f32> {
@@ -448,7 +477,7 @@ fn vs_main(
   let center = wrapped * vec2<f32>(vw, vh);
   let rad = star0.z * (0.9 + 0.14 * clamp(zoomDelta, -0.5, 2.5) * depth);
   let hasSparkle = select(0.0, 1.0, depth > 0.22 && star0.z > 1.75);
-  let quadHalf = max(2.2, rad * select(2.1, 3.6, hasSparkle > 0.5));
+  let quadHalf = max(2.8, rad * select(2.9, 4.2, hasSparkle > 0.5));
   let corner = QUAD[vid];
   let localPx = corner * quadHalf;
 
@@ -461,12 +490,16 @@ fn vs_main(
   out.alpha = star0.w * twinkle;
   out.color = spectralTint(star1.y);
   out.sparkle = hasSparkle;
+  out.quadRad = quadHalf;
   return out;
 }
 
 @fragment
 fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
   let d = length(in.localPx);
+  if (d >= in.quadRad) {
+    discard;
+  }
   let r = max(0.45, in.radiusPx);
   let core = exp(-(d * d) / (r * r * 0.65));
   let halo = exp(-d / (r * 1.15)) * 0.32;
@@ -480,8 +513,9 @@ fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
     intensity = intensity + (spikeH + spikeV) * 0.42;
   }
 
-  let a = clamp(intensity * in.alpha, 0.0, 1.0);
-  if (a < 0.012) {
+  let edgeFade = 1.0 - smoothstep(in.quadRad * 0.56, in.quadRad * 0.98, d);
+  let a = clamp(intensity * edgeFade * in.alpha, 0.0, 1.0);
+  if (a < 0.008) {
     discard;
   }
   let rgb = mix(in.color, vec3<f32>(1.0), clamp(core * 0.6, 0.0, 0.6));
@@ -892,6 +926,7 @@ struct PlanetOut {
   @location(2) color: vec3<f32>,
   @location(3) alphaMul: f32,
   @location(4) flags: f32, // bit0 = hasGate, bit2 = hasGarrison
+  @location(5) quadRad: f32,
 };
 
 fn starHash(p: vec2<f32>) -> vec2<f32> {
@@ -939,27 +974,44 @@ fn vs_main(
     let relC = vec2<f32>(worldPos.x * invW - 0.5, worldPos.y * invH - 0.5);
     let coreProx = exp(-dot(relC, relC) * 14.0);
 
-    // Warm golden-ivory older population in galactic core; crisp blue-white O/B/A in spiral arms
-    let tempRoll = clamp(sh.y + coreProx * 0.42, 0.0, 1.0);
-    if (tempRoll < 0.34) {
-      col = mix(vec3<f32>(0.64, 0.82, 1.0), vec3<f32>(0.88, 0.94, 1.0), tempRoll / 0.34);
+    // Warm golden-ivory older population in galactic core; rich sapphire-blue O/B/A in outer arms
+    let outerRim = smoothstep(0.18, 0.46, length(relC));
+    let tempRoll = clamp(sh.y + coreProx * 0.44 - outerRim * 0.26, 0.0, 1.0);
+    if (tempRoll < 0.36) {
+      col = mix(vec3<f32>(0.50, 0.76, 1.0), vec3<f32>(0.84, 0.93, 1.0), tempRoll / 0.36);
     } else if (tempRoll < 0.72) {
-      col = mix(vec3<f32>(0.88, 0.94, 1.0), vec3<f32>(1.0, 0.95, 0.84), (tempRoll - 0.34) / 0.38);
+      col = mix(vec3<f32>(0.84, 0.93, 1.0), vec3<f32>(1.0, 0.94, 0.82), (tempRoll - 0.36) / 0.36);
     } else {
-      col = mix(vec3<f32>(1.0, 0.95, 0.84), vec3<f32>(1.0, 0.78, 0.56), (tempRoll - 0.72) / 0.28);
+      col = mix(vec3<f32>(1.0, 0.94, 0.82), vec3<f32>(1.0, 0.76, 0.54), (tempRoll - 0.72) / 0.28);
     }
 
-    let fastDot = cam.planetCount >= 5000.0 && cam.zoom < 4.0;
-    if (fastDot) {
-      r = mix(0.65, 2.15, lum);
-      aMul = mix(0.28, 0.92, lum * 0.75 + coreProx * 0.25);
+    let ultraDense = clamp(log2(max(1.0, cam.planetCount / 10000.0)) / 3.3219, 0.0, 1.0);
+    let isDenseGal = cam.planetCount >= 5000.0;
+    if (isDenseGal) {
+      // Smoothly transition from far starlight pinpoints to near tactical size as zoom increases,
+      // with higher zoom threshold for 50k-100k galaxies so there is NEVER a sudden pop at zoom=4.0.
+      let nearStart = mix(3.2, 8.5, ultraDense);
+      let nearEnd = mix(7.5, 20.0, ultraDense);
+      let nearBlend = smoothstep(nearStart, nearEnd, cam.zoom);
+
+      let crowd = ultraDense * (1.0 - smoothstep(1.4, 9.0, cam.zoom));
+      let lumAdj = mix(lum, pow(lum, 1.5), crowd);
+      let farR = mix(0.65, 2.15, lumAdj) * mix(1.0, 0.52, crowd);
+      let farA = mix(0.28, 0.92, lumAdj * 0.78 + coreProx * 0.22) * mix(1.0, 0.32 + lumAdj * 0.48, crowd);
+
+      let nearR = (1.65 + hab * 1.65 + lum * 1.1) * cam.denseFactor;
+      let nearA = min(1.0, 0.34 + crustSum * cam.invCrustNorm * 0.66);
+
+      r = mix(farR, nearR, nearBlend);
+      aMul = mix(farA, nearA, nearBlend);
     } else {
       r = (2.2 + hab * 2.2 + lum * 1.4) * cam.denseFactor;
       aMul = min(1.0, 0.34 + crustSum * cam.invCrustNorm * 0.66);
     }
   }
 
-  let pad = select(select(select(r * 1.15 + 2.0, r * 1.6 + 1.4, isUnowned), 5.0, hasGarrison), 5.4, hasGate);
+  let basePad = select(r * 1.9 + 2.4, r * 2.35 + 2.2, isUnowned);
+  let pad = max(basePad, select(select(0.0, 5.0, hasGarrison), 5.4, hasGate));
   let quadRad = r + pad;
   let corner = QUAD[vid];
   let center = worldToScreen(worldPos);
@@ -972,21 +1024,26 @@ fn vs_main(
   out.color = col;
   out.alphaMul = aMul;
   out.flags = select(0.0, 1.0, hasGate) + select(0.0, 4.0, hasGarrison) + select(0.0, 8.0, isUnowned);
+  out.quadRad = quadRad;
   return out;
 }
 
 @fragment
 fn fs_main(in: PlanetOut) -> @location(0) vec4<f32> {
   let dist = length(in.localPx);
+  if (dist >= in.quadRad) {
+    discard;
+  }
   let fl = u32(round(in.flags));
+  let edgeFade = 1.0 - smoothstep(in.quadRad * 0.56, in.quadRad * 0.98, dist);
 
   // Unowned stars: soft astronomical starlight core + gentle exponential halo
   if ((fl & 8u) != 0u) {
     let r = max(0.55, in.coreRad);
     let core = exp(-(dist * dist) / (r * r * 0.82));
     let halo = exp(-dist / (r * 1.45)) * 0.34;
-    let alpha = clamp((core + halo) * in.alphaMul, 0.0, 1.0);
-    if (alpha < 0.015) {
+    let alpha = clamp((core + halo) * edgeFade * in.alphaMul, 0.0, 1.0);
+    if (alpha < 0.008) {
       discard;
     }
     let rgb = mix(in.color, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.62, 0.0, 0.62));
@@ -1002,7 +1059,7 @@ fn fs_main(in: PlanetOut) -> @location(0) vec4<f32> {
   let corona = exp(-dist / max(1.1, in.coreRad * mix(1.05, 0.85, tacticalLod))) * mix(0.36, 0.42, tacticalLod);
   let ownRing = (1.0 - smoothstep(0.42, 1.10, abs(dist - in.coreRad))) * 0.78 * tacticalLod;
 
-  var alpha = clamp(max(starCore + corona, ownRing), 0.0, 1.0) * in.alphaMul;
+  var alpha = clamp(max((starCore + corona) * edgeFade, ownRing), 0.0, 1.0) * in.alphaMul;
   let tintMix = mix(0.58, 0.72, tacticalLod);
   let starCol = mix(in.color, vec3<f32>(1.0, 0.99, 0.96), clamp(starCore * tintMix + (1.0 - tacticalLod) * 0.22, 0.0, 0.82));
   var rgb = mix(starCol, in.color * 1.10, clamp(ownRing * 0.85, 0.0, 0.85));

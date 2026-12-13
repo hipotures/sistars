@@ -674,4 +674,11 @@ export class ShipPreviewRenderer {
     this.stars.rotation.y = t * 0.012;
     this.renderer.render(this.scene, this.camera);
   }
+
+  public capturePngBlob(): Promise<Blob | null> {
+    this.renderFrame(performance.now() * 0.001);
+    return new Promise((resolve) => {
+      this.canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  }
 }

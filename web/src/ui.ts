@@ -1949,6 +1949,46 @@ export class UiController {
     this.activeModalSystem = null;
   }
 
+  public async openOrreryForSystem(planetIdx: number, focusPrimary = false): Promise<void> {
+    await this.openSystemView(planetIdx);
+    if (!this.activeModalSystem) return;
+    this.setSystemModalTab('orrery');
+    if (focusPrimary) {
+      this.sysOrreryRenderer.focusPrimaryWorld();
+    }
+  }
+
+  public captureOrreryPng(): Promise<Blob | null> {
+    return this.sysOrreryRenderer.capturePngBlob();
+  }
+
+  public async openPlanetGlobeForSystem(planetIdx: number): Promise<void> {
+    await this.openSystemView(planetIdx);
+    if (!this.activeModalSystem) return;
+    this.setSystemModalTab('bodies');
+    this.selectModalItem({ bodyIdx: this.activeModalSystem.primaryIndex, moonIdx: null });
+  }
+
+  public capturePlanetGlobePng(): Promise<Blob | null> {
+    return this.sysPreviewRenderer.capturePngBlob();
+  }
+
+  public async captureActiveModalPng(): Promise<{ blob: Blob | null; kind: 'orrery' | 'planet' | 'fleet' } | null> {
+    const fleetModal = getEl('fleetModal');
+    if (fleetModal.style.display !== 'none') {
+      return { blob: await this.modalShipRenderer.capturePngBlob(), kind: 'fleet' };
+    }
+    const sysModal = getEl('systemModal');
+    if (sysModal.style.display !== 'none') {
+      const orreryPane = getEl('sysOrreryPane');
+      if (orreryPane.style.display !== 'none') {
+        return { blob: await this.sysOrreryRenderer.capturePngBlob(), kind: 'orrery' };
+      }
+      return { blob: await this.sysPreviewRenderer.capturePngBlob(), kind: 'planet' };
+    }
+    return null;
+  }
+
   private selectModalItem(which: 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null }): void {
     const sys = this.activeModalSystem;
     if (!sys) return;

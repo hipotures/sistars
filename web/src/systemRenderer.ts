@@ -1138,6 +1138,13 @@ export class ProceduralBodyRenderer {
       gl.flush();
     }
   }
+
+  public capturePngBlob(): Promise<Blob | null> {
+    this.renderOnce(performance.now() * 0.001);
+    return new Promise((resolve) => {
+      this.canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  }
 }
 
 /**
