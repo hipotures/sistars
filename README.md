@@ -7,109 +7,75 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-01-spiral-10k-hubble.webp"><img src="docs/screenshots/shot-01-spiral-10k-hubble.webp" alt="Spiral 10k Hubble Showcase" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-01-spiral-10k-hubble.webp"><img src="docs/screenshots/shot-01-spiral-10k-hubble.webp" alt="Colossal Spiral Galaxy 10k" width="100%"/></a><br/>
       <sub><b>Colossal Spiral Galaxy (10,000 Stars)</b> — WebGPU logarithmic arms, H-II nurseries, rusty dust lanes &amp; globular clusters</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-02-elliptical-nucleus.webp"><img src="docs/screenshots/shot-02-elliptical-nucleus.webp" alt="Elliptical Galaxy Nucleus" width="100%"/></a><br/>
-      <sub><b>Elliptical Galaxy</b> — de Vaucouleurs luminous nucleus, tilted stellar halo &amp; orbiting globular clusters</sub>
+      <a href="docs/screenshots/shot-02-elliptical-10k.webp"><img src="docs/screenshots/shot-02-elliptical-10k.webp" alt="Colossal Elliptical Galaxy 10k" width="100%"/></a><br/>
+      <sub><b>Colossal Elliptical Galaxy (10,000 Stars)</b> — de Vaucouleurs luminous nucleus, tilted stellar halo &amp; orbiting globular clusters</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-03-irregular-starburst.webp"><img src="docs/screenshots/shot-03-irregular-starburst.webp" alt="Irregular Starburst Galaxy" width="100%"/></a><br/>
-      <sub><b>Irregular Starburst Galaxy</b> — Asymmetric tidal lobes, young sapphire clusters &amp; crimson H-II clouds</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="docs/screenshots/shot-06-spiral-lategame-huge.webp"><img src="docs/screenshots/shot-06-spiral-lategame-huge.webp" alt="Late-Game Galactic War" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-03-lategame-war.webp"><img src="docs/screenshots/shot-03-lategame-war.webp" alt="Late-Game Galactic War" width="100%"/></a><br/>
       <sub><b>Late-Game Galactic War</b> — Sprawling multi-empire territories, Stargate networks, fleets &amp; contested fronts</sub>
     </td>
-  </tr>
-  <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-07-empire-lens.webp"><img src="docs/screenshots/shot-07-empire-lens.webp" alt="Empire Lens Isolation" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-04-empire-lens.webp"><img src="docs/screenshots/shot-04-empire-lens.webp" alt="Interactive Empire Lens" width="100%"/></a><br/>
       <sub><b>Interactive Empire Lens</b> — Click any empire pill to isolate its scanner fields, stars &amp; fleet logistics</sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-08-tactical-closeup.webp"><img src="docs/screenshots/shot-08-tactical-closeup.webp" alt="Tactical Close-Up" width="100%"/></a><br/>
-      <sub><b>Tactical Frontier Close-Up</b> — Zoom-LOD ownership rings, Stargate hubs, garrison pips &amp; system IDs</sub>
+      <a href="docs/screenshots/shot-05-tactical-frontline.webp"><img src="docs/screenshots/shot-05-tactical-frontline.webp" alt="Tactical Frontier Close-Up" width="100%"/></a><br/>
+      <sub><b>Tactical Frontier Close-Up</b> — Contested border with zoom-LOD ownership rings, Stargate hubs, fleets &amp; system IDs</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-06-theme-tactical-reports.webp"><img src="docs/screenshots/shot-06-theme-tactical-reports.webp" alt="Tactical CIC Theme and Reports" width="100%"/></a><br/>
+      <sub><b>Tactical CIC + Galactic Reports</b> — Command-center HUD with live empire tables, production &amp; fleet analytics</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-09-theme-tactical.webp"><img src="docs/screenshots/shot-09-theme-tactical.webp" alt="Tactical CIC Theme" width="100%"/></a><br/>
-      <sub><b>UI Theme: Tactical CIC</b> — High-contrast command center HUD with live empire pills &amp; System Inspector</sub>
+      <a href="docs/screenshots/shot-07-theme-atlas-tech.webp"><img src="docs/screenshots/shot-07-theme-atlas-tech.webp" alt="Celestial Atlas Theme and Tech Tree" width="100%"/></a><br/>
+      <sub><b>Celestial Atlas + Tech Tree (239)</b> — Warm gold-and-ivory observatory theme with full 6-field research catalog</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-10-theme-atlas.webp"><img src="docs/screenshots/shot-10-theme-atlas.webp" alt="Celestial Atlas Theme" width="100%"/></a><br/>
-      <sub><b>UI Theme: Celestial Atlas</b> — Warm gold-and-ivory astronomical observatory layout</sub>
-    </td>
-  </tr>
-  <tr>
-    <td align="center" width="50%">
-      <a href="docs/screenshots/shot-11-theme-glass.webp"><img src="docs/screenshots/shot-11-theme-glass.webp" alt="Astro Glass Theme" width="100%"/></a><br/>
-      <sub><b>UI Theme: Astro Glass</b> — Translucent sapphire frosted-glass HUD over deep-space nebula</sub>
-    </td>
-    <td align="center" width="50%">
-      <a href="docs/screenshots/shot-12-orrery-3d-overview.webp"><img src="docs/screenshots/shot-12-orrery-3d-overview.webp" alt="3D Star System Orrery" width="100%"/></a><br/>
-      <sub><b>3D Star System Orrery</b> — Interactive Three.js binary system with procedural planets, moons &amp; 3D asteroid/Kuiper belts</sub>
+      <a href="docs/screenshots/shot-08-theme-glass-arena.webp"><img src="docs/screenshots/shot-08-theme-glass-arena.webp" alt="Astro Glass Theme and AI Arena" width="100%"/></a><br/>
+      <sub><b>Astro Glass + AI Arena Lobby</b> — Frosted-sapphire HUD with remote AI Arena match configurator &amp; MCP seats</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-13-orrery-3d-orbit.webp"><img src="docs/screenshots/shot-13-orrery-3d-orbit.webp" alt="3D Orrery Primary World Orbit" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-09-orrery-3d-comet.webp"><img src="docs/screenshots/shot-09-orrery-3d-comet.webp" alt="3D Star System Orrery with Comet" width="100%"/></a><br/>
+      <sub><b>3D Star System Orrery</b> — Interactive Three.js system with dual-tail comet, procedural planets, moons &amp; 3D belts</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-10-orrery-3d-orbit.webp"><img src="docs/screenshots/shot-10-orrery-3d-orbit.webp" alt="3D Low-Orbit View" width="100%"/></a><br/>
       <sub><b>Low-Orbit 3D View</b> — Colonized primary world with night-side city lights, Starbase, moons &amp; asteroid belt</sub>
     </td>
+  </tr>
+  <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-14-planet-3d-globe.webp"><img src="docs/screenshots/shot-14-planet-3d-globe.webp" alt="Procedural 3D Planet Globe" width="100%"/></a><br/>
-      <sub><b>Procedural 3D Planet</b> — WebGL2 raymarched globe with atmospheric scattering, dynamic clouds &amp; orbiting moon</sub>
+      <a href="docs/screenshots/shot-11-ship-3d-solid.webp"><img src="docs/screenshots/shot-11-ship-3d-solid.webp" alt="3D Spaceship Solid Hull" width="100%"/></a><br/>
+      <sub><b>3D Spaceship (Solid &amp; Shields)</b> — Interactive Three.js combat hull with engine glow &amp; energy shield FX</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/shot-12-ship-3d-blueprint.webp"><img src="docs/screenshots/shot-12-ship-3d-blueprint.webp" alt="3D Spaceship Blueprint Mode" width="100%"/></a><br/>
+      <sub><b>3D Spaceship (Blueprint Mode)</b> — Tactical hologram wireframe hull projection</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-04-spiral-small-early.webp"><img src="docs/screenshots/shot-04-spiral-small-early.webp" alt="Small Spiral Galaxy Early" width="100%"/></a><br/>
-      <sub><b>Small Spiral Galaxy (Early)</b> — Fast-paced 120-star arena with initial homeworld scanner spheres</sub>
+      <a href="docs/screenshots/shot-13-system-modal-3d.webp"><img src="docs/screenshots/shot-13-system-modal-3d.webp" alt="System View and 3D Planet" width="100%"/></a><br/>
+      <sub><b>System View &amp; Procedural 3D World</b> — WebGL2 raymarched planet with atmosphere, moons &amp; full orbital catalog</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-05-spiral-midgame-war.webp"><img src="docs/screenshots/shot-05-spiral-midgame-war.webp" alt="Mid-Game Expansion" width="100%"/></a><br/>
-      <sub><b>Mid-Game Expansion</b> — Colonization waves, wormhole links &amp; early border skirmishes</sub>
+      <a href="docs/screenshots/shot-14-fleet-modal-3d.webp"><img src="docs/screenshots/shot-14-fleet-modal-3d.webp" alt="3D Fleet Inspector and Tech Loadout" width="100%"/></a><br/>
+      <sub><b>3D Fleet Inspector</b> — Live mission telemetry, 3D hangar preview &amp; full empire tech loadout</sub>
     </td>
   </tr>
 </table>
-
-## Repository Structure
-
-```text
-sistars/
-├── crates/
-│   └── engine/           # Deterministic headless Rust simulation engine + WASM bindings
-│       ├── src/
-│       │   ├── lib.rs    # Crate entry point
-│       │   ├── config.rs # Simulation config, 6 tech fields, breakthroughs, ship designs
-│       │   ├── types.rs  # Core data structures, AI doctrines, snapshots
-│       │   ├── sim.rs    # Deterministic simulation loop (SoA planets, fleets, combat)
-│       │   ├── ai.rs     # Monte Carlo tournaments, co-evolution, auto-balancing
-│       │   ├── wasm.rs   # wasm-bindgen browser bridge (wasm32 only)
-│       │   └── bin/
-│       │       └── headless.rs # Native headless benchmark & tournament CLI
-│       └── Cargo.toml
-├── web/                  # Browser frontend (TypeScript + Vite + Canvas)
-│   ├── src/
-│   │   ├── main.ts       # App bootstrap, WASM integration, animation loop
-│   │   ├── types.ts      # TypeScript interfaces matching engine snapshots
-│   │   ├── renderer.ts   # Galaxy map Canvas renderer & visual FX
-│   │   ├── ui.ts         # HUD, Planet Inspector, Event Log, and 4 slide-out drawers
-│   │   └── style.css     # Dark tactical HUD styles
-│   ├── index.html
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── vite.config.ts
-├── data/
-│   └── craig-stars/      # Unmodified upstream tech & rule definitions from craig-stars
-├── AGENTS.md             # Repository engineering guidelines
-├── SPEC.md               # Project specification
-└── LICENSE               # MIT License
-```
 
 ## Prerequisites
 

@@ -1436,6 +1436,101 @@ async function bootstrap(): Promise<void> {
       renderer.setCameraState({ zoom, panX: 0, panY: 0 });
       scheduleRender();
     },
+    focusActiveFrontline: () => {
+      const pBuf = liveViews.planetsBuf;
+      const pCount = Math.floor(pBuf.length / PLANET_STRIDE);
+      let bestX = lastHud.worldW * 0.5;
+      let bestY = lastHud.worldH * 0.5;
+      let bestScore = -1;
+      // Find the busiest colonized frontier (multiple empires + Stargates + nearby colonized worlds)
+      const owned: { x: number; y: number; owner: number; hasGate: boolean }[] = [];
+      for (let i = 0; i < pCount; i++) {
+        const off = i * PLANET_STRIDE;
+        const owner = pBuf[off + 2];
+        if (owner > 0) {
+          const flags = Math.round(pBuf[off + 5]);
+          owned.push({ x: pBuf[off], y: pBuf[off + 1], owner, hasGate: (flags & 1) !== 0 });
+        }
+      }
+      const radius = Math.min(lastHud.worldW, lastHud.worldH) * 0.16;
+      const r2 = radius * radius;
+      for (let i = 0; i < owned.length; i++) {
+        const a = owned[i];
+        let localCount = 0;
+        let rivalCount = 0;
+        let gateCount = a.hasGate ? 2 : 0;
+        for (let j = 0; j < owned.length; j++) {
+          const b = owned[j];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          if (dx * dx + dy * dy <= r2) {
+            localCount++;
+            if (b.owner !== a.owner) rivalCount++;
+            if (b.hasGate) gateCount++;
+          }
+        }
+        const score = localCount + rivalCount * 3.5 + gateCount * 2.5;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = a.x;
+          bestY = a.y;
+        }
+      }
+      const span = Math.min(lastHud.worldW, lastHud.worldH) * 0.105;
+      renderer.focusOnWorldRegion(bestX - span, bestY - span * 0.6, bestX + span, bestY + span * 0.6);
+      scheduleRender();
+    },
+    findSystemWithComet: async () => {
+      const limit = Math.min(40, Math.max(1, lastHud.planetCount));
+      let bestIdx = 0;
+      let bestScore = -1;
+      for (let i = 0; i < limit; i++) {
+        const sys = await transport.getStarSystem(i);
+        if (!sys) continue;
+        const hasComet = sys.bodies.some((b) => b.bodyType === 'Comet');
+        const beltCount = sys.bodies.filter(
+          (b) => b.bodyType === 'AsteroidBelt' || b.bodyType === 'KuiperBelt',
+        ).length;
+        const hasBinary = Boolean(sys.companionStar);
+        const moons = sys.bodies.reduce((acc, b) => acc + (b.moons?.length ?? 0), 0);
+        const score =
+          (hasComet ? 100 : 0) +
+          (hasBinary ? 35 : 0) +
+          beltCount * 10 +
+          Math.min(10, sys.bodies.length) * 3 +
+          Math.min(8, moons);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+        }
+        if (hasComet && hasBinary) break;
+      }
+      return bestIdx;
+    },
+    findBestCombatFleetId: async () => {
+      const rep = await transport.getReportsSnapshot();
+      const fleets = rep.fleets ?? [];
+      let bestId: number | null = null;
+      let bestScore = -1;
+      for (const fl of fleets) {
+        const typeBonus =
+          fl.type === 'battleship' ? 400 : fl.type === 'cruiser' ? 260 : fl.type === 'bomber' ? 180 : 40;
+        const score = typeBonus + fl.power;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = fl.id;
+        }
+      }
+      return bestId;
+    },
+    openDrawer: (drawerId) => {
+      ui.openDrawerById(drawerId);
+    },
+    openFleetForShot: (fleetId, mode) => ui.openFleetForShot(fleetId, mode),
+    captureFleetCanvasPng: () => ui.captureFleetCanvasPng(),
+    closeFleetView: () => {
+      ui.closeFleetView();
+    },
     clearSelection: () => {
       hudLensEmpires.clear();
       applySelection(null);

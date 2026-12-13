@@ -20,6 +20,20 @@ export interface ScreenshotStudioDriver {
   resetCamera: () => void;
   /** Zoom centered on the galaxy (for tactical close-ups). */
   zoomToCenter: (zoom: number) => void;
+  /** Auto-focus camera on the densest active multi-empire frontier / Stargate hub. */
+  focusActiveFrontline: () => void;
+  /** Scan systems to find one with a glowing comet (and ideally binary star & belts). */
+  findSystemWithComet: () => Promise<number>;
+  /** Find the highest-power combat fleet (Battleship / Cruiser / Bomber) in the current sim. */
+  findBestCombatFleetId: () => Promise<number | null>;
+  /** Open a specific slide-out drawer by DOM id (e.g. drawerReports, drawerTech, drawerArenaNew). */
+  openDrawer: (drawerId: string) => void;
+  /** Open the 3D Fleet modal for a given fleet id in Solid or Blueprint mode. */
+  openFleetForShot: (fleetId: number, mode: 'solid' | 'blueprint') => Promise<void>;
+  /** Capture the 3D Fleet modal's Three.js canvas as PNG. */
+  captureFleetCanvasPng: () => Promise<Blob | null>;
+  /** Close the 3D Fleet modal. */
+  closeFleetView: () => void;
   /** Clear current selection & Empire Lens so no beacon/inspector clutters the shot. */
   clearSelection: () => void;
   /** Close all slide-out drawers so they are not visible during capture. */
@@ -173,10 +187,11 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
   {
     id: 'shot-01-spiral-10k-hubble',
     filename: 'shot-01-spiral-10k-hubble.png',
-    label: '01 · Spiral 10k · Hubble Showcase',
-    desc: 'Colossal (10,000-star) barred spiral with H-II nebula, rusty dust lanes & globular clusters',
+    label: '01 · Colossal Spiral (10k Hubble)',
+    desc: '10,000-star barred spiral with H-II nebula, rusty dust lanes & globular clusters',
     run: async (driver) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('colossal', 'spiral', 4242);
       driver.resetCamera();
@@ -186,14 +201,15 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-02-elliptical-nucleus',
-    filename: 'shot-02-elliptical-nucleus.png',
-    label: '02 · Elliptical · Sharp Nucleus',
-    desc: 'Huge elliptical galaxy with de Vaucouleurs luminous core & orbiting globular clusters',
+    id: 'shot-02-elliptical-10k',
+    filename: 'shot-02-elliptical-10k.png',
+    label: '02 · Colossal Elliptical (10k)',
+    desc: '10,000-star elliptical galaxy with sharp de Vaucouleurs nucleus & globular clusters',
     run: async (driver) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
-      await driver.prepareLocalGalaxy('huge', 'elliptical', 7319);
+      await driver.prepareLocalGalaxy('colossal', 'elliptical', 7319);
       driver.resetCamera();
       await nextFrame();
       await nextFrame();
@@ -201,58 +217,13 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-03-irregular-starburst',
-    filename: 'shot-03-irregular-starburst.png',
-    label: '03 · Irregular · Starburst Clouds',
-    desc: 'Huge irregular LMC-style starburst galaxy with tidal lobes & vivid H-II nurseries',
+    id: 'shot-03-lategame-war',
+    filename: 'shot-03-lategame-war.png',
+    label: '03 · Late-Game Galactic War',
+    desc: 'Sprawling multi-empire territories, Stargate networks, fleets & contested fronts',
     run: async (driver) => {
       driver.closeSystemView();
-      driver.clearSelection();
-      await driver.prepareLocalGalaxy('huge', 'irregular', 5188);
-      driver.resetCamera();
-      await nextFrame();
-      await nextFrame();
-      return driver.captureGalaxyMapPng();
-    },
-  },
-  {
-    id: 'shot-04-spiral-small-early',
-    filename: 'shot-04-spiral-small-early.png',
-    label: '04 · Spiral Small · Early Phase',
-    desc: 'Compact 120-star spiral galaxy at campaign start with initial homeworlds & scanner rings',
-    run: async (driver) => {
-      driver.closeSystemView();
-      driver.clearSelection();
-      await driver.prepareLocalGalaxy('small', 'spiral', 2104);
-      driver.resetCamera();
-      await nextFrame();
-      await nextFrame();
-      return driver.captureGalaxyMapPng();
-    },
-  },
-  {
-    id: 'shot-05-spiral-midgame-war',
-    filename: 'shot-05-spiral-midgame-war.png',
-    label: '05 · Spiral Medium · Mid-Game',
-    desc: 'Mid-game expansion (~220 ticks) with active fleets, wormholes & growing empire borders',
-    run: async (driver) => {
-      driver.closeSystemView();
-      driver.clearSelection();
-      await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
-      await driver.stepTicks(1800);
-      driver.resetCamera();
-      await nextFrame();
-      await nextFrame();
-      return driver.captureGalaxyMapPng();
-    },
-  },
-  {
-    id: 'shot-06-spiral-lategame-huge',
-    filename: 'shot-06-spiral-lategame-huge.png',
-    label: '06 · Spiral Huge · Late-Game War',
-    desc: 'Late-game galaxy (~520 ticks) with sprawling empires, Stargate networks & contested fronts',
-    run: async (driver) => {
-      driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('huge', 'spiral', 8842);
       await driver.stepTicks(4200);
@@ -263,12 +234,13 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-07-empire-lens',
-    filename: 'shot-07-empire-lens.png',
-    label: '07 · Empire Lens · Territory Isolation',
-    desc: 'Single empire isolated via Empire Lens — hides rival fields & ownership markers cleanly',
+    id: 'shot-04-empire-lens',
+    filename: 'shot-04-empire-lens.png',
+    label: '04 · Interactive Empire Lens',
+    desc: 'Single empire isolated cleanly — hides rival scanner fields & ownership markers',
     run: async (driver) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('huge', 'spiral', 8842);
       await driver.stepTicks(4200);
@@ -282,85 +254,98 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-08-tactical-closeup',
-    filename: 'shot-08-tactical-closeup.png',
-    label: '08 · Tactical Close-Up (Zoom 3.6×)',
-    desc: 'Zoomed-in galactic frontier showing #id labels, ownership rings, Stargates & active fleets',
+    id: 'shot-05-tactical-frontline',
+    filename: 'shot-05-tactical-frontline.png',
+    label: '05 · Tactical Frontier Close-Up',
+    desc: 'Auto-focused on busiest multi-empire frontline with #id labels, Stargates & fleets',
     run: async (driver) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('huge', 'spiral', 8842);
-      await driver.stepTicks(3600);
-      driver.zoomToCenter(3.6);
+      await driver.stepTicks(4200);
+      driver.focusActiveFrontline();
       await nextFrame();
       await nextFrame();
       return driver.captureGalaxyMapPng();
     },
   },
   {
-    id: 'shot-09-theme-tactical',
-    filename: 'shot-09-theme-tactical.png',
-    label: '09 · Theme: Tactical CIC · Spiral Huge',
-    desc: 'Full UI in sharp Tactical CIC command-center theme with active empire pills & inspector',
+    id: 'shot-06-theme-tactical-reports',
+    filename: 'shot-06-theme-tactical-reports.png',
+    label: '06 · Tactical CIC + Reports & Tables',
+    desc: 'Tactical CIC theme with open Reports & Analytics drawer over a live late-game galaxy',
     needsTabCapture: true,
     run: async (driver, helpers) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       driver.setTheme('tactical');
       await driver.prepareLocalGalaxy('huge', 'spiral', 8842);
-      await driver.stepTicks(300);
+      await driver.stepTicks(3600);
       driver.resetCamera();
       driver.selectPlanet(0);
-      await sleep(220);
-      return helpers.captureFullTabOrMap();
+      driver.openDrawer('drawerReports');
+      await sleep(320);
+      const blob = await helpers.captureFullTabOrMap();
+      driver.closeAllDrawers();
+      return blob;
     },
   },
   {
-    id: 'shot-10-theme-atlas',
-    filename: 'shot-10-theme-atlas.png',
-    label: '10 · Theme: Celestial Atlas · Elliptical',
-    desc: 'Full UI in warm gold-and-ivory Celestial Atlas observatory theme on an Elliptical galaxy',
+    id: 'shot-07-theme-atlas-tech',
+    filename: 'shot-07-theme-atlas-tech.png',
+    label: '07 · Celestial Atlas + Tech Tree',
+    desc: 'Celestial Atlas gold-ivory theme with open 239-tech Tech Tree over 10k Spiral galaxy',
     needsTabCapture: true,
     run: async (driver, helpers) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       driver.setTheme('atlas');
-      await driver.prepareLocalGalaxy('large', 'elliptical', 7319);
-      await driver.stepTicks(240);
+      await driver.prepareLocalGalaxy('colossal', 'spiral', 4242);
       driver.resetCamera();
       driver.selectPlanet(0);
-      await sleep(220);
-      return helpers.captureFullTabOrMap();
+      driver.openDrawer('drawerTech');
+      await sleep(300);
+      const blob = await helpers.captureFullTabOrMap();
+      driver.closeAllDrawers();
+      return blob;
     },
   },
   {
-    id: 'shot-11-theme-glass',
-    filename: 'shot-11-theme-glass.png',
-    label: '11 · Theme: Astro Glass · Irregular',
-    desc: 'Full UI in translucent sapphire Astro Glass theme on a starburst Irregular galaxy',
+    id: 'shot-08-theme-glass-arena',
+    filename: 'shot-08-theme-glass-arena.png',
+    label: '08 · Astro Glass + AI Arena Lobby',
+    desc: 'Astro Glass frosted-sapphire theme with AI Arena Match Configurator over 10k Spiral',
     needsTabCapture: true,
     run: async (driver, helpers) => {
       driver.closeSystemView();
+      driver.closeFleetView();
       driver.clearSelection();
       driver.setTheme('glass');
-      await driver.prepareLocalGalaxy('large', 'irregular', 5188);
-      await driver.stepTicks(200);
+      await driver.prepareLocalGalaxy('colossal', 'spiral', 4242);
       driver.resetCamera();
       driver.selectPlanet(0);
-      await sleep(220);
-      return helpers.captureFullTabOrMap();
+      driver.openDrawer('drawerArenaNew');
+      await sleep(300);
+      const blob = await helpers.captureFullTabOrMap();
+      driver.closeAllDrawers();
+      return blob;
     },
   },
   {
-    id: 'shot-12-orrery-3d-overview',
-    filename: 'shot-12-orrery-3d-overview.png',
-    label: '12 · 3D Star System Orrery (Overview)',
-    desc: 'Interactive 3D system with procedural planets, moons, 3D asteroid & Kuiper belts & comet',
+    id: 'shot-09-orrery-3d-comet',
+    filename: 'shot-09-orrery-3d-comet.png',
+    label: '09 · 3D Orrery (Comet & 3D Belts)',
+    desc: 'Interactive Three.js system auto-picked with glowing dual-tail comet, planets & belts',
     run: async (driver) => {
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('huge', 'spiral', 4242);
-      await driver.openOrreryForSystem(0, false);
-      await sleep(480);
+      const idx = await driver.findSystemWithComet();
+      await driver.openOrreryForSystem(idx, false);
+      await sleep(520);
       await nextFrame();
       await nextFrame();
       const blob = await driver.captureOrreryPng();
@@ -369,11 +354,12 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-13-orrery-3d-orbit',
-    filename: 'shot-13-orrery-3d-orbit.png',
-    label: '13 · 3D Orrery (Primary World Orbit)',
-    desc: 'Low-orbit close-up on colonized primary world with Starbase, Stargate, moons & 3D fleets',
+    id: 'shot-10-orrery-3d-orbit',
+    filename: 'shot-10-orrery-3d-orbit.png',
+    label: '10 · 3D Low-Orbit (City Lights & Starbase)',
+    desc: 'Low-orbit close-up on colonized world with night-side city lights, Starbase & moons',
     run: async (driver) => {
+      driver.closeFleetView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
       await driver.stepTicks(220);
@@ -387,20 +373,84 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     },
   },
   {
-    id: 'shot-14-planet-3d-globe',
-    filename: 'shot-14-planet-3d-globe.png',
-    label: '14 · Procedural 3D Planet Globe',
-    desc: 'High-detail WebGL2 procedural planet with atmospheric scattering, clouds & city lights',
+    id: 'shot-11-ship-3d-solid',
+    filename: 'shot-11-ship-3d-solid.png',
+    label: '11 · 3D Spaceship (Solid & Shields)',
+    desc: 'Close-up 3D combat hull with engine glow and translucent shield FX',
     run: async (driver) => {
+      driver.closeSystemView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
-      await driver.stepTicks(160);
-      await driver.openPlanetGlobeForSystem(0);
-      await sleep(320);
+      await driver.stepTicks(1800);
+      const fleetId = await driver.findBestCombatFleetId();
+      if (fleetId === null) return null;
+      await driver.openFleetForShot(fleetId, 'solid');
+      await sleep(480);
       await nextFrame();
       await nextFrame();
-      const blob = await driver.capturePlanetGlobePng();
+      const blob = await driver.captureFleetCanvasPng();
+      driver.closeFleetView();
+      return blob;
+    },
+  },
+  {
+    id: 'shot-12-ship-3d-blueprint',
+    filename: 'shot-12-ship-3d-blueprint.png',
+    label: '12 · 3D Spaceship (Blueprint Mode)',
+    desc: 'Interactive 3D tactical wireframe/hologram blueprint hull projection',
+    run: async (driver) => {
       driver.closeSystemView();
+      driver.clearSelection();
+      await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
+      await driver.stepTicks(1800);
+      const fleetId = await driver.findBestCombatFleetId();
+      if (fleetId === null) return null;
+      await driver.openFleetForShot(fleetId, 'blueprint');
+      await sleep(480);
+      await nextFrame();
+      await nextFrame();
+      const blob = await driver.captureFleetCanvasPng();
+      driver.closeFleetView();
+      return blob;
+    },
+  },
+  {
+    id: 'shot-13-system-modal-3d',
+    filename: 'shot-13-system-modal-3d.png',
+    label: '13 · System View & 3D Planet Modal',
+    desc: 'Full System View modal showing procedural 3D world, moons, orbital bodies & stats',
+    needsTabCapture: true,
+    run: async (driver, helpers) => {
+      driver.closeFleetView();
+      driver.clearSelection();
+      driver.setTheme('tactical');
+      await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
+      await driver.stepTicks(220);
+      await driver.openPlanetGlobeForSystem(0);
+      await sleep(420);
+      const blob = await helpers.captureFullTabOrMap();
+      driver.closeSystemView();
+      return blob;
+    },
+  },
+  {
+    id: 'shot-14-fleet-modal-3d',
+    filename: 'shot-14-fleet-modal-3d.png',
+    label: '14 · Fleet Inspector & Tech Loadout',
+    desc: 'Full 3D Fleet View modal with combat hull, mission telemetry & empire tech loadout',
+    needsTabCapture: true,
+    run: async (driver, helpers) => {
+      driver.closeSystemView();
+      driver.clearSelection();
+      driver.setTheme('tactical');
+      await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
+      await driver.stepTicks(1800);
+      const fleetId = await driver.findBestCombatFleetId();
+      if (fleetId === null) return null;
+      await driver.openFleetForShot(fleetId, 'solid');
+      await sleep(480);
+      const blob = await helpers.captureFullTabOrMap();
+      driver.closeFleetView();
       return blob;
     },
   },
@@ -669,6 +719,7 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     } finally {
       tabSession.stop();
       driver.closeSystemView();
+      driver.closeFleetView();
       if (sessionStarted) {
         await driver.endStudioSession();
       }

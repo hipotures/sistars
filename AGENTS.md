@@ -17,3 +17,7 @@
 ## External Data & Attribution
 * External assets imported from `sirgwain/craig-stars` (MIT License) must be stored in `data/craig-stars/` unmodified at this stage.
 * Document the source repository, author, and MIT copyright notice clearly in `README.md`.
+
+## Git Workflow
+* After completing and verifying a logical batch of changes (feature, fix, refactor, or gallery update), **always commit and `git push` automatically without asking** so work and history are never lost.
+* Group related edits into coherent commits (do not create a separate commit for every single tiny line edit), and verify builds/tests pass before committing.

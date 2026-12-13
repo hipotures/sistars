@@ -41,19 +41,19 @@ done
 
 CURATED_SHOTS=(
   shot-01-spiral-10k-hubble
-  shot-02-elliptical-nucleus
-  shot-03-irregular-starburst
-  shot-04-spiral-small-early
-  shot-05-spiral-midgame-war
-  shot-06-spiral-lategame-huge
-  shot-07-empire-lens
-  shot-08-tactical-closeup
-  shot-09-theme-tactical
-  shot-10-theme-atlas
-  shot-11-theme-glass
-  shot-12-orrery-3d-overview
-  shot-13-orrery-3d-orbit
-  shot-14-planet-3d-globe
+  shot-02-elliptical-10k
+  shot-03-lategame-war
+  shot-04-empire-lens
+  shot-05-tactical-frontline
+  shot-06-theme-tactical-reports
+  shot-07-theme-atlas-tech
+  shot-08-theme-glass-arena
+  shot-09-orrery-3d-comet
+  shot-10-orrery-3d-orbit
+  shot-11-ship-3d-solid
+  shot-12-ship-3d-blueprint
+  shot-13-system-modal-3d
+  shot-14-fleet-modal-3d
 )
 
 python3 - "$SHOT_DIR" "${CURATED_SHOTS[@]}" <<'PY'

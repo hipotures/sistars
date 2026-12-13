@@ -1973,6 +1973,27 @@ export class UiController {
     return this.sysPreviewRenderer.capturePngBlob();
   }
 
+  public openDrawerById(drawerId: string): void {
+    this.closeAllDrawers();
+    const tabBtn = document.querySelector<HTMLButtonElement>(`[data-drawer="${drawerId}"]`);
+    if (tabBtn) {
+      tabBtn.click();
+      return;
+    }
+    const drawer = document.getElementById(drawerId);
+    if (drawer) drawer.classList.add('open');
+  }
+
+  public async openFleetForShot(fleetId: number, mode: 'solid' | 'blueprint'): Promise<void> {
+    await this.openFleetView(fleetId);
+    const btn = document.getElementById(mode === 'blueprint' ? 'fleetModeBlueprint' : 'fleetModeSolid');
+    btn?.click();
+  }
+
+  public captureFleetCanvasPng(): Promise<Blob | null> {
+    return this.modalShipRenderer.capturePngBlob();
+  }
+
   public async captureActiveModalPng(): Promise<{ blob: Blob | null; kind: 'orrery' | 'planet' | 'fleet' } | null> {
     const fleetModal = getEl('fleetModal');
     if (fleetModal.style.display !== 'none') {
