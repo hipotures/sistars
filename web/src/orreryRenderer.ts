@@ -1874,8 +1874,10 @@ export class SystemOrreryRenderer {
       const isPrimary = idx === sys.primaryIndex;
       const isComet = body.bodyType === 'Comet';
       const rand = seededRand(body.seed + idx * 17);
-      const eccentricity = isComet ? 0.56 : 0.015 + rand() * 0.025;
-      const inclination = isComet ? 0.32 : (rand() - 0.5) * 0.08;
+      const eccentricity = isComet ? 0.44 + rand() * 0.26 : 0.015 + rand() * 0.025;
+      const inclination = isComet
+        ? (rand() > 0.5 ? 1 : -1) * (0.18 + rand() * 0.42)
+        : (rand() - 0.5) * 0.08;
       const ascNode = rand() * Math.PI * 2;
 
       // Orbit path line
@@ -2047,7 +2049,7 @@ export class SystemOrreryRenderer {
           inclination,
           ascendingNode: ascNode,
           baseAngle: body.orbitAngleRad,
-          angularSpeed: 0.26,
+          angularSpeed: (rand() < 0.30 ? -1 : 1) * (0.18 + rand() * 0.16),
           visualRadius,
           pivot,
           mesh,

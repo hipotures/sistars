@@ -1146,33 +1146,65 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         });
     }
 
-    // 4c. Rare eccentric Comet (~26% of normal/White Dwarf systems; vaporized/ejected around Pulsars & Black Holes)
-    if !is_cataclysmic && rng.next_f32() < 0.26 {
-        let comet_au =
-            (bodies.last().map(|b| b.orbit_au).unwrap_or(6.0) * rng.range(1.18, 1.45)).max(1.2);
-        let eq_temp = (278.0 * lum_quarter / comet_au.sqrt()).clamp(45.0, 260.0);
-        let code = format!("C/{}-{}", 2400 + (system_seed % 95), (system_seed % 26) + 1);
-        bodies.push(SystemBodyView {
-            name: format!("Comet {code}"),
-            orbit_au: comet_au,
-            orbit_angle_rad: rng.range(0.0, TAU),
-            radius_earth: rng.range(0.01, 0.03),
-            body_type: BodyType::Comet,
-            temp_k: eq_temp,
-            water_pct: 0.0,
-            ice_pct: 0.85,
-            atmo_density: 0.22,
-            atmo_color_rgb: [0.48, 0.82, 1.0],
-            cloud_pct: 0.0,
-            has_rings: false,
-            ring_inner: 0.0,
-            ring_outer: 0.0,
-            ring_color_rgb: [0.55, 0.82, 1.0],
-            moons_count: 0,
-            moons: Vec::new(),
-            seed: rng.next_u32(),
-            live_state: None,
-        });
+    // 4c. Eccentric Comets (0..=3): richer in systems with a Kuiper Belt or destabilized White Dwarf reservoirs;
+    // vaporized/ejected around cataclysmic Pulsars & Black Holes.
+    if !is_cataclysmic {
+        let has_kuiper = bodies
+            .iter()
+            .any(|b| matches!(b.body_type, BodyType::KuiperBelt));
+        let is_wd = matches!(star.star_kind, StarKind::WhiteDwarf);
+        let p1 = if is_wd && has_kuiper {
+            0.55
+        } else if has_kuiper || is_wd {
+            0.46
+        } else {
+            0.22
+        };
+        let p2 = if has_kuiper || is_wd { 0.42 } else { 0.18 };
+        let p3 = if has_kuiper || is_wd { 0.30 } else { 0.0 };
+
+        let mut comet_count = 0usize;
+        if rng.next_f32() < p1 {
+            comet_count = 1;
+            if rng.next_f32() < p2 {
+                comet_count = 2;
+                if p3 > 0.0 && rng.next_f32() < p3 {
+                    comet_count = 3;
+                }
+            }
+        }
+
+        const COMET_LETTERS: [char; 3] = ['A', 'B', 'C'];
+        for ci in 0..comet_count {
+            let prev_au = bodies.last().map(|b| b.orbit_au).unwrap_or(6.0);
+            let comet_au = (prev_au * rng.range(1.12, 1.38)).max(1.2);
+            let eq_temp = (278.0 * lum_quarter / comet_au.sqrt()).clamp(45.0, 260.0);
+            let yr = 2400 + ((system_seed.wrapping_add((ci as u32) * 19)) % 95);
+            let idx_num = ((system_seed.wrapping_add((ci as u32) * 7)) % 26) + 1;
+            let prefix = if ci == 0 { "C" } else { "P" };
+            let code = format!("{prefix}/{yr}-{}{idx_num}", COMET_LETTERS[ci]);
+            bodies.push(SystemBodyView {
+                name: format!("Comet {code}"),
+                orbit_au: comet_au,
+                orbit_angle_rad: rng.range(0.0, TAU),
+                radius_earth: rng.range(0.01, 0.03),
+                body_type: BodyType::Comet,
+                temp_k: eq_temp,
+                water_pct: 0.0,
+                ice_pct: 0.85,
+                atmo_density: 0.22,
+                atmo_color_rgb: [0.48, 0.82, 1.0],
+                cloud_pct: 0.0,
+                has_rings: false,
+                ring_inner: 0.0,
+                ring_outer: 0.0,
+                ring_color_rgb: [0.55, 0.82, 1.0],
+                moons_count: 0,
+                moons: Vec::new(),
+                seed: rng.next_u32(),
+                live_state: None,
+            });
+        }
     }
 
     StarSystemView {
@@ -1216,7 +1248,7 @@ mod tests {
         assert_eq!(a.system_seed, b.system_seed);
         assert_eq!(a.primary_index, b.primary_index);
         assert_eq!(a.bodies.len(), b.bodies.len());
-        assert!((4..=13).contains(&a.bodies.len()));
+        assert!((4..=15).contains(&a.bodies.len()));
         assert!(a.primary_index < a.bodies.len());
 
         // Strictly increasing orbits
