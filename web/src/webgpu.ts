@@ -701,7 +701,8 @@ fn vs_main(
 
   // Vertex-stage frustum & macro-LOD culling (0 fragment cost when zoomed out or off-screen)
   if (
-    pxRad < 2.4 ||
+    pxRad < 6.0 ||
+    cam.zoom < 2.2 ||
     centerPx.x + pxRad < 0.0 ||
     centerPx.x - pxRad > cam.viewportW ||
     centerPx.y + pxRad < 0.0 ||
@@ -739,8 +740,8 @@ fn fs_main(in: PNebOut) -> @location(0) vec4<f32> {
     discard;
   }
 
-  // Smooth fade-in as the user zooms in (invisible in macro galaxy overview, crisp jewel when zoomed)
-  let zoomVis = smoothstep(3.0, 18.0, in.pxRad);
+  // Smooth fade-in only at close zoom (completely invisible in macro/mid galaxy view!)
+  let zoomVis = smoothstep(6.5, 24.0, in.pxRad) * smoothstep(2.2, 5.2, cam.zoom);
   if (zoomVis < 0.004) {
     discard;
   }
@@ -2669,10 +2670,8 @@ export class WebGpuGalaxyBackend {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
 
-    const targetCount = Math.max(5, Math.min(56, Math.round(Math.sqrt(planetCount) * 0.48)));
-    const minDim = Math.min(worldW, worldH);
-    const scaleFactor = planetCount >= 5000 ? 0.0082 : planetCount >= 800 ? 0.0125 : 0.0175;
-    const minSpacing = minDim * scaleFactor * 2.8;
+    const targetCount = Math.max(4, Math.min(34, Math.round(Math.sqrt(planetCount) * 0.32)));
+    const minSpacing = 140.0;
     const minSpacingSq = minSpacing * minSpacing;
 
     const placedX: number[] = [];
@@ -2686,9 +2685,9 @@ export class WebGpuGalaxyBackend {
       const baseX = planetsBuf[idx * 7];
       const baseY = planetsBuf[idx * 7 + 1];
 
-      // ~38% disrupted supernova remnants (NO central star — offset into open arm space)
-      // ~62% planetary nebulae (Ring/Helix, Bipolar/Dumbbell, Cat's Eye) with central white dwarf
-      const isDisrupted = rand() < 0.38;
+      // ~40% disrupted supernova remnants (NO central star — offset into open arm space, 55-115 ly diameter like Veil Nebula)
+      // ~60% planetary nebulae (Ring/Helix, Bipolar/Dumbbell, Cat's Eye) with central white dwarf (10-22 ly diameter)
+      const isDisrupted = rand() < 0.40;
       let wx = baseX;
       let wy = baseY;
       let kind = 0;
@@ -2698,7 +2697,7 @@ export class WebGpuGalaxyBackend {
         kind = 3;
         hasCore = 0.0;
         const shiftAng = rand() * Math.PI * 2;
-        const shiftDist = minDim * scaleFactor * (0.9 + rand() * 1.4);
+        const shiftDist = 35.0 + rand() * 55.0;
         wx = Math.max(worldW * 0.05, Math.min(worldW * 0.95, baseX + Math.cos(shiftAng) * shiftDist));
         wy = Math.max(worldH * 0.05, Math.min(worldH * 0.95, baseY + Math.sin(shiftAng) * shiftDist));
       } else {
@@ -2718,8 +2717,10 @@ export class WebGpuGalaxyBackend {
       }
       if (tooClose) continue;
 
-      const radScale = isDisrupted ? 1.15 + rand() * 0.85 : 0.72 + rand() * 0.78;
-      const radiusWorld = minDim * scaleFactor * radScale;
+      // Real light-year radii (world coordinates are in ly):
+      // - Planetary nebulae: 5..11 ly radius (compact deep-zoom jewels)
+      // - Supernova remnants: 28..58 ly radius (Veil Nebula / Cygnus Loop scale)
+      const radiusWorld = isDisrupted ? 28.0 + rand() * 30.0 : 5.0 + rand() * 6.0;
       const o = count * 8;
       out[o] = wx;
       out[o + 1] = wy;
