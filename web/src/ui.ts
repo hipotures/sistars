@@ -1730,7 +1730,7 @@ export class UiController {
         const minStr = `<span class="c-iron">${Math.round(row.iron)}</span>/<span class="c-bora">${Math.round(row.boranium)}</span>/<span class="c-germ">${Math.round(row.germanium)}</span>`;
         return `<tr data-astro-sys="${row.systemIdx}" data-astro-x="${row.x}" data-astro-y="${row.y}" style="cursor:pointer;">
           <td><strong>#${row.systemIdx + 1}</strong></td>
-          <td>${starBadge}${row.spectralClass}${binTag} <span style="color:var(--muted);font-size:0.62rem;">(${row.starMassSolar.toFixed(1)} M☉)</span></td>
+          <td>${starBadge}${row.spectralClass}${binTag} <span style="color:var(--muted);font-size:0.62rem;">(${row.starMassSolar.toFixed(1)} Msol)</span></td>
           <td>${row.bodyCount} <span style="color:var(--muted);font-size:0.62rem;">(${row.moonCount}m)</span></td>
           <td>${feats.join('') || '<span style="color:var(--muted);">—</span>'}</td>
           <td>${maxInfo}</td>
@@ -2015,7 +2015,7 @@ export class UiController {
     getEl('sysModalTitle').textContent = `🌌 System #${sys.planetId} (${sys.bodies.length} bodies${binaryTag})`;
     const star2Meta = sys.companionStar ? ` + ${sys.companionStar.spectralClass}` : '';
     getEl('sysStarMeta').innerHTML =
-      `${sys.star.spectralClass}${star2Meta} • ${Math.round(sys.star.tempK)} K • ${sys.star.massSolar.toFixed(2)} M<sub class="astro-sub">☉</sub> • ${sys.star.luminositySolar.toFixed(2)} L<sub class="astro-sub">☉</sub>`;
+      `${sys.star.spectralClass}${star2Meta} • ${Math.round(sys.star.tempK)} K • ${sys.star.massSolar.toFixed(2)} Msol • ${sys.star.luminositySolar.toFixed(2)} Lsol`;
 
     const sbWrap = getEl('sysStarbaseWrap');
     const sbTier = pl?.starbaseTier ?? 0;
@@ -2095,7 +2095,7 @@ export class UiController {
       <canvas class="sys-body-thumb" width="96" height="96"></canvas>
       <div class="sys-body-meta">
         <div class="sys-body-name">${starLabel}</div>
-        <div class="sys-body-sub">${sys.star.starKind === 'BlackHole' ? `${sys.star.massSolar.toFixed(1)} M☉` : `${Math.round(sys.star.tempK)} K`}</div>
+        <div class="sys-body-sub">${sys.star.starKind === 'BlackHole' ? `${sys.star.massSolar.toFixed(1)} Msol` : `${Math.round(sys.star.tempK)} K`}</div>
       </div>
     `;
     const starCanvas = starCard.querySelector<HTMLCanvasElement>('canvas');
@@ -2173,8 +2173,8 @@ export class UiController {
     if (inspSlider) inspSlider.value = String(this.sysMassScale);
 
     const labels: Record<number, string> = {
-      1: 'Planets ≥0.05 M⊕',
-      2: '+Dwarfs ≥0.03 M☽',
+      1: 'Planets ≥0.05 ME',
+      2: '+Dwarfs ≥0.03 ML',
       3: '+Minor ≥10 Pt',
       4: 'All Bodies',
     };
@@ -2412,9 +2412,9 @@ export class UiController {
         <div class="insp-stat"><span>Object Type</span><b>${kindLabel}</b></div>
         <div class="insp-stat"><span>Spectral Class</span><b>${st.spectralClass}</b></div>
         <div class="insp-stat"><span>${st.starKind === 'BlackHole' ? 'Disk Temp' : 'Surface Temp'}</span><b>${Math.round(st.tempK)} K</b></div>
-        <div class="insp-stat"><span>Mass</span><b>${st.massSolar.toFixed(2)} M<sub class="astro-sub">☉</sub></b></div>
-        <div class="insp-stat"><span>Radius</span><b>${st.radiusSolar < 0.01 ? `${(st.radiusSolar * 696340).toFixed(0)} km` : `${st.radiusSolar.toFixed(2)} R<sub class="astro-sub">☉</sub>`}</b></div>
-        <div class="insp-stat"><span>Luminosity</span><b>${st.luminositySolar.toFixed(3)} L<sub class="astro-sub">☉</sub></b></div>
+        <div class="insp-stat"><span>Mass</span><b>${st.massSolar.toFixed(2)} Msol</b></div>
+        <div class="insp-stat"><span>Radius</span><b>${st.radiusSolar < 0.01 ? `${(st.radiusSolar * 696340).toFixed(0)} km` : `${st.radiusSolar.toFixed(2)} Rsol`}</b></div>
+        <div class="insp-stat"><span>Luminosity</span><b>${st.luminositySolar.toFixed(3)} Lsol</b></div>
       `;
       return;
     }
@@ -2904,7 +2904,7 @@ export class UiController {
         const compTag = sys.companionStar ? ` + ${sys.companionStar.spectralClass}` : '';
         const starSummary =
           sys.star.starKind === 'BlackHole'
-            ? `Black Hole • ${sys.star.massSolar.toFixed(1)} M☉`
+            ? `Black Hole • ${sys.star.massSolar.toFixed(1)} Msol`
             : `${sys.star.spectralClass}${compTag} • ${Math.round(sys.star.tempK)} K`;
         const totalObj = sys.bodies.length + 1 + (sys.companionStar ? 1 : 0);
         getEl('inspSysMeta').textContent = `${starSummary} • ${totalObj} objects`;
@@ -2933,7 +2933,7 @@ export class UiController {
             <canvas class="sys-body-thumb" width="80" height="80"></canvas>
             <div class="sys-body-meta">
               <div class="sys-body-name">${starLabel}</div>
-              <div class="sys-body-sub">${sys.star.starKind === 'BlackHole' ? `${sys.star.massSolar.toFixed(1)} M☉` : `${Math.round(sys.star.tempK)} K · ${sys.star.massSolar.toFixed(2)} M☉`}</div>
+              <div class="sys-body-sub">${sys.star.starKind === 'BlackHole' ? `${sys.star.massSolar.toFixed(1)} Msol` : `${Math.round(sys.star.tempK)} K · ${sys.star.massSolar.toFixed(2)} Msol`}</div>
             </div>
           `;
           const sc = starCard.querySelector<HTMLCanvasElement>('canvas');
@@ -2950,7 +2950,7 @@ export class UiController {
               <canvas class="sys-body-thumb" width="80" height="80"></canvas>
               <div class="sys-body-meta">
                 <div class="sys-body-name">${st2.spectralClass} Companion</div>
-                <div class="sys-body-sub">${Math.round(st2.tempK)} K · ${st2.massSolar.toFixed(2)} M☉</div>
+                <div class="sys-body-sub">${Math.round(st2.tempK)} K · ${st2.massSolar.toFixed(2)} Msol</div>
               </div>
             `;
             const sc2 = st2Card.querySelector<HTMLCanvasElement>('canvas');

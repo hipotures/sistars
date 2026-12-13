@@ -416,7 +416,7 @@
       <button class="hud-btn active" id="btnOpenSystemViewDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🌌 System View</button>
       <button class="hud-btn" id="btnOpenOrreryDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🪐 3D Orrery</button>
     </div>
-    <div class="sys-scale-wrap" style="width:100%;justify-content:space-between;box-sizing:border-box;" title="Mass Scale filter: 1=Planets (≥0.05 M⊕), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Gt), 4=All">
+    <div class="sys-scale-wrap" style="width:100%;justify-content:space-between;box-sizing:border-box;" title="Mass Scale filter: 1=Planets (≥0.05 ME), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Pt), 4=All">
       <span class="sys-scale-label" id="inspScaleLabel">+Minor ≥10 Gt</span>
       <input type="range" id="inspMassScaleSlider" class="sys-scale-slider" min="1" max="4" step="1" value="3" />
       <span class="sys-scale-count" id="inspScaleCount">0/0</span>
@@ -707,7 +707,7 @@
         <span>Sort:</span>
         <select id="astroSortSelect" class="select-input astro-sort-select">
           <option value="id">System #</option>
-          <option value="starMass">Star Mass (M☉)</option>
+          <option value="starMass">Star Mass (Msol)</option>
           <option value="mass">Heaviest Planet</option>
           <option value="radius">Largest Planet</option>
           <option value="bodies">Most Bodies</option>
@@ -1013,10 +1013,10 @@
     <div class="drawer-head">
       <div>
         <div class="drawer-title" id="sysModalTitle">🌌 System #1</div>
-        <div id="sysStarMeta" style="font-size:0.69rem; font-family:monospace; color:var(--muted); margin-top:2px;">G2V • 5780 K • 1.00 M<sub class="astro-sub">☉</sub></div>
+        <div id="sysStarMeta" style="font-size:0.69rem; font-family:monospace; color:var(--muted); margin-top:2px;">G2V • 5780 K • 1.00 Msol</div>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <div class="sys-scale-wrap" title="Mass Scale filter: 1=Planets (≥0.05 M⊕), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Gt), 4=All (incl. small rocks &amp; captured moons)">
+        <div class="sys-scale-wrap" title="Mass Scale filter: 1=Planets (≥0.05 ME), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Pt), 4=All (incl. small rocks &amp; captured moons)">
           <span class="sys-scale-label" id="sysScaleLabel">Scale: +Minor</span>
           <input type="range" id="sysMassScaleSlider" class="sys-scale-slider" min="1" max="4" step="1" value="3" />
           <span class="sys-scale-count" id="sysScaleCount">0/0</span>

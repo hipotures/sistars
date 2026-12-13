@@ -490,23 +490,23 @@ export interface SystemBodyView {
 }
 
 /**
- * Format an astrophysical mass given in Earth masses (M⊕) into crisp human-readable
- * units with zero scientific notation: M♃ → M⊕ → M☽ → Pt → Tt → Gt → Mt → kt.
+ * Format an astrophysical mass given in Earth masses (ME) into crisp human-readable
+ * units with zero scientific notation: MJ → ME → ML → Et → Pt → Tt → Gt → Mt → kt.
  */
 export function formatAstrophysicalMass(massEarth: number): string {
   if (!Number.isFinite(massEarth) || massEarth <= 0) return '—';
   if (massEarth >= 60) {
-    return `${(massEarth / 317.8).toFixed(2)} M♃`;
+    return `${(massEarth / 317.8).toFixed(2)} MJ`;
   }
   if (massEarth >= 0.05) {
-    return `${massEarth >= 10 ? massEarth.toFixed(1) : massEarth.toFixed(2)} M⊕`;
+    return `${massEarth >= 10 ? massEarth.toFixed(1) : massEarth.toFixed(2)} ME`;
   }
-  // Lunar mass: 1 M☽ = 0.0123 M⊕ (great for dwarfs, TNOs, large moons, Kuiper belts)
+  // Lunar mass: 1 ML = 0.0123 ME (great for dwarfs, TNOs, large moons, Kuiper belts)
   const lunar = massEarth / 0.0123;
   if (lunar >= 0.05) {
-    return `${lunar >= 10 ? lunar.toFixed(1) : lunar.toFixed(2)} M☽`;
+    return `${lunar >= 10 ? lunar.toFixed(1) : lunar.toFixed(2)} ML`;
   }
-  // Convert to metric tonnes: 1 M⊕ = 5.972e21 t
+  // Convert to metric tonnes: 1 ME = 5.972e21 t
   const tonnes = massEarth * 5.972e21;
   if (tonnes >= 1e18) return `${(tonnes / 1e18).toFixed(1)} Et`;
   if (tonnes >= 1e15) return `${(tonnes / 1e15).toFixed(1)} Pt`;
@@ -517,11 +517,11 @@ export function formatAstrophysicalMass(massEarth: number): string {
   return `${tonnes.toFixed(0)} t`;
 }
 
-/** Format radius given in Earth radii (R⊕) as R⊕ for planets/dwarfs or km for smaller asteroids/comets. */
+/** Format radius given in Earth radii (RE) as RE for planets/dwarfs or km for smaller asteroids/comets. */
 export function formatAstrophysicalRadius(radiusEarth: number): string {
   if (!Number.isFinite(radiusEarth) || radiusEarth <= 0) return '—';
   if (radiusEarth >= 0.12) {
-    return `${radiusEarth >= 10 ? radiusEarth.toFixed(1) : radiusEarth.toFixed(2)} R⊕`;
+    return `${radiusEarth >= 10 ? radiusEarth.toFixed(1) : radiusEarth.toFixed(2)} RE`;
   }
   const km = radiusEarth * 6371;
   if (km >= 10) return `${Math.round(km).toLocaleString('en-US')} km`;

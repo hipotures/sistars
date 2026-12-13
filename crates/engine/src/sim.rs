@@ -6698,7 +6698,7 @@ impl Simulation {
                     records.most_massive_star = Some(AstrographyRecord {
                         system_idx: i,
                         system_label: sys_label.clone(),
-                        detail: format!("{} ({:.1} M☉)", sys.star.spectral_class, star_mass),
+                        detail: format!("{} ({:.1} Msol)", sys.star.spectral_class, star_mass),
                         value: star_mass,
                     });
                 }
@@ -6711,7 +6711,7 @@ impl Simulation {
                     records.largest_planet = Some(AstrographyRecord {
                         system_idx: i,
                         system_label: sys_label.clone(),
-                        detail: format!("{} ({:.2} R⊕)", max_planet_radius_name, max_planet_radius),
+                        detail: format!("{} ({:.2} RE)", max_planet_radius_name, max_planet_radius),
                         value: max_planet_radius as f64,
                     });
                 }
@@ -6725,7 +6725,7 @@ impl Simulation {
                         system_idx: i,
                         system_label: sys_label.clone(),
                         detail: format!(
-                            "{} ({:.1} M♃)",
+                            "{} ({:.1} MJ)",
                             max_planet_mass_name,
                             max_planet_mass / 317.8
                         ),
