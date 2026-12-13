@@ -674,7 +674,7 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
 
   const sharedTabCap = new TabCaptureSession();
 
-  const capturePanelDomSnapshot = async (cropSelector: string, kind: string): Promise<void> => {
+  const capturePanelDomSnapshot = async (cropSelector: string | undefined, kind: string): Promise<void> => {
     if (running) return;
     running = true;
     btnRun.disabled = true;
@@ -715,6 +715,11 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
       if (btnCustom) btnCustom.disabled = false;
     }
   };
+
+  const btnHudSnap = document.getElementById('btnHudSnap') as HTMLButtonElement | null;
+  btnHudSnap?.addEventListener('click', () => {
+    void capturePanelDomSnapshot(undefined, 'galaxy-hud');
+  });
 
   // Inject a uniform minimal line-art camera icon right before every window/drawer/modal close (✕) button
   const CAMERA_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path fill="none" d="M6.5 6.5V5a.5.5 0 0 1 .5-.5h2.5a.5.5 0 0 1 .5.5v1.5" /><rect fill="none" x="3" y="6.5" width="18" height="13" rx="2" /><circle fill="none" cx="12" cy="13" r="3.5" /></svg>`;
@@ -763,12 +768,16 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!e.shiftKey || e.ctrlKey || e.metaKey) return;
     if (e.key !== 'P' && e.key !== 'p') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     e.preventDefault();
-    void captureCustomCurrentView(false);
+    if (e.altKey) {
+      void capturePanelDomSnapshot(undefined, 'full-hud');
+    } else {
+      void captureCustomCurrentView(false);
+    }
   });
 
   btnRun.addEventListener('click', async () => {
