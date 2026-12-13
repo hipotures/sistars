@@ -1919,6 +1919,8 @@ export class UiController {
   private setSysPreviewExpanded(expanded: boolean): void {
     const box = getEl('sysPreviewBox');
     box.classList.toggle('expanded', expanded);
+    const card = box.closest<HTMLElement>('.sys-modal-card');
+    card?.classList.toggle('has-expanded-preview', expanded);
     getEl('btnToggleSysExpand').textContent = expanded ? '↙ Collapse' : '⛶ Expand';
   }
 
@@ -2002,29 +2004,46 @@ export class UiController {
     return this.modalShipRenderer.capturePngBlob();
   }
 
-  private async stampLabelOnPngBlob(blob: Blob | null, label: string): Promise<Blob | null> {
-    if (!blob || !label.trim()) return blob;
+  private async stampLabelOnPngBlob(
+    blob: Blob | null,
+    label: string,
+    frameBox?: HTMLElement | null,
+  ): Promise<Blob | null> {
+    if (!blob) return blob;
     try {
       const bmp = await createImageBitmap(blob);
+      const pad = 12;
       const out = document.createElement('canvas');
-      out.width = bmp.width;
-      out.height = bmp.height;
+      out.width = bmp.width + pad * 2;
+      out.height = bmp.height + pad * 2;
       const ctx = out.getContext('2d');
       if (!ctx) {
         bmp.close();
         return blob;
       }
-      ctx.drawImage(bmp, 0, 0);
+      // Clean dark outer margin matching cropped panel screenshots
+      ctx.fillStyle = '#060910';
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(bmp, pad, pad);
       bmp.close();
-      const fontSize = Math.max(14, Math.round(out.height * 0.022));
-      ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
-      ctx.textBaseline = 'top';
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-      ctx.shadowBlur = 5;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 1;
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.94)';
-      ctx.fillText(label.trim(), Math.round(fontSize * 0.95), Math.round(fontSize * 0.85));
+
+      // Subtle 1px theme-matched border around the inner view (no colored top bar)
+      const borderCol = frameBox ? getComputedStyle(frameBox).borderColor : 'rgba(148, 163, 184, 0.28)';
+      ctx.strokeStyle = borderCol && borderCol !== 'rgba(0, 0, 0, 0)' ? borderCol : 'rgba(148, 163, 184, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pad + 0.5, pad + 0.5, out.width - pad * 2 - 1, out.height - pad * 2 - 1);
+
+      if (label.trim()) {
+        const fontSize = Math.max(14, Math.round((out.height - pad * 2) * 0.022));
+        ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        ctx.textBaseline = 'top';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 1;
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.94)';
+        ctx.fillText(label.trim(), pad + Math.round(fontSize * 0.95), pad + Math.round(fontSize * 0.85));
+      }
       return await new Promise<Blob | null>((resolve) => out.toBlob((b) => resolve(b), 'image/png'));
     } catch {
       return blob;
@@ -2036,7 +2055,7 @@ export class UiController {
     if (fleetModal.style.display !== 'none') {
       const raw = await this.modalShipRenderer.capturePngBlob();
       const label = getEl('fleetExpandedLabel').textContent ?? '';
-      return { blob: await this.stampLabelOnPngBlob(raw, label), kind: 'fleet' };
+      return { blob: await this.stampLabelOnPngBlob(raw, label, getEl('fleetPreviewBox')), kind: 'fleet' };
     }
     const sysModal = getEl('systemModal');
     if (sysModal.style.display !== 'none') {
@@ -2046,7 +2065,7 @@ export class UiController {
       }
       const raw = await this.sysPreviewRenderer.capturePngBlob();
       const label = getEl('sysSelectedLabel').textContent ?? '';
-      return { blob: await this.stampLabelOnPngBlob(raw, label), kind: 'planet' };
+      return { blob: await this.stampLabelOnPngBlob(raw, label, getEl('sysPreviewBox')), kind: 'planet' };
     }
     return null;
   }
@@ -2276,6 +2295,8 @@ export class UiController {
   private setFleetPreviewExpanded(expanded: boolean): void {
     const box = getEl('fleetPreviewBox');
     box.classList.toggle('expanded', expanded);
+    const card = box.closest<HTMLElement>('.sys-modal-card');
+    card?.classList.toggle('has-expanded-preview', expanded);
     getEl('btnToggleFleetExpand').textContent = expanded ? '↙ Collapse' : '⛶ Expand';
     getEl('fleetPreviewHint').textContent = expanded
       ? 'Drag to orbit · Scroll to zoom · Dbl-click or Esc to collapse'

@@ -849,13 +849,23 @@ body.capturing-shot * {
   cursor: zoom-in;
 }
 
+.sys-modal-card.has-expanded-preview {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  clip-path: none !important;
+  transform: none !important;
+  filter: none !important;
+  overflow: visible !important;
+}
+
 #sysPreviewBox.expanded {
   position: fixed;
   inset: 20px;
   z-index: 65;
   height: auto;
   background: rgba(5, 8, 20, 0.98);
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   box-shadow: none; /* blurred shadows band on the near-black map */
   padding: 10px;
   overflow: hidden;
@@ -906,11 +916,30 @@ body.capturing-shot * {
   z-index: 65;
   height: auto;
   background: rgba(5, 8, 20, 0.98);
-  border: 1px solid rgba(56, 189, 248, 0.45);
+  border: 1px solid var(--border);
+  border-radius: 8px;
   box-shadow: none; /* blurred shadows band on the near-black map */
   padding: 10px;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+html[data-theme='tactical'] #sysPreviewBox.expanded,
+html[data-theme='tactical'] #fleetPreviewBox.expanded {
+  border: 1px solid rgba(92, 200, 255, 0.28);
+  border-radius: 2px;
+}
+
+html[data-theme='atlas'] #sysPreviewBox.expanded,
+html[data-theme='atlas'] #fleetPreviewBox.expanded {
+  border: 1px solid rgba(226, 185, 111, 0.34);
+  border-radius: 8px;
+}
+
+html[data-theme='glass'] #sysPreviewBox.expanded,
+html[data-theme='glass'] #fleetPreviewBox.expanded {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 16px;
 }
 
 #fleetPreviewBox.expanded .fleet-preview-canvas {
