@@ -393,6 +393,95 @@ const ECM_DOME_FRAG = /* glsl */ `
   }
 `;
 
+const COMET_NUCLEUS_VERT = /* glsl */ `
+  varying vec3 vLocalPos;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  void main() {
+    vLocalPos = position;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const COMET_NUCLEUS_FRAG = /* glsl */ `
+  uniform vec3 uStarPos;
+  uniform vec3 uStarColor;
+  uniform float uSeed;
+  varying vec3 vLocalPos;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float vnoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    float nxy0 = mix(nx00, nx10, f.y);
+    float nxy1 = mix(nx01, nx11, f.y);
+    return mix(nxy0, nxy1, f.z);
+  }
+
+  float rockFbm(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = p * 2.07 + vec3(13.1, 7.7, 19.3);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec3 seedOff = vec3(fract(uSeed * 0.013) * 17.0, fract(uSeed * 0.029) * 19.0, fract(uSeed * 0.041) * 23.0);
+    vec3 p = vLocalPos * 16.0 + seedOff;
+    float h0 = rockFbm(p);
+    float e = 0.14;
+    vec3 grad = vec3(
+      rockFbm(p + vec3(e, 0.0, 0.0)) - h0,
+      rockFbm(p + vec3(0.0, e, 0.0)) - h0,
+      rockFbm(p + vec3(0.0, 0.0, e)) - h0
+    ) / e;
+
+    vec3 n = normalize(vNormalW - grad * 0.42);
+    vec3 lightDir = normalize(uStarPos - vWorldPos);
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float ndl = smoothstep(-0.18, 0.88, dot(n, lightDir));
+
+    float frost = smoothstep(0.56, 0.78, rockFbm(vLocalPos * 9.5 - seedOff * 0.6));
+    vec3 crust = mix(vec3(0.08, 0.09, 0.12), vec3(0.28, 0.30, 0.35), h0);
+    vec3 albedo = mix(crust, vec3(0.66, 0.82, 0.94), frost * 0.52);
+
+    vec3 col = albedo * uStarColor * (0.09 + 1.05 * ndl);
+
+    // Soft cyan-white coma rim scattering around smooth silhouette
+    float fresnel = pow(1.0 - max(0.0, dot(n, viewDir)), 2.6);
+    col += vec3(0.45, 0.85, 1.0) * fresnel * (0.30 + 0.55 * ndl);
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
 const COMET_TAIL_VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNormalW;
@@ -441,6 +530,88 @@ const COMET_TAIL_FRAG = /* glsl */ `
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+function createSmoothDisplacedSphere(
+  radius: number,
+  widthSegs: number,
+  heightSegs: number,
+  scaleX: number,
+  scaleY: number,
+  scaleZ: number,
+  dispFn: (nx: number, ny: number, nz: number) => number,
+): THREE.SphereGeometry {
+  const geo = new THREE.SphereGeometry(radius, widthSegs, heightSegs);
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+
+  const evalPos = (nx: number, ny: number, nz: number): [number, number, number] => {
+    const r = radius * dispFn(nx, ny, nz);
+    return [nx * r * scaleX, ny * r * scaleY, nz * r * scaleZ];
+  };
+
+  const eps = 0.015;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const len = Math.max(1e-5, Math.hypot(vx, vy, vz));
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+
+    const [px, py, pz] = evalPos(nx, ny, nz);
+    pos.setXYZ(i, px, py, pz);
+
+    // Build orthonormal tangent basis on unit sphere for exact seamless analytical normal
+    let tx: number, ty: number, tz: number;
+    if (Math.abs(ny) < 0.95) {
+      const tl = Math.hypot(nz, nx);
+      tx = -nz / tl;
+      ty = 0;
+      tz = nx / tl;
+    } else {
+      tx = 1;
+      ty = 0;
+      tz = 0;
+    }
+    const bx = ny * tz - nz * ty;
+    const by = nz * tx - nx * tz;
+    const bz = nx * ty - ny * tx;
+
+    const d1x = nx + tx * eps;
+    const d1y = ny + ty * eps;
+    const d1z = nz + tz * eps;
+    const l1 = Math.hypot(d1x, d1y, d1z);
+    const [p1x, p1y, p1z] = evalPos(d1x / l1, d1y / l1, d1z / l1);
+
+    const d2x = nx + bx * eps;
+    const d2y = ny + by * eps;
+    const d2z = nz + bz * eps;
+    const l2 = Math.hypot(d2x, d2y, d2z);
+    const [p2x, p2y, p2z] = evalPos(d2x / l2, d2y / l2, d2z / l2);
+
+    const u1x = p1x - px, u1y = p1y - py, u1z = p1z - pz;
+    const u2x = p2x - px, u2y = p2y - py, u2z = p2z - pz;
+    // Cross(u2, u1) points outward
+    let fnx = u2y * u1z - u2z * u1y;
+    let fny = u2z * u1x - u2x * u1z;
+    let fnz = u2x * u1y - u2y * u1x;
+    const fl = Math.max(1e-6, Math.hypot(fnx, fny, fnz));
+    fnx /= fl;
+    fny /= fl;
+    fnz /= fl;
+    // Ensure outward orientation
+    if (fnx * nx + fny * ny + fnz * nz < 0) {
+      fnx = -fnx;
+      fny = -fny;
+      fnz = -fnz;
+    }
+    norm.setXYZ(i, fnx, fny, fnz);
+  }
+  pos.needsUpdate = true;
+  norm.needsUpdate = true;
+  return geo;
+}
 
 function createRadialGlowTexture(rgb: [number, number, number], sharp = false): THREE.CanvasTexture {
   const size = 128;
@@ -1227,25 +1398,17 @@ export class SystemOrreryRenderer {
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     beltGroup.add(inst);
 
-    // 6 Hero larger dwarf planetoids / major asteroids (Ceres/Vesta or Pluto/Eris scale)
+    // 6 Hero larger dwarf planetoids / major asteroids (smooth organic rocky shapes)
     const heroCount = 6;
-    const heroGeo = this.trackGeo(new THREE.IcosahedronGeometry(1, 2));
-    const hPos = heroGeo.attributes.position;
-    for (let vi = 0; vi < hPos.count; vi++) {
-      const vx = hPos.getX(vi);
-      const vy = hPos.getY(vi);
-      const vz = hPos.getZ(vi);
-      const len = Math.max(0.001, Math.hypot(vx, vy, vz));
-      const nx = vx / len;
-      const ny = vy / len;
-      const nz = vz / len;
-      const lump =
-        0.90 +
-        0.16 * Math.sin(nx * 2.8 + ny * 3.2 + seed) * Math.cos(nz * 3.1 - ny * 2.0) +
-        0.07 * Math.sin(nx * 6.4 - nz * 5.8);
-      hPos.setXYZ(vi, vx * lump * 1.12, vy * lump * 0.88, vz * lump * 0.96);
-    }
-    heroGeo.computeVertexNormals();
+    const heroGeo = this.trackGeo(
+      createSmoothDisplacedSphere(1, 24, 18, 1.12, 0.88, 0.96, (nx, ny, nz) => {
+        return (
+          0.90 +
+          0.14 * Math.sin(nx * 2.8 + ny * 3.2 + seed) * Math.cos(nz * 3.1 - ny * 2.0) +
+          0.055 * Math.sin(nx * 6.2 - nz * 5.6)
+        );
+      }),
+    );
     for (let hi = 0; hi < heroCount; hi++) {
       const hAng = (hi / heroCount) * Math.PI * 2 + rand() * 0.6;
       const hR = orbitRadius + (rand() - 0.5) * halfWidth * 1.1;
@@ -1696,51 +1859,34 @@ export class SystemOrreryRenderer {
       let planetMat: THREE.ShaderMaterial | undefined;
 
       if (isComet) {
-        // High-detail smooth-shaded bilobed icy-rocky comet nucleus (67P-style) with dark carbonaceous crust & frost patches
-        const nucGeo = this.trackGeo(new THREE.IcosahedronGeometry(visualRadius, 4));
-        const posAttr = nucGeo.attributes.position;
-        const colors = new Float32Array(posAttr.count * 3);
-        for (let vi = 0; vi < posAttr.count; vi++) {
-          const vx = posAttr.getX(vi);
-          const vy = posAttr.getY(vi);
-          const vz = posAttr.getZ(vi);
-          const len = Math.max(0.001, Math.hypot(vx, vy, vz));
-          const nx = vx / len;
-          const ny = vy / len;
-          const nz = vz / len;
-          // Bilobed peanut pinch in the middle + organic boulder relief
-          const neckPinch = 1.0 - 0.34 * Math.exp(-Math.pow((nx - 0.12) / 0.28, 2.0));
-          const lobeScale = nx > 0.12 ? 0.82 : 1.06;
-          const crag =
-            1.0 +
-            0.14 * Math.sin(nx * 4.3 + ny * 3.1 + body.seed) * Math.cos(nz * 4.7 - ny * 2.5) +
-            0.07 * Math.sin(nx * 9.8 - nz * 8.4 + body.seed * 0.3) +
-            0.035 * Math.cos(ny * 15.0 + nx * 13.0);
-          const rScale = neckPinch * lobeScale * crag;
-          posAttr.setXYZ(vi, vx * rScale * 1.42, vy * rScale * 0.86, vz * rScale * 0.94);
-
-          // Dark charcoal-slate dust crust with pale icy frost patches on ridges/pockets
-          const frostNoise =
-            0.5 +
-            0.5 *
-              Math.sin(nx * 6.5 + body.seed * 0.7) *
-              Math.cos(ny * 5.8 - nz * 6.2 + body.seed * 0.2);
-          const frost = Math.max(0, Math.min(1, (frostNoise - 0.56) * 2.8));
-          colors[vi * 3] = 0.22 + frost * 0.52;
-          colors[vi * 3 + 1] = 0.24 + frost * 0.60;
-          colors[vi * 3 + 2] = 0.28 + frost * 0.66;
-        }
-        nucGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-        nucGeo.computeVertexNormals();
-        const nucMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            vertexColors: true,
-            roughness: 0.88,
-            metalness: 0.04,
-            flatShading: false,
+        // Silky-smooth rounded bilobed icy-rocky comet nucleus (67P-style) with procedural bump shader
+        const cometSeed = body.seed;
+        const nucGeo = this.trackGeo(
+          createSmoothDisplacedSphere(visualRadius, 64, 48, 1.38, 0.88, 0.94, (nx, ny, nz) => {
+            // Smooth bilobed waist + gentle lobe asymmetry (zero discontinuities!)
+            const neckPinch = 1.0 - 0.24 * Math.exp(-Math.pow((nx - 0.14) / 0.34, 2.0));
+            const lobeBlend = 1.0 / (1.0 + Math.exp(-(nx - 0.14) * 5.5));
+            const lobeScale = 1.06 * (1.0 - lobeBlend) + 0.84 * lobeBlend;
+            const crag =
+              1.0 +
+              0.085 * Math.sin(nx * 3.8 + ny * 2.9 + cometSeed) * Math.cos(nz * 4.1 - ny * 2.4) +
+              0.042 * Math.sin(nx * 7.6 - nz * 6.8 + cometSeed * 0.3) +
+              0.018 * Math.cos(ny * 12.0 + nx * 11.0);
+            return neckPinch * lobeScale * crag;
           }),
         );
-        mesh = new THREE.Mesh(nucGeo, nucMat);
+        planetMat = this.trackMat(
+          new THREE.ShaderMaterial({
+            vertexShader: COMET_NUCLEUS_VERT,
+            fragmentShader: COMET_NUCLEUS_FRAG,
+            uniforms: {
+              uStarPos: { value: new THREE.Vector3(0, 0, 0) },
+              uStarColor: { value: starColorVec.clone() },
+              uSeed: { value: cometSeed },
+            },
+          }),
+        );
+        mesh = new THREE.Mesh(nucGeo, planetMat);
         pivot.add(mesh);
 
         // Tight inner cyan-white coma + delicate outer halo (preserves crisp nucleus visibility up close)
@@ -1860,6 +2006,7 @@ export class SystemOrreryRenderer {
           pivot,
           mesh,
           hitMesh,
+          planetMat,
           moons: [],
           cometTailGroup: tailGroup,
         });
@@ -2056,11 +2203,18 @@ export class SystemOrreryRenderer {
       const radius = 0.095 + rand() * 0.07;
       const isOuter = orbitR > 18;
       const isInner = orbitR < 9.5;
-      const geo = this.trackGeo(new THREE.IcosahedronGeometry(radius, 2));
+      const seedA = rand() * 50;
+      const geo = this.trackGeo(
+        createSmoothDisplacedSphere(radius, 24, 18, 1.24, 0.80, 0.96, (nx, ny, nz) => {
+          return (
+            0.88 +
+            0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
+            0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4)
+          );
+        }),
+      );
       const posAttr = geo.attributes.position;
       const colors = new Float32Array(posAttr.count * 3);
-      const seedA = rand() * 50;
-
       for (let vi = 0; vi < posAttr.count; vi++) {
         const vx = posAttr.getX(vi);
         const vy = posAttr.getY(vi);
@@ -2068,13 +2222,6 @@ export class SystemOrreryRenderer {
         const len = Math.max(0.001, Math.hypot(vx, vy, vz));
         const nx = vx / len;
         const ny = vy / len;
-        const nz = vz / len;
-        const lump =
-          0.86 +
-          0.22 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
-          0.09 * Math.sin(nx * 7.8 - nz * 6.9 + seedA * 0.4);
-        posAttr.setXYZ(vi, vx * lump * 1.24, vy * lump * 0.80, vz * lump * 0.96);
-
         const shade = 0.72 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
         if (isOuter) {
           // Centaur: icy-rocky with subtle tholin tint
@@ -2094,7 +2241,6 @@ export class SystemOrreryRenderer {
         }
       }
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geo.computeVertexNormals();
 
       const mat = this.trackMat(
         new THREE.MeshStandardMaterial({
