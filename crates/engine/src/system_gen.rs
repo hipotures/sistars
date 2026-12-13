@@ -364,12 +364,14 @@ fn generate_companion_star(primary: &StarView, rng: &mut SysRng) -> Option<StarV
 }
 
 fn classify_and_style_body(
+    star_kind: StarKind,
     orbit_au: f32,
     frost_line_au: f32,
     temp_k: f32,
     radius_earth: f32,
     is_gas: bool,
     hab_hint: Option<f32>,
+    terra_bonus: f32,
     rng: &mut SysRng,
 ) -> (
     BodyType,
@@ -384,7 +386,49 @@ fn classify_and_style_body(
     [f32; 3],
     u8,
 ) {
-    if is_gas {
+    let is_cataclysmic = matches!(star_kind, StarKind::Pulsar | StarKind::BlackHole);
+    let is_wd_inner = matches!(star_kind, StarKind::WhiteDwarf) && orbit_au <= 2.5;
+
+    // Supernova remnants (Pulsar / BlackHole): all atmospheres, oceans, ice, gas giants & rings stripped away
+    // Only scorched barren rocky/metallic cores & molten volcanic remnants survive (unless heavily terraformed)
+    if is_cataclysmic && terra_bonus < 0.25 {
+        let is_volcanic = temp_k >= 520.0 || (matches!(star_kind, StarKind::BlackHole) && orbit_au < 1.2);
+        let (body_type, atmo_density, atmo_color, cloud_pct) = if is_volcanic {
+            (
+                BodyType::Volcanic,
+                rng.range(0.04, 0.16),
+                [0.95, 0.44, 0.22],
+                rng.range(0.0, 0.08),
+            )
+        } else {
+            (
+                BodyType::Rock,
+                rng.range(0.0, 0.04),
+                [0.64, 0.66, 0.72],
+                0.0,
+            )
+        };
+        let moons = if radius_earth > 0.9 && rng.next_f32() < 0.22 {
+            1
+        } else {
+            0
+        };
+        return (
+            body_type,
+            0.0,
+            0.0,
+            atmo_density,
+            atmo_color,
+            cloud_pct,
+            false, // no rings survive a supernova blast
+            0.0,
+            0.0,
+            [0.7, 0.7, 0.7],
+            moons,
+        );
+    }
+
+    if is_gas && !is_cataclysmic && !is_wd_inner {
         let is_ice_giant = orbit_au > frost_line_au * 2.1 || radius_earth < 6.0;
         let body_type = if is_ice_giant {
             BodyType::IceGiant
@@ -424,6 +468,50 @@ fn classify_and_style_body(
             ring_inner,
             ring_outer,
             ring_color,
+            moons,
+        );
+    }
+
+    // White Dwarf inner zone (<= 2.5 AU): baked by the former Red Giant phase -> stripped chthonian rock/desert/volcanic cores
+    if is_wd_inner && terra_bonus < 0.25 {
+        let (body_type, atmo_density, atmo_color, cloud_pct) = if temp_k >= 560.0 {
+            (
+                BodyType::Volcanic,
+                rng.range(0.08, 0.28),
+                [0.96, 0.48, 0.24],
+                rng.range(0.0, 0.12),
+            )
+        } else if rng.next_f32() < 0.35 {
+            (
+                BodyType::Desert,
+                rng.range(0.05, 0.22),
+                [0.86, 0.70, 0.50],
+                0.0,
+            )
+        } else {
+            (
+                BodyType::Rock,
+                rng.range(0.0, 0.06),
+                [0.70, 0.72, 0.76],
+                0.0,
+            )
+        };
+        let moons = if radius_earth > 0.85 && rng.next_f32() < 0.25 {
+            1
+        } else {
+            0
+        };
+        return (
+            body_type,
+            0.0,
+            0.0,
+            atmo_density,
+            atmo_color,
+            cloud_pct,
+            false,
+            0.0,
+            0.0,
+            [0.74, 0.72, 0.68],
             moons,
         );
     }
@@ -547,6 +635,7 @@ fn classify_and_style_body(
 }
 
 fn generate_moons(
+    star_kind: StarKind,
     parent_name: &str,
     parent_type: BodyType,
     parent_temp_k: f32,
@@ -588,7 +677,17 @@ fn generate_moons(
         // Tidal heating on innermost giant moon (Io-like), icy shells beyond frost line,
         // Titan-like hazy moon occasionally around gas giants, or cratered rocky moons
         let (body_type, temp_k, water_pct, ice_pct, atmo_density, atmo_color_rgb, cloud_pct) =
-            if is_giant && m == 0 && rng.next_f32() < 0.45 {
+            if matches!(star_kind, StarKind::Pulsar | StarKind::BlackHole) {
+                (
+                    BodyType::Rock,
+                    parent_temp_k.clamp(180.0, 620.0),
+                    0.0,
+                    0.0,
+                    0.0,
+                    [0.66, 0.66, 0.68],
+                    0.0,
+                )
+            } else if is_giant && m == 0 && rng.next_f32() < 0.45 {
                 (
                     BodyType::Volcanic,
                     rng.range(640.0, 790.0),
@@ -672,8 +771,15 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
     let primary_orbit_au = ((278.0 * lum_quarter / primary_temp_k.max(70.0)).powi(2))
         .clamp(0.12 * lum_quarter, 18.0 * lum_quarter);
 
-    // 2. Dole/Fogg geometric Bode-like accretion spacing (4..=10 bodies total)
-    let total_bodies = (4 + (rng.next_u32() % 7)) as usize; // 4..=10
+    // 2. Dole/Fogg geometric Bode-like accretion spacing
+    // Cataclysmic remnants (BlackHole / Pulsar) retain fewer surviving/second-gen cores
+    let is_cataclysmic = matches!(star.star_kind, StarKind::Pulsar | StarKind::BlackHole);
+    let total_bodies = match star.star_kind {
+        StarKind::BlackHole => (2 + (rng.next_u32() % 2)) as usize, // 2..=3 barren cores
+        StarKind::Pulsar => (3 + (rng.next_u32() % 3)) as usize,    // 3..=5 pulsar planets
+        StarKind::WhiteDwarf => (4 + (rng.next_u32() % 4)) as usize, // 4..=7 post-RGB survivors
+        _ => (4 + (rng.next_u32() % 7)) as usize,                   // 4..=10 normal
+    };
     let inner_count = if primary_orbit_au < 0.35 * lum_quarter {
         0
     } else {
@@ -705,8 +811,13 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         orbits.push(cur_out);
     }
 
-    // Ensure at least 4 bodies even if primary was very close to star
-    while orbits.len() < 4 {
+    // Ensure minimum body count even if primary was very close to star
+    let min_bodies = match star.star_kind {
+        StarKind::BlackHole => 2,
+        StarKind::Pulsar => 3,
+        _ => 4,
+    };
+    while orbits.len() < min_bodies {
         cur_out *= rng.range(1.55, 2.0);
         orbits.push(cur_out);
     }
@@ -744,16 +855,19 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 ring_color_rgb,
                 moons_count,
             ) = classify_and_style_body(
+                star.star_kind,
                 orbit_au,
                 frost_line_au,
                 primary_temp_k,
                 radius_earth,
                 false,
                 Some(eff_hab),
+                input.terra_bonus,
                 &mut rng,
             );
 
             let moons = generate_moons(
+                star.star_kind,
                 &name,
                 body_type,
                 primary_temp_k,
@@ -806,7 +920,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             let is_dwarf = (is_outermost && beyond_frost && rng.next_f32() < 0.42)
                 || (!beyond_frost && orbit_au > frost_line_au * 0.62 && rng.next_f32() < 0.16);
 
-            if is_dwarf {
+            if is_dwarf && !is_cataclysmic {
                 let radius_earth = rng.range(0.16, 0.34);
                 let is_plutoid = eq_temp < 140.0;
                 let dwarf_ice = if is_plutoid {
@@ -820,6 +934,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     0
                 };
                 let moons = generate_moons(
+                    star.star_kind,
                     &name,
                     BodyType::Dwarf,
                     eq_temp,
@@ -859,7 +974,10 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 continue;
             }
 
-            let is_gas = beyond_frost && rng.next_f32() < 0.72;
+            let is_gas = !is_cataclysmic
+                && !(matches!(star.star_kind, StarKind::WhiteDwarf) && orbit_au <= 2.5)
+                && beyond_frost
+                && rng.next_f32() < 0.72;
             let radius_earth = if is_gas {
                 if orbit_au > frost_line_au * 2.2 {
                     rng.range(3.6, 5.8)
@@ -883,16 +1001,19 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 ring_color_rgb,
                 moons_count,
             ) = classify_and_style_body(
+                star.star_kind,
                 orbit_au,
                 frost_line_au,
                 eq_temp,
                 radius_earth,
                 is_gas,
                 None,
+                0.0,
                 &mut rng,
             );
 
             let moons = generate_moons(
+                star.star_kind,
                 &name,
                 body_type,
                 eq_temp,
@@ -929,9 +1050,16 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         }
     }
 
-    // 4. Optional intra-system astrophysical features: Main Asteroid Belt, Kuiper Belt & Comet
-    // 4a. Main Asteroid Belt (near frost line / rocky-to-giant transition)
-    if rng.next_f32() < 0.68 {
+    // 4. Optional intra-system astrophysical features: Main Asteroid / Debris Belt, Kuiper Belt & Comet
+    // 4a. Main Asteroid Belt (or shattered Debris Belt around White Dwarf / Pulsar / Black Hole)
+    let belt_prob = if is_cataclysmic {
+        0.78
+    } else if matches!(star.star_kind, StarKind::WhiteDwarf) {
+        0.82
+    } else {
+        0.68
+    };
+    if rng.next_f32() < belt_prob {
         let mut insert_pos = None;
         for i in 0..bodies.len().saturating_sub(1) {
             let a = bodies[i].orbit_au;
@@ -947,19 +1075,31 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 break;
             }
         }
+        // Cataclysmic remnants have no gas giants, so place a shattered Debris Belt in the outer/mid gap
+        if insert_pos.is_none() && (is_cataclysmic || matches!(star.star_kind, StarKind::WhiteDwarf)) {
+            if bodies.len() >= 2 {
+                let mid = bodies.len() - 1;
+                insert_pos = Some((mid, (bodies[mid - 1].orbit_au + bodies[mid].orbit_au) * 0.5));
+            }
+        }
         if let Some((pos, belt_au)) = insert_pos {
             let eq_temp = (278.0 * lum_quarter / belt_au.sqrt()).clamp(60.0, 420.0);
+            let belt_name = if is_cataclysmic || matches!(star.star_kind, StarKind::WhiteDwarf) {
+                "Debris Belt"
+            } else {
+                "Main Belt"
+            };
             bodies.insert(
                 pos,
                 SystemBodyView {
-                    name: "Main Belt".to_string(),
+                    name: belt_name.to_string(),
                     orbit_au: belt_au,
                     orbit_angle_rad: rng.range(0.0, TAU),
                     radius_earth: 0.0,
                     body_type: BodyType::AsteroidBelt,
                     temp_k: eq_temp,
                     water_pct: 0.0,
-                    ice_pct: 0.12,
+                    ice_pct: if is_cataclysmic { 0.0 } else { 0.12 },
                     atmo_density: 0.0,
                     atmo_color_rgb: [0.72, 0.66, 0.58],
                     cloud_pct: 0.0,
@@ -979,8 +1119,8 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         }
     }
 
-    // 4b. Kuiper Belt (outer icy rim beyond the outermost planet)
-    if bodies.len() >= 5 && rng.next_f32() < 0.72 {
+    // 4b. Kuiper Belt (outer icy rim — stripped/ejected in Pulsar & Black Hole supernovae, survives around White Dwarfs)
+    if !is_cataclysmic && bodies.len() >= 5 && rng.next_f32() < 0.72 {
         let outer_au = bodies.last().map(|b| b.orbit_au).unwrap_or(5.0) * rng.range(1.38, 1.65);
         let eq_temp = (278.0 * lum_quarter / outer_au.sqrt()).clamp(28.0, 95.0);
         bodies.push(SystemBodyView {
@@ -1006,8 +1146,8 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         });
     }
 
-    // 4c. Rare eccentric Comet (~26% of systems)
-    if rng.next_f32() < 0.26 {
+    // 4c. Rare eccentric Comet (~26% of normal/White Dwarf systems; vaporized/ejected around Pulsars & Black Holes)
+    if !is_cataclysmic && rng.next_f32() < 0.26 {
         let comet_au =
             (bodies.last().map(|b| b.orbit_au).unwrap_or(6.0) * rng.range(1.18, 1.45)).max(1.2);
         let eq_temp = (278.0 * lum_quarter / comet_au.sqrt()).clamp(45.0, 260.0);
@@ -1177,5 +1317,64 @@ mod tests {
         assert!(saw_white, "expected White Dwarf");
         assert!(saw_pulsar, "expected Pulsar");
         assert!(saw_bh, "expected Black Hole");
+    }
+
+    #[test]
+    fn remnant_systems_follow_astrophysical_rules() {
+        let mut checked_cataclysmic = 0;
+        let mut checked_wd = 0;
+        for id in 1..=350 {
+            let hab = if id % 3 == 0 { 0.12 } else { 0.55 };
+            let sys = generate_star_system(&sample_input(id, hab, 0.0, 0.1));
+            match sys.star.star_kind {
+                StarKind::Pulsar | StarKind::BlackHole => {
+                    checked_cataclysmic += 1;
+                    for b in &sys.bodies {
+                        assert!(
+                            !matches!(
+                                b.body_type,
+                                BodyType::Terrestrial
+                                    | BodyType::Oceanic
+                                    | BodyType::Ice
+                                    | BodyType::GasGiant
+                                    | BodyType::IceGiant
+                                    | BodyType::KuiperBelt
+                                    | BodyType::Comet
+                            ),
+                            "unexpected {:?} around {:?}",
+                            b.body_type,
+                            sys.star.star_kind
+                        );
+                        assert!(
+                            !b.has_rings,
+                            "rings should not survive around {:?}",
+                            sys.star.star_kind
+                        );
+                    }
+                }
+                StarKind::WhiteDwarf => {
+                    checked_wd += 1;
+                    for b in &sys.bodies {
+                        if b.orbit_au <= 2.5 {
+                            assert!(
+                                !matches!(
+                                    b.body_type,
+                                    BodyType::Terrestrial
+                                        | BodyType::Oceanic
+                                        | BodyType::GasGiant
+                                        | BodyType::IceGiant
+                                ),
+                                "inner WD orbit should not have {:?} at {} AU",
+                                b.body_type,
+                                b.orbit_au
+                            );
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(checked_cataclysmic > 0);
+        assert!(checked_wd > 0);
     }
 }
