@@ -106,17 +106,17 @@ vec3 worleyCraterLayer(vec3 p, float density, float saltProb) {
       }
     }
   }
-  float active = step(bestRnd.x, density);
+  float isCrater = step(bestRnd.x, density);
   float rad = 0.22 + 0.24 * bestRnd.y;
   float t = sqrt(minD) / rad;
-  float floorDark = smoothstep(0.84, 0.20, t) * active;
+  float floorDark = (1.0 - smoothstep(0.20, 0.84, t)) * isCrater;
   float rimD = (t - 0.90) / 0.16;
-  float rimBright = exp(-rimD * rimD) * active;
+  float rimBright = exp(-rimD * rimD) * isCrater;
   float saltSpot = 0.0;
   if (saltProb > 0.0 && bestRnd.z > (1.0 - saltProb)) {
     float cD = t / 0.26;
     float hD = t / 1.15;
-    saltSpot = (exp(-cD * cD) + exp(-hD * hD) * 0.28) * active;
+    saltSpot = (exp(-cD * cD) + exp(-hD * hD) * 0.28) * isCrater;
   }
   return vec3(floorDark, rimBright, saltSpot);
 }
@@ -1307,6 +1307,7 @@ function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string
   gl.shaderSource(fs, fsSrc);
   gl.compileShader(fs);
   if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+    console.error('[SystemRenderer] Fragment shader compile error:', gl.getShaderInfoLog(fs));
     gl.deleteShader(vs);
     gl.deleteShader(fs);
     return null;
