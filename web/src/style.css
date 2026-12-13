@@ -357,10 +357,42 @@ header.hud-top {
   display: flex;
 }
 
+.perf-item {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
 .perf-item b {
   color: var(--muted);
   font-weight: 700;
-  margin-right: 3px;
+  margin-right: 4px;
+}
+
+#perfBackend {
+  display: inline-block;
+  min-width: 6.2ch;
+}
+
+#perfFps,
+#perfTps {
+  display: inline-block;
+  min-width: 3ch;
+  text-align: right;
+}
+
+#perfWasm,
+#perfUi,
+#perfDraw {
+  display: inline-block;
+  min-width: 6.8ch;
+  text-align: right;
+}
+
+#perfEnt {
+  display: inline-block;
+  min-width: 13.5ch;
+  text-align: right;
 }
 
 /* Planet Inspector */
