@@ -1126,6 +1126,11 @@ export class UiController {
       const level = Math.max(1, Math.min(4, Number(massSlider.value) || 3));
       this.applySystemMassScale(level);
     });
+    const inspMassSlider = document.getElementById('inspMassScaleSlider') as HTMLInputElement | null;
+    inspMassSlider?.addEventListener('input', () => {
+      const level = Math.max(1, Math.min(4, Number(inspMassSlider.value) || 3));
+      this.applySystemMassScale(level);
+    });
     getEl('btnOrreryInspect').addEventListener('click', () => {
       const target = this.sysOrreryRenderer.getFocusTarget();
       if (target === 'overview') return;
@@ -1941,6 +1946,8 @@ export class UiController {
     this.sysMassScale = Math.max(1, Math.min(4, Math.round(level)));
     const slider = document.getElementById('sysMassScaleSlider') as HTMLInputElement | null;
     if (slider) slider.value = String(this.sysMassScale);
+    const inspSlider = document.getElementById('inspMassScaleSlider') as HTMLInputElement | null;
+    if (inspSlider) inspSlider.value = String(this.sysMassScale);
 
     const labels: Record<number, string> = {
       1: 'Planets ≥0.05 M⊕',
@@ -1948,30 +1955,36 @@ export class UiController {
       3: '+Minor ≥10 Gt',
       4: 'All Bodies',
     };
+    const text = labels[this.sysMassScale] ?? 'All Bodies';
     const lblEl = document.getElementById('sysScaleLabel');
-    if (lblEl) lblEl.textContent = labels[this.sysMassScale] ?? 'All Bodies';
+    if (lblEl) lblEl.textContent = text;
+    const inspLblEl = document.getElementById('inspScaleLabel');
+    if (inspLblEl) inspLblEl.textContent = text;
 
-    const strip = document.getElementById('sysOrbitStrip');
-    let visibleCount = 0;
-    let totalCount = 0;
-    strip?.querySelectorAll<HTMLElement>('.sys-body-card').forEach((card) => {
-      const tierStr = card.dataset.detailTier;
-      if (!tierStr) {
-        // Star cards are always visible
-        visibleCount++;
+    const filterStrip = (stripId: string, cardSel: string, countId: string): void => {
+      const strip = document.getElementById(stripId);
+      let visibleCount = 0;
+      let totalCount = 0;
+      strip?.querySelectorAll<HTMLElement>(cardSel).forEach((card) => {
+        const tierStr = card.dataset.detailTier;
+        if (!tierStr) {
+          visibleCount++;
+          totalCount++;
+          return;
+        }
         totalCount++;
-        return;
-      }
-      totalCount++;
-      const tier = Number(tierStr) || 1;
-      const isPrimary = card.dataset.isPrimary === '1';
-      const show = isPrimary || tier <= this.sysMassScale;
-      card.style.display = show ? '' : 'none';
-      if (show) visibleCount++;
-    });
+        const tier = Number(tierStr) || 1;
+        const isPrimary = card.dataset.isPrimary === '1';
+        const show = isPrimary || tier <= this.sysMassScale;
+        card.style.display = show ? '' : 'none';
+        if (show) visibleCount++;
+      });
+      const cntEl = document.getElementById(countId);
+      if (cntEl) cntEl.textContent = `${visibleCount}/${totalCount}`;
+    };
 
-    const cntEl = document.getElementById('sysScaleCount');
-    if (cntEl) cntEl.textContent = `${visibleCount}/${totalCount}`;
+    filterStrip('sysOrbitStrip', '.sys-body-card', 'sysScaleCount');
+    filterStrip('inspSystemStrip', '.insp-sys-card', 'inspScaleCount');
 
     this.sysOrreryRenderer.setDetailScale(this.sysMassScale);
 
@@ -2740,6 +2753,8 @@ export class UiController {
             }
             const card = document.createElement('div');
             card.className = `insp-sys-card ${habClass}`;
+            card.dataset.detailTier = String(body.detailTier ?? 1);
+            card.dataset.isPrimary = isPrimary ? '1' : '0';
             const ls = body.liveState;
             const icons =
               (ls?.hasStargate ? ' 🌀' : '') +
@@ -2747,11 +2762,12 @@ export class UiController {
               (ls?.hasStarbase ? ' 🛡' : '');
             const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
             const shortName = body.name.replace(/^System #\d+\s*/, '');
+            const massTag = body.massEarth > 0 ? ` · ${formatAstrophysicalMass(body.massEarth)}` : '';
             card.innerHTML = `
               <canvas class="sys-body-thumb" width="80" height="80"></canvas>
               <div class="sys-body-meta">
                 <div class="sys-body-name" title="${body.name}">${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${body.bodyType}</span></div>
-                <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${moonTag}${icons}</div>
+                <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${massTag}${moonTag}${icons}</div>
               </div>
             `;
             const bc = card.querySelector<HTMLCanvasElement>('canvas');
@@ -2768,6 +2784,7 @@ export class UiController {
             );
             strip.appendChild(card);
           });
+          this.applySystemMassScale(this.sysMassScale);
         }
       } else {
         getEl('inspSysMeta').textContent = 'System data unavailable';

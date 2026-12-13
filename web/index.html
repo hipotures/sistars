@@ -413,6 +413,11 @@
       <button class="hud-btn active" id="btnOpenSystemViewDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🌌 System View</button>
       <button class="hud-btn" id="btnOpenOrreryDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🪐 3D Orrery</button>
     </div>
+    <div class="sys-scale-wrap" style="width:100%;justify-content:space-between;box-sizing:border-box;" title="Mass Scale filter: 1=Planets (≥0.05 M⊕), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Gt), 4=All">
+      <span class="sys-scale-label" id="inspScaleLabel">+Minor ≥10 Gt</span>
+      <input type="range" id="inspMassScaleSlider" class="sys-scale-slider" min="1" max="4" step="1" value="3" />
+      <span class="sys-scale-count" id="inspScaleCount">0/0</span>
+    </div>
     <div id="inspSystemStrip" class="insp-system-strip"></div>
     <div class="insp-hab-legend">
       <span><i class="hab-dot ready"></i>Habitable</span>
