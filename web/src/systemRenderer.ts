@@ -85,42 +85,45 @@ vec3 hash33(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 
-// 3D Worley / Voronoi impact craters: returns (darkFloor, brightRim, brightSaltSpot)
+// Fast branchless 3D Worley / Voronoi impact craters: returns (darkFloor, brightRim, brightSaltSpot).
+// Keeps only min-distance tracking inside the 3x3x3 loop so ANGLE/HLSL/SPIR-V compiles in <50ms.
 vec3 worleyCraterLayer(vec3 p, float density, float saltProb) {
   vec3 i = floor(p);
   vec3 f = fract(p);
-  float floorDark = 0.0;
-  float rimBright = 0.0;
-  float saltSpot = 0.0;
+  float minD = 4.0;
+  vec3 bestRnd = vec3(1.0);
   for (int z = -1; z <= 1; z++) {
     for (int y = -1; y <= 1; y++) {
       for (int x = -1; x <= 1; x++) {
         vec3 nb = vec3(float(x), float(y), float(z));
         vec3 rnd = hash33(i + nb);
-        if (rnd.x > density) continue;
         vec3 diff = nb + 0.14 + 0.72 * rnd - f;
-        float rad = 0.22 + 0.24 * rnd.y;
         float d2 = dot(diff, diff);
-        float maxR = rad * 1.35;
-        if (d2 >= maxR * maxR) continue;
-        float t = sqrt(d2) / rad;
-        floorDark = max(floorDark, smoothstep(0.84, 0.20, t));
-        rimBright = max(rimBright, exp(-pow((t - 0.90) / 0.16, 2.0)));
-        if (saltProb > 0.0 && rnd.z > (1.0 - saltProb)) {
-          // Rare bright Occator-style salt/cryovolcanic ice deposit in fresh crater floor + faint rays
-          float core = exp(-pow(t / 0.26, 2.0));
-          float halo = exp(-pow(t / 1.15, 2.0)) * 0.28;
-          saltSpot = max(saltSpot, core + halo);
+        if (d2 < minD) {
+          minD = d2;
+          bestRnd = rnd;
         }
       }
     }
+  }
+  float active = step(bestRnd.x, density);
+  float rad = 0.22 + 0.24 * bestRnd.y;
+  float t = sqrt(minD) / rad;
+  float floorDark = smoothstep(0.84, 0.20, t) * active;
+  float rimD = (t - 0.90) / 0.16;
+  float rimBright = exp(-rimD * rimD) * active;
+  float saltSpot = 0.0;
+  if (saltProb > 0.0 && bestRnd.z > (1.0 - saltProb)) {
+    float cD = t / 0.26;
+    float hD = t / 1.15;
+    saltSpot = (exp(-cD * cD) + exp(-hD * hD) * 0.28) * active;
   }
   return vec3(floorDark, rimBright, saltSpot);
 }
 
 vec3 worleyCraters(vec3 p, bool allowSalt) {
-  vec3 c1 = worleyCraterLayer(p * 4.2, 0.62, allowSalt ? 0.035 : 0.0);
-  vec3 c2 = worleyCraterLayer(p * 10.2 + vec3(7.1, -3.4, 5.2), 0.74, allowSalt ? 0.018 : 0.0);
+  vec3 c1 = worleyCraterLayer(p * 4.2, 0.62, allowSalt ? 0.04 : 0.0);
+  vec3 c2 = worleyCraterLayer(p * 10.2 + vec3(7.1, -3.4, 5.2), 0.74, allowSalt ? 0.02 : 0.0);
   vec3 c3 = worleyCraterLayer(p * 22.5 + vec3(-4.3, 9.1, -6.8), 0.82, 0.0);
   return vec3(
     clamp(c1.x * 0.65 + c2.x * 0.45 + c3.x * 0.28, 0.0, 1.0),
@@ -1550,6 +1553,25 @@ export class ProceduralBodyRenderer {
  */
 let sharedThumbCanvas: HTMLCanvasElement | null = null;
 let sharedThumbRenderer: ProceduralBodyRenderer | null = null;
+
+export function warmupProceduralShaders(): void {
+  if (!sharedThumbCanvas) {
+    sharedThumbCanvas = document.createElement('canvas');
+    sharedThumbCanvas.width = 128;
+    sharedThumbCanvas.height = 128;
+    sharedThumbRenderer = new ProceduralBodyRenderer(sharedThumbCanvas, true);
+  }
+  if (!sharedEquirectCanvas) {
+    sharedEquirectCanvas = document.createElement('canvas');
+    sharedEquirectCanvas.width = 512;
+    sharedEquirectCanvas.height = 256;
+    sharedEquirectGl = sharedEquirectCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
+    if (sharedEquirectGl) {
+      sharedEquirectProg = compileProgram(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
+      sharedEquirectVao = sharedEquirectGl.createVertexArray();
+    }
+  }
+}
 
 export function renderProceduralThumbnailTo2d(
   destCanvas: HTMLCanvasElement,

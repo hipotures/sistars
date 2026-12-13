@@ -13,6 +13,7 @@ import {
 import { UiController } from './ui';
 import { ReplayPanel } from './replayPanel';
 import { LiveRecorder, recordingSupported, type RecordSource } from './recorder';
+import { warmupProceduralShaders } from './systemRenderer';
 import { initScreenshotStudio } from './screenshotStudio';
 import {
   bindMcpSeat,
@@ -1918,6 +1919,18 @@ async function bootstrap(): Promise<void> {
   };
 
   scheduleRender();
+
+  // Pre-warm procedural WebGL2 thumbnail & planet-baker shaders during idle time so the very first star click is instant
+  const scheduleWarmup = () => {
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void })
+      .requestIdleCallback;
+    if (ric) {
+      ric(() => warmupProceduralShaders(), { timeout: 1200 });
+    } else {
+      window.setTimeout(() => warmupProceduralShaders(), 450);
+    }
+  };
+  window.setTimeout(scheduleWarmup, 250);
 }
 
 void bootstrap();
