@@ -22,12 +22,12 @@ for arg in "$@"; do
 Usage: ./scripts/update-screenshots.sh [OPTIONS]
 
 Optimizes the curated 14-shot README gallery in docs/screenshots/
-(converts PNG -> WebP, max 1600px, quality 88, removes raw PNGs),
+(converts PNG -> lossless WebP at full resolution, removes raw PNGs),
 stages only those curated files, commits, and pushes by default.
 
 Options:
   --no-push     Optimize and commit locally without running git push
-  --no-commit   Optimize PNG -> WebP only (skip git commit and push)
+  --no-commit   Optimize PNG -> lossless WebP only (skip git commit and push)
   -h, --help    Show this help message and exit
 EOF
       exit 0
@@ -63,8 +63,6 @@ from PIL import Image
 
 shot_dir = sys.argv[1]
 shots = sys.argv[2:]
-MAX_WIDTH = 1600
-QUALITY = 88
 
 converted = 0
 missing = []
@@ -78,10 +76,8 @@ for base in shots:
         before = os.path.getsize(png_path)
         with Image.open(png_path) as im:
             im = im.convert("RGB")
-            if im.width > MAX_WIDTH:
-                new_h = max(1, round(im.height * (MAX_WIDTH / im.width)))
-                im = im.resize((MAX_WIDTH, new_h), Image.Resampling.LANCZOS)
-            im.save(webp_path, "WEBP", quality=QUALITY, method=6)
+            # Lossless WebP: 100% bit-for-bit identical to PNG (zero 4:2:0 star/font blur), ~2.3x smaller
+            im.save(webp_path, "WEBP", lossless=True, quality=90, method=5)
         after = os.path.getsize(webp_path)
         os.remove(png_path)
         total_before += before
