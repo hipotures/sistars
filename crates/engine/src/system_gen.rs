@@ -687,7 +687,7 @@ fn compute_detail_tier(body_type: BodyType, mass_earth: f64) -> u8 {
         BodyType::Dwarf => 2,
         BodyType::Comet => 3,
         BodyType::MinorAsteroid => {
-            if mass_earth >= 1.0e-8 {
+            if mass_earth >= 1.5e-6 {
                 3
             } else {
                 4

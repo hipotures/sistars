@@ -1952,7 +1952,7 @@ export class UiController {
     const labels: Record<number, string> = {
       1: 'Planets ≥0.05 M⊕',
       2: '+Dwarfs ≥0.03 M☽',
-      3: '+Minor ≥10 Gt',
+      3: '+Minor ≥10 Pt',
       4: 'All Bodies',
     };
     const text = labels[this.sysMassScale] ?? 'All Bodies';
