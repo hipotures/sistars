@@ -13,7 +13,6 @@ import {
 import { UiController } from './ui';
 import { ReplayPanel } from './replayPanel';
 import { LiveRecorder, recordingSupported, type RecordSource } from './recorder';
-import { warmupProceduralShaders } from './systemRenderer';
 import { initScreenshotStudio } from './screenshotStudio';
 import {
   bindMcpSeat,
@@ -1919,9 +1918,6 @@ async function bootstrap(): Promise<void> {
   };
 
   scheduleRender();
-
-  // Kick off non-blocking background WebGL2 shader compilation right after first frame (uses KHR_parallel_shader_compile)
-  requestAnimationFrame(() => warmupProceduralShaders());
 }
 
 void bootstrap();

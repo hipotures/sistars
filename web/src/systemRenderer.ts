@@ -1376,10 +1376,10 @@ function moonBaseRgb(m: MoonView): [number, number, number] {
  */
 export class ProceduralBodyRenderer {
   private readonly canvas: HTMLCanvasElement;
-  private readonly gl: WebGL2RenderingContext | null;
-  private progHandle: { prog: WebGLProgram; vs: WebGLShader; fs: WebGLShader; verified: boolean } | null = null;
+  private gl: WebGL2RenderingContext | null = null;
   private prog: WebGLProgram | null = null;
-  private readonly vao: WebGLVertexArrayObject | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private glInitAttempted = false;
   private readonly fixedSize: boolean;
   private target: ProceduralTarget | null = null;
   private rafId: number | null = null;
@@ -1389,17 +1389,22 @@ export class ProceduralBodyRenderer {
   constructor(canvas: HTMLCanvasElement, fixedSize = false) {
     this.canvas = canvas;
     this.fixedSize = fixedSize;
-    this.gl = canvas.getContext('webgl2', {
+  }
+
+  private ensureGl(): boolean {
+    if (this.glInitAttempted) return Boolean(this.gl && this.prog && this.vao);
+    this.glInitAttempted = true;
+    this.gl = this.canvas.getContext('webgl2', {
       alpha: false,
       antialias: true,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: fixedSize,
+      preserveDrawingBuffer: this.fixedSize,
     });
     if (this.gl) {
-      // Non-blocking background shader compile via KHR_parallel_shader_compile
-      this.progHandle = startCompileProgramAsync(this.gl, FULLSCREEN_VS, SPHERE_FS);
+      this.prog = compileProgram(this.gl, FULLSCREEN_VS, SPHERE_FS);
       this.vao = this.gl.createVertexArray();
     }
+    return Boolean(this.gl && this.prog && this.vao);
   }
 
   public setTarget(target: ProceduralTarget | null, animate = true): void {
@@ -1453,13 +1458,8 @@ export class ProceduralBodyRenderer {
       }
     }
 
+    if (!this.ensureGl() || !this.gl || !this.prog || !this.vao) return;
     const gl = this.gl;
-    if (!gl || !this.vao) return;
-    if (!this.prog && this.progHandle) {
-      this.prog = verifyAsyncProgram(gl, this.progHandle);
-      if (!this.prog) this.progHandle = null;
-    }
-    if (!this.prog) return;
 
     gl.viewport(0, 0, bufW, bufH);
     gl.useProgram(this.prog);
@@ -1578,25 +1578,6 @@ export class ProceduralBodyRenderer {
  */
 let sharedThumbCanvas: HTMLCanvasElement | null = null;
 let sharedThumbRenderer: ProceduralBodyRenderer | null = null;
-
-export function warmupProceduralShaders(): void {
-  if (!sharedThumbCanvas) {
-    sharedThumbCanvas = document.createElement('canvas');
-    sharedThumbCanvas.width = 128;
-    sharedThumbCanvas.height = 128;
-    sharedThumbRenderer = new ProceduralBodyRenderer(sharedThumbCanvas, true);
-  }
-  if (!sharedEquirectCanvas) {
-    sharedEquirectCanvas = document.createElement('canvas');
-    sharedEquirectCanvas.width = 512;
-    sharedEquirectCanvas.height = 256;
-    sharedEquirectGl = sharedEquirectCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
-    if (sharedEquirectGl) {
-      sharedEquirectHandle = startCompileProgramAsync(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
-      sharedEquirectVao = sharedEquirectGl.createVertexArray();
-    }
-  }
-}
 
 export function renderProceduralThumbnailTo2d(
   destCanvas: HTMLCanvasElement,
