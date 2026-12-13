@@ -793,12 +793,14 @@ header.hud-top {
 .sys-preview-box-tall {
   height: 100%;
   min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .sys-preview-box-tall .sys-preview-canvas {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
-  height: 100%;
+  height: auto;
   cursor: zoom-in;
 }
 
@@ -806,13 +808,19 @@ header.hud-top {
   position: fixed;
   inset: 20px;
   z-index: 65;
+  height: auto;
   background: rgba(5, 8, 20, 0.98);
   border: 1px solid rgba(56, 189, 248, 0.45);
   box-shadow: none; /* blurred shadows band on the near-black map */
   padding: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 #sysPreviewBox.expanded .sys-preview-canvas {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
   cursor: zoom-out;
 }
 
@@ -851,16 +859,19 @@ header.hud-top {
   position: fixed;
   inset: 20px;
   z-index: 65;
+  height: auto;
   background: rgba(5, 8, 20, 0.98);
   border: 1px solid rgba(56, 189, 248, 0.45);
   box-shadow: none; /* blurred shadows band on the near-black map */
   padding: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 #fleetPreviewBox.expanded .fleet-preview-canvas {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
-  height: 100%;
+  height: auto;
 }
 
 .fleet-tech-section {
