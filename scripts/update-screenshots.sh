@@ -18,7 +18,18 @@ for arg in "$@"; do
     --no-push) DO_PUSH=0 ;;
     --push) DO_PUSH=1 ;;
     -h|--help)
-      echo "Usage: $0 [--no-push] [--no-commit]"
+      cat <<'EOF'
+Usage: ./scripts/update-screenshots.sh [OPTIONS]
+
+Optimizes the curated 14-shot README gallery in docs/screenshots/
+(converts PNG -> WebP, max 1600px, quality 88, removes raw PNGs),
+stages only those curated files, commits, and pushes by default.
+
+Options:
+  --no-push     Optimize and commit locally without running git push
+  --no-commit   Optimize PNG -> WebP only (skip git commit and push)
+  -h, --help    Show this help message and exit
+EOF
       exit 0
       ;;
     *)
