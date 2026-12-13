@@ -916,8 +916,31 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
 }
 `;
 
+const PLANET_FOW_BINDINGS_WGSL = /* wgsl */ `
+@group(1) @binding(0) var signalTex0: texture_2d<f32>;
+@group(1) @binding(1) var signalTex1: texture_2d<f32>;
+@group(1) @binding(2) var fieldSampler: sampler;
+
+fn isLensActive() -> bool {
+  return (fieldCfg.empireMask & 0x8000u) == 0u;
+}
+
+fn isPointScanned(worldPos: vec2<f32>) -> bool {
+  let sp = worldToScreen(worldPos);
+  let uv = sp / vec2<f32>(max(1.0, cam.viewportW), max(1.0, cam.viewportH));
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+    return false;
+  }
+  let s0 = textureSampleLevel(signalTex0, fieldSampler, uv, 0.0);
+  let s1 = textureSampleLevel(signalTex1, fieldSampler, uv, 0.0);
+  let maxSig = max(max(max(s0.r, s0.g), max(s0.b, s0.a)), max(s1.r, s1.g));
+  return maxSig > 0.004;
+}
+`;
+
 const PLANET_CORE_WGSL =
   COMMON_WGSL +
+  PLANET_FOW_BINDINGS_WGSL +
   /* wgsl */ `
 struct PlanetOut {
   @builtin(position) pos: vec4<f32>,
@@ -949,7 +972,8 @@ fn vs_main(
   let factories = meta0.y;
   let hab = meta0.z;
   let rawFlags = u32(round(meta0.w));
-  let ownerVisible = ownerU > 0u && ((fieldCfg.empireMask & (1u << (ownerU - 1u))) != 0u);
+  let inMask = ownerU > 0u && ((fieldCfg.empireMask & (1u << (ownerU - 1u))) != 0u);
+  let ownerVisible = ownerU > 0u && (!isLensActive() || inMask || isPointScanned(worldPos));
   let hasGate = ownerVisible && (rawFlags & 1u) != 0u;
   let hasGarrison = ownerVisible && (rawFlags & 4u) != 0u;
   let isUnowned = !ownerVisible;
@@ -1105,6 +1129,7 @@ fn fs_main(in: PlanetOut) -> @location(0) vec4<f32> {
 
 const DEBRIS_WGSL =
   COMMON_WGSL +
+  PLANET_FOW_BINDINGS_WGSL +
   /* wgsl */ `
 struct DebrisOut {
   @builtin(position) pos: vec4<f32>,
@@ -1117,6 +1142,13 @@ fn vs_main(
   @builtin(vertex_index) vid: u32,
   @location(0) debrisData: vec3<f32>,
 ) -> DebrisOut {
+  if (isLensActive() && !isPointScanned(debrisData.xy)) {
+    var emptyOut: DebrisOut;
+    emptyOut.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    emptyOut.localPx = vec2<f32>(0.0);
+    emptyOut.glowTier = 0.0;
+    return emptyOut;
+  }
   // Smooth log-tier glow (0.0 for <50 kT, ~0.45 for 500 kT, ~0.8 for 3000 kT, 1.0 for >=10000 kT)
   let totalKt = max(debrisData.z, 1.0);
   let glowTier = clamp((log2(totalKt) - 4.5) / 9.0, 0.0, 1.0);
@@ -1161,6 +1193,7 @@ fn fs_main(in: DebrisOut) -> @location(0) vec4<f32> {
 
 const FLEET_LINES_WGSL =
   COMMON_WGSL +
+  PLANET_FOW_BINDINGS_WGSL +
   /* wgsl */ `
 struct LineOut {
   @builtin(position) pos: vec4<f32>,
@@ -1177,9 +1210,12 @@ fn vs_main(
   let worldP = select(pos, targetPos, vid == 1u);
   let flags = u32(fleetInfo.z);
   let fType = u32(round(fleetInfo.y));
+  let empU = u32(round(fleetInfo.x));
+  let inMask = empU > 0u && ((fieldCfg.empireMask & (1u << (empU - 1u))) != 0u);
+  let fleetVisible = !isLensActive() || inMask || isPointScanned(pos);
 
-  // Skip trajectory lines for orbiting/docked fleets
-  if ((flags & 4u) != 0u) {
+  // Skip trajectory lines for orbiting/docked fleets or fleets hidden outside active scanner lens
+  if ((flags & 4u) != 0u || !fleetVisible) {
     var emptyOut: LineOut;
     emptyOut.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
     emptyOut.color = vec4<f32>(0.0);
@@ -1209,6 +1245,7 @@ fn fs_main(in: LineOut) -> @location(0) vec4<f32> {
 
 const FLEET_ICONS_WGSL =
   COMMON_WGSL +
+  PLANET_FOW_BINDINGS_WGSL +
   /* wgsl */ `
 struct FleetOut {
   @builtin(position) pos: vec4<f32>,
@@ -1223,6 +1260,16 @@ fn vs_main(
   @location(0) pos: vec2<f32>,
   @location(2) fleetInfo: vec3<f32>, // [emp, typeCode, flags]
 ) -> FleetOut {
+  let empU = u32(round(fleetInfo.x));
+  let inMask = empU > 0u && ((fieldCfg.empireMask & (1u << (empU - 1u))) != 0u);
+  if (isLensActive() && !inMask && !isPointScanned(pos)) {
+    var emptyOut: FleetOut;
+    emptyOut.pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+    emptyOut.localPx = vec2<f32>(0.0);
+    emptyOut.color = vec3<f32>(0.0);
+    emptyOut.fType = 0.0;
+    return emptyOut;
+  }
   let corner = QUAD[vid];
   let localPx = corner * 6.5;
   var out: FleetOut;
@@ -1526,22 +1573,22 @@ export class WebGpuGalaxyBackend {
       entries: [
         {
           binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
           texture: { sampleType: 'float' },
         },
         {
           binding: 1,
-          visibility: GPUShaderStage.FRAGMENT,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
           texture: { sampleType: 'float' },
         },
         {
           binding: 2,
-          visibility: GPUShaderStage.FRAGMENT,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
           sampler: { type: 'filtering' },
         },
         {
           binding: 3,
-          visibility: GPUShaderStage.FRAGMENT,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
           texture: { sampleType: 'float' },
         },
       ],
@@ -1752,7 +1799,7 @@ export class WebGpuGalaxyBackend {
     // 3. Planet core + Stargate ring pipeline
     const coreMod = device.createShaderModule({ code: PLANET_CORE_WGSL });
     this.planetCorePipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: compositePipelineLayout,
       vertex: {
         module: coreMod,
         entryPoint: 'vs_main',
@@ -1779,7 +1826,7 @@ export class WebGpuGalaxyBackend {
     // 4. Debris fields pipeline
     const debrisMod = device.createShaderModule({ code: DEBRIS_WGSL });
     this.debrisPipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: compositePipelineLayout,
       vertex: {
         module: debrisMod,
         entryPoint: 'vs_main',
@@ -1802,7 +1849,7 @@ export class WebGpuGalaxyBackend {
     // 5. Fleet route lines pipeline (instanced directly from fleetsBuf!)
     const fleetLinesMod = device.createShaderModule({ code: FLEET_LINES_WGSL });
     this.fleetLinesPipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: compositePipelineLayout,
       vertex: {
         module: fleetLinesMod,
         entryPoint: 'vs_main',
@@ -1829,7 +1876,7 @@ export class WebGpuGalaxyBackend {
     // 6. Fleet icons pipeline (instanced directly from fleetsBuf!)
     const fleetIconsMod = device.createShaderModule({ code: FLEET_ICONS_WGSL });
     this.fleetIconsPipeline = device.createRenderPipeline({
-      layout: pipelineLayout,
+      layout: compositePipelineLayout,
       vertex: {
         module: fleetIconsMod,
         entryPoint: 'vs_main',
@@ -2202,29 +2249,34 @@ export class WebGpuGalaxyBackend {
       pass.draw(dynLineVerts);
     }
 
-    // Layer 3: Debris fields
-    if (dBuf && debrisCount > 0) {
-      pass.setPipeline(this.debrisPipeline);
-      pass.setVertexBuffer(0, dBuf);
-      pass.draw(6, debrisCount);
-    }
+    // Bind scanner signal textures at @group(1) for Fog-of-War Empire Lens filtering
+    if (this.fieldTexBindGroup) {
+      pass.setBindGroup(1, this.fieldTexBindGroup);
 
-    // Layer 4: Planet cores & Stargate rings
-    if (pBuf && planetCount > 0) {
-      pass.setPipeline(this.planetCorePipeline);
-      pass.setVertexBuffer(0, pBuf);
-      pass.draw(6, planetCount);
-    }
+      // Layer 3: Debris fields
+      if (dBuf && debrisCount > 0) {
+        pass.setPipeline(this.debrisPipeline);
+        pass.setVertexBuffer(0, dBuf);
+        pass.draw(6, debrisCount);
+      }
 
-    // Layer 5 & 6: Fleet route lines & fleet icons
-    if (fBuf && fleetCount > 0) {
-      pass.setPipeline(this.fleetLinesPipeline);
-      pass.setVertexBuffer(0, fBuf);
-      pass.draw(2, fleetCount);
+      // Layer 4: Planet cores & Stargate rings
+      if (pBuf && planetCount > 0) {
+        pass.setPipeline(this.planetCorePipeline);
+        pass.setVertexBuffer(0, pBuf);
+        pass.draw(6, planetCount);
+      }
 
-      pass.setPipeline(this.fleetIconsPipeline);
-      pass.setVertexBuffer(0, fBuf);
-      pass.draw(6, fleetCount);
+      // Layer 5 & 6: Fleet route lines & fleet icons
+      if (fBuf && fleetCount > 0) {
+        pass.setPipeline(this.fleetLinesPipeline);
+        pass.setVertexBuffer(0, fBuf);
+        pass.draw(2, fleetCount);
+
+        pass.setPipeline(this.fleetIconsPipeline);
+        pass.setVertexBuffer(0, fBuf);
+        pass.draw(6, fleetCount);
+      }
     }
 
     pass.end();
