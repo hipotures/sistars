@@ -262,6 +262,7 @@ export class UiController {
     bodyIdx: 0,
     moonIdx: null,
   };
+  private lastSystemStripKey = '';
   private modalReqSeq = 0;
 
   // 3D Spaceship preview (Fleet Inspector) & Fleet View modal state
@@ -513,6 +514,9 @@ export class UiController {
     this.syncReportRowHighlight();
     if (!sel) {
       getEl('planetInspector').style.display = 'none';
+      getEl('planetInspector').classList.remove('system-drawer');
+      getEl('inspSystemWrap').style.display = 'none';
+      this.lastSystemStripKey = '';
       getEl('inspGlobeWrap').style.display = 'none';
       getEl('inspShipWrap').style.display = 'none';
       getEl('inspDebrisInboundWrap').style.display = 'none';
@@ -1002,6 +1006,16 @@ export class UiController {
     getEl('btnOpenSystemView').addEventListener('click', () => {
       if (this.selection?.kind === 'planet') {
         void this.openSystemView(this.selection.index);
+      }
+    });
+    getEl('btnOpenSystemViewDrawer').addEventListener('click', () => {
+      if (this.selection?.kind === 'planet') {
+        void this.openSystemView(this.selection.index);
+      }
+    });
+    getEl('btnOpenOrreryDrawer').addEventListener('click', () => {
+      if (this.selection?.kind === 'planet') {
+        void this.openSystemView(this.selection.index, undefined, undefined, 'orrery');
       }
     });
     getEl('btnCloseSystemModal').addEventListener('click', () => this.closeSystemView());
@@ -1743,7 +1757,12 @@ export class UiController {
     v.style.color = color;
   }
 
-  public async openSystemView(planetIdx: number, highlightFleetId?: number): Promise<void> {
+  public async openSystemView(
+    planetIdx: number,
+    highlightFleetId?: number,
+    initialItem?: 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null },
+    initialTab: 'bodies' | 'orrery' = 'bodies',
+  ): Promise<void> {
     const seq = ++this.modalReqSeq;
     const [sys, pl, orbitFleets] = await Promise.all([
       this.callbacks.getStarSystem(planetIdx),
@@ -1904,8 +1923,8 @@ export class UiController {
       strip.appendChild(card);
     });
 
-    this.setSystemModalTab('bodies');
-    this.selectModalItem({ bodyIdx: sys.primaryIndex, moonIdx: null });
+    this.setSystemModalTab(initialTab);
+    this.selectModalItem(initialItem ?? { bodyIdx: sys.primaryIndex, moonIdx: null });
   }
 
   private setSysPreviewExpanded(expanded: boolean): void {
@@ -2430,12 +2449,16 @@ export class UiController {
     const sel = this.selection;
     const reqSeq = ++this.inspectorReqSeq;
     const insp = getEl('planetInspector');
+    const inspGrid = insp.querySelector<HTMLElement>('.insp-grid');
+    const sysWrap = getEl('inspSystemWrap');
     const minWrap = getEl('inspMineralsWrap');
     const debrisInboundWrap = getEl('inspDebrisInboundWrap');
     const debrisHistWrap = getEl('inspDebrisHistoryWrap');
     const planetFleetsWrap = getEl('inspPlanetFleetsWrap');
     if (!sel || this.activeModalFleetId !== null) {
       insp.style.display = 'none';
+      insp.classList.remove('system-drawer');
+      sysWrap.style.display = 'none';
       getEl('inspGlobeWrap').style.display = 'none';
       getEl('inspShipWrap').style.display = 'none';
       debrisInboundWrap.style.display = 'none';
@@ -2451,6 +2474,9 @@ export class UiController {
       debrisHistWrap.style.display = 'none';
     }
     if (sel.kind !== 'planet') {
+      insp.classList.remove('system-drawer');
+      sysWrap.style.display = 'none';
+      if (inspGrid) inspGrid.style.display = 'grid';
       planetFleetsWrap.style.display = 'none';
     }
 
@@ -2459,6 +2485,8 @@ export class UiController {
       this.inspShipRenderer.stop();
       if (sel.index < 0 || sel.index >= hud.planetCount) {
         insp.style.display = 'none';
+        insp.classList.remove('system-drawer');
+        sysWrap.style.display = 'none';
         getEl('inspGlobeWrap').style.display = 'none';
         this.inspGlobeRenderer.stop();
         return;
@@ -2471,63 +2499,145 @@ export class UiController {
       if (reqSeq !== this.inspectorReqSeq || !this.selection) return;
       if (!pl) {
         insp.style.display = 'none';
+        insp.classList.remove('system-drawer');
+        sysWrap.style.display = 'none';
         getEl('inspGlobeWrap').style.display = 'none';
         this.inspGlobeRenderer.stop();
         return;
       }
+
+      // Full-height Left Star System Drawer: scrollable list of star(s) + all orbiting bodies
+      // (no mineral bars / factories clutter; none pre-selected; color-coded habitability)
       insp.style.display = 'flex';
-      minWrap.style.display = 'flex';
+      insp.classList.add('system-drawer');
+      sysWrap.style.display = 'flex';
+      getEl('inspGlobeWrap').style.display = 'none';
+      this.inspGlobeRenderer.stop();
+      if (inspGrid) inspGrid.style.display = 'none';
+      minWrap.style.display = 'none';
+
+      const emp = pl.owner > 0 ? hud.empires[pl.owner - 1] : null;
+      insp.style.borderLeftColor = emp ? emp.color : 'var(--accent)';
+      getEl('inspTitle').textContent = `System #${pl.id}`;
+
+      const infraTags: string[] = [];
+      if ((pl.starbaseTier ?? 0) > 0) infraTags.push(`🛡 ${pl.starbaseName ?? 'Starbase'}`);
+      if (pl.hasGate) infraTags.push('🌀 Gate');
+      if (pl.hasEcmJammer) infraTags.push('📡 ECM');
+      if (orbitFleets.length > 0) infraTags.push(`🛰 ${orbitFleets.length}`);
+      const ownerEl = getEl('inspSysOwner');
+      ownerEl.style.color = emp ? emp.color : 'var(--muted)';
+      const ownerLabel = emp ? `${emp.name} (${shortPrt(emp.prt)})` : 'Uninhabited';
+      ownerEl.textContent = infraTags.length > 0 ? `${ownerLabel} · ${infraTags.join(' ')}` : ownerLabel;
+
       if (sys) {
-        const primary = sys.bodies[sys.primaryIndex];
-        getEl('inspGlobeWrap').style.display = 'block';
         const compTag = sys.companionStar ? ` + ${sys.companionStar.spectralClass}` : '';
-        getEl('inspStarBadge').textContent =
+        const starSummary =
           sys.star.starKind === 'BlackHole'
-            ? `BH • ${sys.star.massSolar.toFixed(1)} M☉`
-            : `${sys.star.spectralClass}${compTag} • ${Math.round(sys.star.tempK)}K`;
-        getEl('inspBodyTypeBadge').textContent = primary ? `${primary.bodyType} • ${Math.round(primary.tempK)}K` : '';
-        const ls = primary?.liveState;
-        const badges: string[] = [];
-        if (ls?.hasStargate) badges.push('<span class="insp-badge" title="Active Stargate">🌀</span>');
-        if (ls?.hasJammer) badges.push('<span class="insp-badge" title="Active ECM Jammer">📡</span>');
-        if (ls?.hasStarbase) badges.push('<span class="insp-badge" title="Orbital Starbase">🛡</span>');
-        getEl('inspOrbitBadges').innerHTML = badges.join('');
-        if (primary) {
-          this.inspGlobeRenderer.setTarget(
-            { kind: 'body', body: primary, star: sys.star, companionStar: sys.companionStar },
-            true,
-          );
+            ? `Black Hole • ${sys.star.massSolar.toFixed(1)} M☉`
+            : `${sys.star.spectralClass}${compTag} • ${Math.round(sys.star.tempK)} K`;
+        const totalObj = sys.bodies.length + 1 + (sys.companionStar ? 1 : 0);
+        getEl('inspSysMeta').textContent = `${starSummary} • ${totalObj} objects`;
+
+        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${Math.round(pl.hab * 100)}`;
+        if (stripKey !== this.lastSystemStripKey) {
+          this.lastSystemStripKey = stripKey;
+          const strip = getEl('inspSystemStrip');
+          strip.innerHTML = '';
+          const planetIdx = sel.index;
+
+          // 1. Primary Star
+          const starLabel =
+            sys.star.starKind === 'BlackHole'
+              ? 'Black Hole'
+              : sys.star.starKind === 'Pulsar'
+                ? `${sys.star.spectralClass} Pulsar`
+                : sys.star.starKind === 'WhiteDwarf'
+                  ? `${sys.star.spectralClass} White Dwarf`
+                  : sys.star.starKind === 'BrownDwarf'
+                    ? `${sys.star.spectralClass} Brown Dwarf`
+                    : `${sys.star.spectralClass} Star`;
+          const starCard = document.createElement('div');
+          starCard.className = 'insp-sys-card hab-star';
+          starCard.innerHTML = `
+            <canvas class="sys-body-thumb" width="80" height="80"></canvas>
+            <div class="sys-body-meta">
+              <div class="sys-body-name">${starLabel}</div>
+              <div class="sys-body-sub">${sys.star.starKind === 'BlackHole' ? `${sys.star.massSolar.toFixed(1)} M☉` : `${Math.round(sys.star.tempK)} K · ${sys.star.massSolar.toFixed(2)} M☉`}</div>
+            </div>
+          `;
+          const sc = starCard.querySelector<HTMLCanvasElement>('canvas');
+          if (sc) renderProceduralThumbnailTo2d(sc, { kind: 'star', star: sys.star });
+          starCard.addEventListener('click', () => void this.openSystemView(planetIdx, undefined, 'star', 'bodies'));
+          strip.appendChild(starCard);
+
+          // 1b. Optional Companion Star
+          if (sys.companionStar) {
+            const st2 = sys.companionStar;
+            const st2Card = document.createElement('div');
+            st2Card.className = 'insp-sys-card hab-star';
+            st2Card.innerHTML = `
+              <canvas class="sys-body-thumb" width="80" height="80"></canvas>
+              <div class="sys-body-meta">
+                <div class="sys-body-name">${st2.spectralClass} Companion</div>
+                <div class="sys-body-sub">${Math.round(st2.tempK)} K · ${st2.massSolar.toFixed(2)} M☉</div>
+              </div>
+            `;
+            const sc2 = st2Card.querySelector<HTMLCanvasElement>('canvas');
+            if (sc2) renderProceduralThumbnailTo2d(sc2, { kind: 'star', star: st2 });
+            st2Card.addEventListener('click', () => void this.openSystemView(planetIdx, undefined, 'star2', 'bodies'));
+            strip.appendChild(st2Card);
+          }
+
+          // 2. All Orbiting Bodies (color-coded by habitability class, none selected by default)
+          sys.bodies.forEach((body, idx) => {
+            const isPrimary = idx === sys.primaryIndex;
+            let habClass = 'hab-none';
+            if (body.bodyType === 'Terrestrial' || body.bodyType === 'Oceanic') {
+              habClass = isPrimary && pl.hab < 0.45 ? 'hab-terra' : 'hab-ready';
+            } else if (
+              body.bodyType === 'Desert' ||
+              body.bodyType === 'Ice' ||
+              body.bodyType === 'Volcanic' ||
+              body.bodyType === 'Rock' ||
+              body.bodyType === 'Dwarf'
+            ) {
+              habClass = isPrimary && pl.hab >= 0.55 ? 'hab-ready' : 'hab-terra';
+            }
+            const card = document.createElement('div');
+            card.className = `insp-sys-card ${habClass}`;
+            const ls = body.liveState;
+            const icons =
+              (ls?.hasStargate ? ' 🌀' : '') +
+              (ls?.hasJammer ? ' 📡' : '') +
+              (ls?.hasStarbase ? ' 🛡' : '');
+            const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
+            const shortName = body.name.replace(/^System #\d+\s*/, '');
+            card.innerHTML = `
+              <canvas class="sys-body-thumb" width="80" height="80"></canvas>
+              <div class="sys-body-meta">
+                <div class="sys-body-name" title="${body.name}">${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${body.bodyType}</span></div>
+                <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${moonTag}${icons}</div>
+              </div>
+            `;
+            const bc = card.querySelector<HTMLCanvasElement>('canvas');
+            if (bc) {
+              renderProceduralThumbnailTo2d(bc, {
+                kind: 'body',
+                body,
+                star: sys.star,
+                companionStar: sys.companionStar,
+              });
+            }
+            card.addEventListener('click', () =>
+              void this.openSystemView(planetIdx, undefined, { bodyIdx: idx, moonIdx: null }, 'bodies'),
+            );
+            strip.appendChild(card);
+          });
         }
       } else {
-        getEl('inspGlobeWrap').style.display = 'none';
-        this.inspGlobeRenderer.stop();
+        getEl('inspSysMeta').textContent = 'System data unavailable';
       }
-      const emp = pl.owner > 0 ? hud.empires[pl.owner - 1] : null;
-      insp.style.borderLeftColor = emp ? emp.color : '#64748b';
-      getEl('inspTitle').textContent = `System #${pl.id}`;
-      this.setInspCell(0, 'Owner', emp ? `${emp.name} (${shortPrt(emp.prt)})` : 'Uninhabited', emp ? emp.color : '#94a3b8');
-      this.setInspCell(1, 'Habitability', `${Math.round(pl.hab * 100)}%`);
-      this.setInspCell(2, 'Population', `${Math.round(pl.pop)}k / ${Math.round(pl.maxPop)}k`);
-      this.setInspCell(3, 'Production', `${Math.round(pl.res)} Res/yr`, 'var(--accent)');
-      this.setInspCell(4, 'Factories / Mines', `${Math.round(pl.factories)} fac / ${Math.round(pl.mines)} mine`);
-      const gateTxt = pl.hasGate ? '🌀 Gate' : 'No Gate';
-      const sbTxt =
-        (pl.starbaseTier ?? 0) > 0
-          ? ` · 🛡 ${pl.starbaseName} (${Math.round(((pl.starbaseHp ?? 0) / Math.max(1, pl.starbaseMaxHp ?? 1)) * 100)}%)`
-          : '';
-      const orbTxt = (pl.orbitingFleets ?? 0) > 0 ? ` · 🛰 ${pl.orbitingFleets}` : '';
-      const ecmTxt = pl.hasEcmJammer && emp
-        ? ` · 📡 ECM ${Math.round(emp.loadout.ecmJammerStrength * 100)}% (${Math.round(emp.loadout.ecmJammerRange)}ly)`
-        : '';
-      this.setInspCell(5, 'Defense / Garrison', `${Math.round(pl.defense)}${sbTxt}${orbTxt} | ${gateTxt}${ecmTxt}`);
-
-      const maxC = this.lastConfig.crustRichness * 1.6;
-      getEl('barIron').style.width = `${Math.min(100, (pl.ironCrust / maxC) * 100)}%`;
-      getEl('valIron').textContent = `${Math.round(pl.ironSurf)} (${Math.round(pl.ironCrust)})`;
-      getEl('barBora').style.width = `${Math.min(100, (pl.boraCrust / maxC) * 100)}%`;
-      getEl('valBora').textContent = `${Math.round(pl.boraSurf)} (${Math.round(pl.boraCrust)})`;
-      getEl('barGerm').style.width = `${Math.min(100, (pl.germCrust / maxC) * 100)}%`;
-      getEl('valGerm').textContent = `${Math.round(pl.germSurf)} (${Math.round(pl.germCrust)})`;
 
       if (orbitFleets.length > 0) {
         planetFleetsWrap.style.display = 'flex';

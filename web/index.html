@@ -401,6 +401,22 @@
       <button class="insp-close" id="btnCloseInspector">✕</button>
     </div>
   </div>
+  <div id="inspSystemWrap" class="insp-system-wrap" style="display:none;">
+    <div class="insp-sys-summary">
+      <div class="insp-sys-meta" id="inspSysMeta">G2V • 5780 K • 6 bodies</div>
+      <div class="insp-sys-owner" id="inspSysOwner">Uninhabited</div>
+    </div>
+    <div class="insp-sys-actions">
+      <button class="hud-btn active" id="btnOpenSystemViewDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🌌 System View</button>
+      <button class="hud-btn" id="btnOpenOrreryDrawer" type="button" style="flex:1;padding:5px 8px;font-size:0.70rem;">🪐 3D Orrery</button>
+    </div>
+    <div id="inspSystemStrip" class="insp-system-strip"></div>
+    <div class="insp-hab-legend">
+      <span><i class="hab-dot ready"></i>Habitable</span>
+      <span><i class="hab-dot terra"></i>Terraform</span>
+      <span><i class="hab-dot none"></i>Barren/Gas</span>
+    </div>
+  </div>
   <div id="inspGlobeWrap" class="insp-globe-wrap" style="display:none;">
     <canvas id="inspPlanetCanvas" class="insp-planet-canvas"></canvas>
     <div class="insp-globe-top">
