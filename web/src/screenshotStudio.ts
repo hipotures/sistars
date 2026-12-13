@@ -57,7 +57,7 @@ export interface ScreenshotStudioDriver {
 }
 
 export interface ShotRunHelpers {
-  captureFullTabOrMap: () => Promise<Blob | null>;
+  captureFullTabOrMap: (cropSelector?: string) => Promise<Blob | null>;
 }
 
 export interface ScreenshotShotDef {
@@ -143,15 +143,41 @@ class TabCaptureSession {
     }
   }
 
-  public async grabPng(): Promise<Blob | null> {
+  public async grabPng(cropSelector?: string): Promise<Blob | null> {
     if (!this.video || this.video.videoWidth === 0 || this.video.videoHeight === 0) return null;
     await nextFrame();
     await nextFrame();
-    const srcW = this.video.videoWidth;
-    const srcH = this.video.videoHeight;
-    const scale = srcW > 1920 ? 1920 / srcW : 1;
-    const w = Math.max(1, Math.round(srcW * scale));
-    const h = Math.max(1, Math.round(srcH * scale));
+    const vidW = this.video.videoWidth;
+    const vidH = this.video.videoHeight;
+
+    let sx = 0;
+    let sy = 0;
+    let sw = vidW;
+    let sh = vidH;
+
+    if (cropSelector) {
+      const el = document.querySelector<HTMLElement>(cropSelector);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 40 && rect.height > 40 && window.innerWidth > 0 && window.innerHeight > 0) {
+          const rx = vidW / window.innerWidth;
+          const ry = vidH / window.innerHeight;
+          const pad = 16;
+          sx = Math.max(0, Math.round((rect.left - pad) * rx));
+          sy = Math.max(0, Math.round((rect.top - pad) * ry));
+          const ex = Math.min(vidW, Math.round((rect.right + pad) * rx));
+          const ey = Math.min(vidH, Math.round((rect.bottom + pad) * ry));
+          if (ex - sx > 60 && ey - sy > 60) {
+            sw = ex - sx;
+            sh = ey - sy;
+          }
+        }
+      }
+    }
+
+    const scale = sw > 1920 ? 1920 / sw : 1;
+    const w = Math.max(1, Math.round(sw * scale));
+    const h = Math.max(1, Math.round(sh * scale));
     const off = document.createElement('canvas');
     off.width = w;
     off.height = h;
@@ -159,7 +185,7 @@ class TabCaptureSession {
     if (!ctx) return null;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.video, 0, 0, w, h);
+    ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, w, h);
     return new Promise((resolve) => off.toBlob((blob) => resolve(blob), 'image/png'));
   }
 
@@ -376,12 +402,12 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     id: 'shot-11-ship-3d-solid',
     filename: 'shot-11-ship-3d-solid.png',
     label: '11 · 3D Spaceship (Solid & Shields)',
-    desc: 'Close-up 3D combat hull with engine glow and translucent shield FX',
+    desc: 'Late-game 3D combat hull with engine glow, energy shield dome & EW jammer FX',
     run: async (driver) => {
       driver.closeSystemView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
-      await driver.stepTicks(1800);
+      await driver.stepTicks(4200);
       const fleetId = await driver.findBestCombatFleetId();
       if (fleetId === null) return null;
       await driver.openFleetForShot(fleetId, 'solid');
@@ -402,7 +428,7 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
       driver.closeSystemView();
       driver.clearSelection();
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
-      await driver.stepTicks(1800);
+      await driver.stepTicks(4200);
       const fleetId = await driver.findBestCombatFleetId();
       if (fleetId === null) return null;
       await driver.openFleetForShot(fleetId, 'blueprint');
@@ -418,17 +444,17 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     id: 'shot-13-system-modal-3d',
     filename: 'shot-13-system-modal-3d.png',
     label: '13 · System View & 3D Planet Modal',
-    desc: 'Full System View modal showing procedural 3D world, moons, orbital bodies & stats',
+    desc: 'Cropped System View modal showing procedural 3D world, moons, orbital bodies & stats',
     needsTabCapture: true,
     run: async (driver, helpers) => {
       driver.closeFleetView();
       driver.clearSelection();
-      driver.setTheme('tactical');
+      driver.setTheme('atlas');
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
       await driver.stepTicks(220);
       await driver.openPlanetGlobeForSystem(0);
       await sleep(420);
-      const blob = await helpers.captureFullTabOrMap();
+      const blob = await helpers.captureFullTabOrMap('#systemModal .sys-modal-card');
       driver.closeSystemView();
       return blob;
     },
@@ -437,19 +463,19 @@ export const SCREENSHOT_SHOTS: readonly ScreenshotShotDef[] = [
     id: 'shot-14-fleet-modal-3d',
     filename: 'shot-14-fleet-modal-3d.png',
     label: '14 · Fleet Inspector & Tech Loadout',
-    desc: 'Full 3D Fleet View modal with combat hull, mission telemetry & empire tech loadout',
+    desc: 'Cropped 3D Fleet View modal with late-game shield dome, telemetry & empire tech loadout',
     needsTabCapture: true,
     run: async (driver, helpers) => {
       driver.closeSystemView();
       driver.clearSelection();
-      driver.setTheme('tactical');
+      driver.setTheme('atlas');
       await driver.prepareLocalGalaxy('medium', 'spiral', 3307);
-      await driver.stepTicks(1800);
+      await driver.stepTicks(4200);
       const fleetId = await driver.findBestCombatFleetId();
       if (fleetId === null) return null;
       await driver.openFleetForShot(fleetId, 'solid');
       await sleep(480);
-      const blob = await helpers.captureFullTabOrMap();
+      const blob = await helpers.captureFullTabOrMap('#fleetModal .sys-modal-card');
       driver.closeFleetView();
       return blob;
     },
@@ -666,13 +692,13 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     driver.closeAllDrawers();
 
     const helpers: ShotRunHelpers = {
-      captureFullTabOrMap: async () => {
+      captureFullTabOrMap: async (cropSelector?: string) => {
         if (tabCaptureActive) {
           // Briefly hide our progress toast so it never appears inside full-tab UI PNGs
           setHudVisible(false);
           await nextFrame();
           await sleep(180);
-          const blob = await tabSession.grabPng();
+          const blob = await tabSession.grabPng(cropSelector);
           setHudVisible(true);
           if (blob) return blob;
         }
