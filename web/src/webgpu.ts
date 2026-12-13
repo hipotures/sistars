@@ -10,6 +10,23 @@ export interface CameraUniformData {
   denseFactor: number;
   invCrustNorm: number;
   planetCount: number;
+  worldW: number;
+  worldH: number;
+  timeSec: number;
+  galaxyShape: number; // 0=spiral, 1=random, 2=ring, 3=clusters, 4=elliptical, 5=irregular
+  panX: number;
+  panY: number;
+  galaxySeed: number;
+}
+
+export interface BgStarSpec {
+  x: number;
+  y: number;
+  r: number;
+  a: number;
+  depth: number;
+  temp: number;
+  phase: number;
 }
 
 class DynamicGpuBuffer {
@@ -80,9 +97,13 @@ struct CameraUniforms {
   denseFactor: f32,
   invCrustNorm: f32,
   planetCount: f32,
-  _pad0: f32,
-  _pad1: f32,
-  _pad2: f32,
+  worldW: f32,
+  worldH: f32,
+  timeSec: f32,
+  galaxyShape: f32,
+  panX: f32,
+  panY: f32,
+  galaxySeed: f32,
 };
 
 struct EmpirePalette {
@@ -130,31 +151,341 @@ fn empireColor(idx: f32) -> vec3<f32> {
 }
 `;
 
-const BG_STARS_WGSL =
+const GALAXY_DENSITY_WGSL =
   COMMON_WGSL +
   /* wgsl */ `
-struct BgOut {
+struct DensityOut {
   @builtin(position) pos: vec4<f32>,
-  @location(0) alpha: f32,
+  @location(0) uv: vec2<f32>,
+  @location(1) weight: f32,
 };
 
 @vertex
 fn vs_main(
   @builtin(vertex_index) vid: u32,
-  @location(0) star: vec4<f32>, // [normX, normY, radiusPx, alpha]
-) -> BgOut {
+  @location(0) worldPos: vec2<f32>,
+) -> DensityOut {
   let corner = QUAD[vid];
-  let center = vec2<f32>(star.x * cam.viewportW, star.y * cam.viewportH);
-  let p = center + corner * (star.z * 0.5);
+  let invW = 1.0 / max(1.0, cam.worldW);
+  let invH = 1.0 / max(1.0, cam.worldH);
+  // Map [0..1] world coordinates into [0.12..0.88] so texture borders stay strictly 0.0
+  let norm = vec2<f32>(worldPos.x * invW, worldPos.y * invH) * 0.76 + vec2<f32>(0.12);
+  let splatRad = vec2<f32>(0.095, 0.095 * (cam.worldW / max(1.0, cam.worldH)));
+  let p = norm + corner * splatRad;
+  let clip = vec2<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0);
+  let sampleCount = min(cam.planetCount, 16384.0);
+  var out: DensityOut;
+  out.pos = vec4<f32>(clip, 0.0, 1.0);
+  out.uv = corner;
+  out.weight = 14.0 / max(45.0, sampleCount);
+  return out;
+}
+
+@fragment
+fn fs_main(in: DensityOut) -> @location(0) vec4<f32> {
+  let d2 = dot(in.uv, in.uv);
+  if (d2 >= 1.0) {
+    discard;
+  }
+  let tight = exp(-d2 * 9.5) * (1.0 - d2);
+  let broad = exp(-d2 * 2.8) * (1.0 - d2);
+  return vec4<f32>(tight * in.weight, broad * in.weight, 0.0, 0.0);
+}
+`;
+
+const COSMIC_BG_WGSL =
+  COMMON_WGSL +
+  /* wgsl */ `
+@group(1) @binding(0) var densityTex: texture_2d<f32>;
+@group(1) @binding(1) var densitySampler: sampler;
+
+struct CosmicOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) vid: u32) -> CosmicOut {
+  var p = vec2<f32>(-1.0, -1.0);
+  if (vid == 1u) {
+    p = vec2<f32>(3.0, -1.0);
+  } else if (vid == 2u) {
+    p = vec2<f32>(-1.0, 3.0);
+  }
+  var out: CosmicOut;
+  out.pos = vec4<f32>(p, 0.0, 1.0);
+  out.uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return out;
+}
+
+// Smooth C2-continuous 2D Simplex Noise (triangular lattice: zero axis-aligned seams)
+fn mod289_3(x: vec3<f32>) -> vec3<f32> {
+  return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn mod289_2(x: vec2<f32>) -> vec2<f32> {
+  return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn permute3(x: vec3<f32>) -> vec3<f32> {
+  return mod289_3(((x * 34.0) + vec3<f32>(1.0)) * x);
+}
+
+fn snoise2(v: vec2<f32>) -> f32 {
+  let C = vec4<f32>(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  var i = floor(v + vec2<f32>(dot(v, C.yy)));
+  let x0 = v - i + vec2<f32>(dot(i, C.xx));
+  let i1 = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), x0.x > x0.y);
+  var x12 = x0.xyxy + C.xxzz;
+  x12 = vec4<f32>(x12.xy - i1, x12.zw);
+  i = mod289_2(i);
+  let p = permute3(
+    permute3(vec3<f32>(i.y) + vec3<f32>(0.0, i1.y, 1.0))
+      + vec3<f32>(i.x) + vec3<f32>(0.0, i1.x, 1.0),
+  );
+  var m = max(vec3<f32>(0.5) - vec3<f32>(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), vec3<f32>(0.0));
+  m = m * m;
+  m = m * m;
+  let x = 2.0 * fract(p * C.www) - vec3<f32>(1.0);
+  let h = abs(x) - vec3<f32>(0.5);
+  let ox = floor(x + vec3<f32>(0.5));
+  let a0 = x - ox;
+  m = m * (vec3<f32>(1.79284291400159) - 0.85373472095314 * (a0 * a0 + h * h));
+  let g = vec3<f32>(
+    a0.x * x0.x + h.x * x0.y,
+    a0.y * x12.x + h.y * x12.y,
+    a0.z * x12.z + h.z * x12.w,
+  );
+  return 0.5 + 0.5 * clamp(130.0 * dot(m, g), -1.0, 1.0);
+}
+
+fn fbm5(p0: vec2<f32>) -> f32 {
+  var p = p0;
+  var v = 0.0;
+  var a = 0.5;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i: u32 = 0u; i < 5u; i = i + 1u) {
+    v = v + a * snoise2(p);
+    p = rot * p * 2.02 + vec2<f32>(7.3, -5.1);
+    a = a * 0.5;
+  }
+  return v;
+}
+
+@fragment
+fn fs_main(in: CosmicOut) -> @location(0) vec4<f32> {
+  // Convert DPR-independent CSS pixel coordinate to normalized world-space UV
+  let screenPx = in.uv * vec2<f32>(cam.viewportW, cam.viewportH);
+  let worldPos = (screenPx - vec2<f32>(cam.offX, cam.offY)) / max(1e-5, cam.scale);
+  let invWorld = vec2<f32>(1.0 / max(1.0, cam.worldW), 1.0 / max(1.0, cam.worldH));
+  let worldUv = worldPos * invWorld;
+  let aspect = cam.worldW / max(1.0, cam.worldH);
+
+  // Small bounded seed offset for organic procedural filaments
+  let seedOff = vec2<f32>(cam.galaxySeed * 0.17, cam.galaxySeed * -0.13);
+  let pIso = (worldUv - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0);
+
+  // Domain-warped 2D Simplex FBM for silky cosmic gas and dust lanes
+  let q = vec2<f32>(
+    fbm5(pIso * 2.4 + seedOff),
+    fbm5(pIso * 2.4 + seedOff + vec2<f32>(5.2, 1.3)),
+  );
+  let warpUv = worldUv + (q - vec2<f32>(0.5)) * 0.045;
+  let fbmMain = fbm5(pIso * 3.8 + q * 1.6 + seedOff * 0.5);
+  let fbmFine = fbm5(pIso * 8.5 - q * 1.2 - seedOff * 0.35);
+
+  // Sample zero-padded density texture (world [0..1] mapped to [0.12..0.88])
+  let texUv = warpUv * 0.76 + vec2<f32>(0.12);
+  let inTex = step(0.0, texUv.x) * step(texUv.x, 1.0) * step(0.0, texUv.y) * step(texUv.y, 1.0);
+  let dens = textureSampleLevel(densityTex, densitySampler, clamp(texUv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * inTex;
+
+  // Smooth exponential saturation (zero hard clipping even on 100k-star galaxies)
+  let tightArm = 1.0 - exp(-dens.r * 1.45);
+  let broadHalo = 1.0 - exp(-dens.g * 1.05);
+
+  // Soft radial distance from galactic center
+  let rCenter = length(pIso * vec2<f32>(1.15, 1.25));
+  let coreBulge = exp(-rCenter * rCenter * 8.5);
+  let outerFade = exp(-rCenter * rCenter * 1.55);
+
+  // Base deep-space cosmos (dark navy-obsidian with ultra-subtle cosmic web)
+  let baseVoid = vec3<f32>(0.015, 0.023, 0.044);
+  let cosmicWeb = vec3<f32>(0.022, 0.038, 0.074) * smoothstep(0.28, 0.86, fbmMain) * (0.24 + 0.42 * outerFade);
+
+  // Shape-tailored Hubble-style nebula palettes (low-luminance so scanner fields pop cleanly)
+  let shape = u32(round(cam.galaxyShape));
+  var armColA = vec3<f32>(0.09, 0.19, 0.36);  // cool sapphire-silver outer disk starlight
+  var armColB = vec3<f32>(0.24, 0.14, 0.30);  // dusty violet-rose arm wisps
+  var coreCol = vec3<f32>(0.48, 0.38, 0.25);  // luminous warm ivory-amber galactic bulge
+  var h2Col = vec3<f32>(0.82, 0.24, 0.42);    // iconic Hubble crimson-pink H-II star nurseries
+  var coreWeight = 0.48;
+  var h2Weight = 0.28;
+
+  if (shape == 2u) {
+    armColA = vec3<f32>(0.06, 0.23, 0.35);
+    armColB = vec3<f32>(0.22, 0.12, 0.36);
+    coreCol = vec3<f32>(0.08, 0.12, 0.24);
+    h2Col = vec3<f32>(0.76, 0.22, 0.48);
+    coreWeight = 0.08;
+    h2Weight = 0.20;
+  } else if (shape == 3u) {
+    armColA = vec3<f32>(0.07, 0.22, 0.36);
+    armColB = vec3<f32>(0.28, 0.13, 0.25);
+    coreCol = vec3<f32>(0.18, 0.15, 0.26);
+    h2Col = vec3<f32>(0.80, 0.26, 0.40);
+    coreWeight = 0.12;
+    h2Weight = 0.24;
+  } else if (shape == 4u) {
+    armColA = vec3<f32>(0.14, 0.17, 0.28);
+    armColB = vec3<f32>(0.30, 0.20, 0.18);
+    coreCol = vec3<f32>(0.46, 0.34, 0.22);
+    coreWeight = 0.58;
+    h2Weight = 0.06;
+  } else if (shape == 5u) {
+    // Irregular starburst galaxy (LMC / NGC 4449): vivid young sapphire-cyan clouds & strong H-II knots
+    armColA = vec3<f32>(0.08, 0.24, 0.44);
+    armColB = vec3<f32>(0.28, 0.14, 0.38);
+    coreCol = vec3<f32>(0.16, 0.20, 0.34);
+    h2Col = vec3<f32>(0.88, 0.24, 0.46);
+    coreWeight = 0.06;
+    h2Weight = 0.42;
+  } else if (shape == 1u) {
+    armColA = vec3<f32>(0.07, 0.17, 0.30);
+    armColB = vec3<f32>(0.18, 0.11, 0.28);
+    coreCol = vec3<f32>(0.14, 0.16, 0.26);
+    coreWeight = 0.10;
+    h2Weight = 0.12;
+  }
+
+  let colorMix = smoothstep(0.28, 0.74, q.x * 0.65 + fbmFine * 0.35);
+  let armHue = mix(armColA, armColB, colorMix);
+
+  // Luminous gas clouds hugging the real stellar density + localized crimson H-II star-forming knots
+  let wispMask = smoothstep(0.18, 0.86, fbmMain * 0.72 + fbmFine * 0.28);
+  let h2Field = snoise2(pIso * 16.5 + q * 2.2 + seedOff * 0.8);
+  let h2Detail = snoise2(pIso * 34.0 - q * 1.5);
+  let h2Knots = smoothstep(0.68, 0.90, h2Field) * smoothstep(0.45, 0.85, h2Detail) * smoothstep(0.18, 0.75, tightArm);
+
+  // For Elliptical galaxies (shape == 4): add a sharp de Vaucouleurs cuspy luminous nucleus
+  var ellipNucleus = vec3<f32>(0.0);
+  if (shape == 4u) {
+    let rSafe = max(0.001, rCenter);
+    let sersicHalo = exp(-pow(rSafe, 0.58) * 3.8);
+    let sharpCore = exp(-rCenter * rCenter * 75.0);
+    ellipNucleus = vec3<f32>(0.42, 0.34, 0.24) * sersicHalo * 0.45
+                 + vec3<f32>(0.95, 0.88, 0.76) * sharpCore * 0.55;
+  }
+
+  let nebulaGlow = armHue * (broadHalo * 0.26 + tightArm * wispMask * 0.36)
+                 + h2Col * h2Knots * h2Weight
+                 + coreCol * coreBulge * coreWeight * (0.68 + 0.32 * fbmMain)
+                 + ellipNucleus;
+
+  // Warm dark-umber absorbing dust lanes carving gentle Hubble-like depth along the arms
+  let dustRidge = 1.0 - abs(fbmFine * 2.0 - 1.0);
+  let dustMask = smoothstep(0.56, 0.92, dustRidge) * smoothstep(0.14, 0.82, broadHalo);
+  var col = baseVoid + cosmicWeb + nebulaGlow;
+  col = mix(col, vec3<f32>(0.032, 0.022, 0.018), dustMask * 0.34);
+
+  // Subtle screen-space vignette so edges feel deep and focused
+  let uvCenter = in.uv - vec2<f32>(0.5);
+  let vig = 1.0 - dot(uvCenter, uvCenter) * 0.35;
+  col = col * vig;
+
+  // Per-pixel PCG triangular dither to eliminate 8-bit banding on dark cosmic gradients
+  let px = vec2<u32>(in.pos.xy);
+  var h = px.x * 1664525u + px.y * 1013904223u + 1013904223u;
+  h = (h ^ (h >> 16u)) * 2246822519u;
+  h = (h ^ (h >> 13u)) * 3266489917u;
+  h = h ^ (h >> 16u);
+  let n1 = f32(h & 0xffffu) / 65535.0;
+  let n2 = f32(h >> 16u) / 65535.0;
+  let tri = (n1 + n2 - 1.0) * (1.25 / 255.0);
+  col = clamp(col + vec3<f32>(tri), vec3<f32>(0.0), vec3<f32>(1.0));
+
+  return vec4<f32>(col, 1.0);
+}
+`;
+
+const BG_STARS_WGSL =
+  COMMON_WGSL +
+  /* wgsl */ `
+struct BgOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) localPx: vec2<f32>,
+  @location(1) radiusPx: f32,
+  @location(2) alpha: f32,
+  @location(3) color: vec3<f32>,
+  @location(4) sparkle: f32,
+};
+
+fn spectralTint(t: f32) -> vec3<f32> {
+  if (t < 0.32) {
+    return mix(vec3<f32>(0.64, 0.80, 1.0), vec3<f32>(0.88, 0.94, 1.0), t / 0.32);
+  } else if (t < 0.68) {
+    return mix(vec3<f32>(0.88, 0.94, 1.0), vec3<f32>(1.0, 0.96, 0.86), (t - 0.32) / 0.36);
+  }
+  return mix(vec3<f32>(1.0, 0.96, 0.86), vec3<f32>(1.0, 0.78, 0.56), (t - 0.68) / 0.32);
+}
+
+@vertex
+fn vs_main(
+  @builtin(vertex_index) vid: u32,
+  @location(0) star0: vec4<f32>, // [normX, normY, radiusPx, alpha]
+  @location(1) star1: vec4<f32>, // [depth, temp, phase, pad]
+) -> BgOut {
+  let depth = star1.x;
+  let vw = max(1.0, cam.viewportW);
+  let vh = max(1.0, cam.viewportH);
+
+  // Seamless parallax pan + gentle zoom depth expansion
+  let zoomDelta = log2(max(0.5, cam.zoom));
+  let zoomScale = 1.0 + zoomDelta * depth * 0.22;
+  let centered = (star0.xy - vec2<f32>(0.5)) * zoomScale + vec2<f32>(0.5);
+  let panShift = vec2<f32>(cam.panX / vw, cam.panY / vh) * depth;
+  let wrapped = fract(centered + panShift + vec2<f32>(100.0));
+
+  let center = wrapped * vec2<f32>(vw, vh);
+  let rad = star0.z * (0.9 + 0.14 * clamp(zoomDelta, -0.5, 2.5) * depth);
+  let hasSparkle = select(0.0, 1.0, depth > 0.22 && star0.z > 1.75);
+  let quadHalf = max(2.2, rad * select(2.1, 3.6, hasSparkle > 0.5));
+  let corner = QUAD[vid];
+  let localPx = corner * quadHalf;
+
+  let twinkle = 0.82 + 0.18 * sin(cam.timeSec * (1.1 + depth * 2.6) + star1.z);
+
   var out: BgOut;
-  out.pos = screenToClip(p);
-  out.alpha = star.w;
+  out.pos = screenToClip(center + localPx);
+  out.localPx = localPx;
+  out.radiusPx = rad;
+  out.alpha = star0.w * twinkle;
+  out.color = spectralTint(star1.y);
+  out.sparkle = hasSparkle;
   return out;
 }
 
 @fragment
 fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
-  return vec4<f32>(0.706, 0.824, 1.0, in.alpha);
+  let d = length(in.localPx);
+  let r = max(0.45, in.radiusPx);
+  let core = exp(-(d * d) / (r * r * 0.65));
+  let halo = exp(-d / (r * 1.15)) * 0.32;
+  var intensity = core + halo;
+
+  if (in.sparkle > 0.5) {
+    let ax = abs(in.localPx.x);
+    let ay = abs(in.localPx.y);
+    let spikeH = exp(-ay * 2.4) * exp(-ax / (r * 2.3));
+    let spikeV = exp(-ax * 2.4) * exp(-ay / (r * 2.3));
+    intensity = intensity + (spikeH + spikeV) * 0.42;
+  }
+
+  let a = clamp(intensity * in.alpha, 0.0, 1.0);
+  if (a < 0.012) {
+    discard;
+  }
+  let rgb = mix(in.color, vec3<f32>(1.0), clamp(core * 0.6, 0.0, 0.6));
+  return vec4<f32>(rgb, a);
 }
 `;
 
@@ -446,9 +777,9 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
   let inside1 = smoothstep(-0.75, 0.75, dist1Px);
   let inside2 = smoothstep(-0.75, 0.75, dist2Px);
 
-  // Fill strictly from top1 (zero RGB mixing) with concave radial glow around planets
+  // Fill strictly from top1 (zero RGB mixing) with restrained translucent veil so the galaxy shines through
   let top1Col = empireColor(f32(top1Idx + 1u));
-  let baseTint = smoothstep(0.0, 0.08, top1Val) * 0.05;
+  let baseTint = smoothstep(0.0, 0.08, top1Val) * 0.032;
   // The signal is the max of per-planet cones, so its slope breaks where two cones meet and the
   // glow shows ridges ("waves"). The glow (only) uses a wider 8-tap average of the same empire's
   // signal; contours and borders keep the sharp value.
@@ -466,8 +797,8 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
     glowSum = glowSum + gs[top1Idx];
   }
   let glowVal = glowSum * 0.1;
-  let radialGlow = pow(glowVal, 2.2) * 0.48;
-  var fillA = inside1 * clamp(baseTint + radialGlow, 0.0, 0.65);
+  let radialGlow = pow(glowVal, 2.3) * 0.28;
+  var fillA = inside1 * clamp(baseTint + radialGlow, 0.0, 0.38);
 
   // Equilibrium line (A = B): wide central-difference gradient with fixed (top1Idx, top2Idx)
   if (fieldCfg.eqMode == 0u && top2Val > 0.001) {
@@ -563,6 +894,14 @@ struct PlanetOut {
   @location(4) flags: f32, // bit0 = hasGate, bit2 = hasGarrison
 };
 
+fn starHash(p: vec2<f32>) -> vec2<f32> {
+  let k = vec2<f32>(0.3183099, 0.3678794);
+  let q = p * k + k.yx;
+  let h1 = fract(sin(dot(q, vec2<f32>(127.1, 311.7))) * 43758.5453);
+  let h2 = fract(sin(dot(q, vec2<f32>(269.5, 183.3))) * 43758.5453);
+  return vec2<f32>(h1, h2);
+}
+
 @vertex
 fn vs_main(
   @builtin(vertex_index) vid: u32,
@@ -571,32 +910,56 @@ fn vs_main(
   @location(2) crustSum: f32,
 ) -> PlanetOut {
   let owner = meta0.x;
+  let ownerU = u32(round(owner));
   let factories = meta0.y;
   let hab = meta0.z;
   let rawFlags = u32(round(meta0.w));
-  let hasGate = owner > 0.5 && (rawFlags & 1u) != 0u;
-  let hasGarrison = owner > 0.5 && (rawFlags & 4u) != 0u;
+  let ownerVisible = ownerU > 0u && ((fieldCfg.empireMask & (1u << (ownerU - 1u))) != 0u);
+  let hasGate = ownerVisible && (rawFlags & 1u) != 0u;
+  let hasGarrison = ownerVisible && (rawFlags & 4u) != 0u;
+  let isUnowned = !ownerVisible;
 
   var r: f32;
   var col: vec3<f32>;
   var aMul: f32 = 1.0;
 
-  if (owner > 0.5) {
-    r = min(13.0, 4.0 + sqrt(max(0.0, factories)) * 0.45) * cam.denseFactor;
+  if (!isUnowned) {
+    let lod = clamp((cam.zoom - 1.35) / 2.2, 0.0, 1.0);
+    let dense = cam.planetCount >= 1000.0;
+    let farR = select(min(4.2, 2.0 + sqrt(max(0.0, factories)) * 0.14), min(2.6, 1.15 + sqrt(max(0.0, factories)) * 0.08), dense);
+    let nearR = min(7.5, 2.8 + sqrt(max(0.0, factories)) * 0.24) * cam.denseFactor;
+    r = mix(farR, nearR, lod);
     col = empireColor(owner);
   } else {
+    // Astronomical star population: power-law luminosity + warm bulge / cool blue spiral arm tints
+    let sh = starHash(worldPos);
+    let lum = pow(sh.x, 2.7);
+    let invW = 1.0 / max(1.0, cam.worldW);
+    let invH = 1.0 / max(1.0, cam.worldH);
+    let relC = vec2<f32>(worldPos.x * invW - 0.5, worldPos.y * invH - 0.5);
+    let coreProx = exp(-dot(relC, relC) * 14.0);
+
+    // Warm golden-ivory older population in galactic core; crisp blue-white O/B/A in spiral arms
+    let tempRoll = clamp(sh.y + coreProx * 0.42, 0.0, 1.0);
+    if (tempRoll < 0.34) {
+      col = mix(vec3<f32>(0.64, 0.82, 1.0), vec3<f32>(0.88, 0.94, 1.0), tempRoll / 0.34);
+    } else if (tempRoll < 0.72) {
+      col = mix(vec3<f32>(0.88, 0.94, 1.0), vec3<f32>(1.0, 0.95, 0.84), (tempRoll - 0.34) / 0.38);
+    } else {
+      col = mix(vec3<f32>(1.0, 0.95, 0.84), vec3<f32>(1.0, 0.78, 0.56), (tempRoll - 0.72) / 0.28);
+    }
+
     let fastDot = cam.planetCount >= 5000.0 && cam.zoom < 4.0;
     if (fastDot) {
-      r = 1.05;
-      aMul = 0.58;
+      r = mix(0.65, 2.15, lum);
+      aMul = mix(0.28, 0.92, lum * 0.75 + coreProx * 0.25);
     } else {
-      r = (3.0 + hab * 2.5) * cam.denseFactor;
-      aMul = min(1.0, 0.3 + crustSum * cam.invCrustNorm * 0.7);
+      r = (2.2 + hab * 2.2 + lum * 1.4) * cam.denseFactor;
+      aMul = min(1.0, 0.34 + crustSum * cam.invCrustNorm * 0.66);
     }
-    col = vec3<f32>(0.58, 0.643, 0.722);
   }
 
-  let pad = select(select(1.4, 5.2, hasGarrison), 5.6, hasGate);
+  let pad = select(select(select(r * 1.15 + 2.0, r * 1.6 + 1.4, isUnowned), 5.0, hasGarrison), 5.4, hasGate);
   let quadRad = r + pad;
   let corner = QUAD[vid];
   let center = worldToScreen(worldPos);
@@ -608,42 +971,71 @@ fn vs_main(
   out.coreRad = r;
   out.color = col;
   out.alphaMul = aMul;
-  out.flags = select(0.0, 1.0, hasGate) + select(0.0, 4.0, hasGarrison);
+  out.flags = select(0.0, 1.0, hasGate) + select(0.0, 4.0, hasGarrison) + select(0.0, 8.0, isUnowned);
   return out;
 }
 
 @fragment
 fn fs_main(in: PlanetOut) -> @location(0) vec4<f32> {
   let dist = length(in.localPx);
-  let coreAlpha = (1.0 - smoothstep(in.coreRad - 0.75, in.coreRad + 0.75, dist)) * in.alphaMul;
   let fl = u32(round(in.flags));
 
-  var rgb = in.color;
-  var alpha = coreAlpha;
+  // Unowned stars: soft astronomical starlight core + gentle exponential halo
+  if ((fl & 8u) != 0u) {
+    let r = max(0.55, in.coreRad);
+    let core = exp(-(dist * dist) / (r * r * 0.82));
+    let halo = exp(-dist / (r * 1.45)) * 0.34;
+    let alpha = clamp((core + halo) * in.alphaMul, 0.0, 1.0);
+    if (alpha < 0.015) {
+      discard;
+    }
+    let rgb = mix(in.color, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.62, 0.0, 0.62));
+    return vec4<f32>(rgb, alpha);
+  }
+
+  // Colonized systems with smooth zoom LOD:
+  // - Macro galaxy view: pure jewel-like starlight gently tinted with empire color (preserves Hubble beauty!)
+  // - Zoomed-in tactical view: crisp ownership ring, Stargate ring & garrison pip fade in smoothly
+  let tacticalLod = smoothstep(1.4, 3.2, cam.zoom);
+  let starR = max(0.85, in.coreRad * mix(0.72, 0.44, tacticalLod));
+  let starCore = exp(-(dist * dist) / (starR * starR * 0.85));
+  let corona = exp(-dist / max(1.1, in.coreRad * mix(1.05, 0.85, tacticalLod))) * mix(0.36, 0.42, tacticalLod);
+  let ownRing = (1.0 - smoothstep(0.42, 1.10, abs(dist - in.coreRad))) * 0.78 * tacticalLod;
+
+  var alpha = clamp(max(starCore + corona, ownRing), 0.0, 1.0) * in.alphaMul;
+  let tintMix = mix(0.58, 0.72, tacticalLod);
+  let starCol = mix(in.color, vec3<f32>(1.0, 0.99, 0.96), clamp(starCore * tintMix + (1.0 - tacticalLod) * 0.22, 0.0, 0.82));
+  var rgb = mix(starCol, in.color * 1.10, clamp(ownRing * 0.85, 0.0, 0.85));
 
   if ((fl & 1u) != 0u) {
-    let ringDist = abs(dist - (in.coreRad + 3.5));
-    let ringAlpha = 1.0 - smoothstep(0.55, 1.35, ringDist);
-    if (ringAlpha > 0.01) {
-      let gateCol = vec3<f32>(0.133, 0.827, 0.933);
-      let outA = ringAlpha + alpha * (1.0 - ringAlpha);
-      rgb = (gateCol * ringAlpha + rgb * alpha * (1.0 - ringAlpha)) / max(0.001, outA);
-      alpha = outA;
+    let gateVis = smoothstep(1.15, 2.6, cam.zoom);
+    if (gateVis > 0.01) {
+      let ringDist = abs(dist - (in.coreRad + 2.6));
+      let ringAlpha = (1.0 - smoothstep(0.48, 1.20, ringDist)) * gateVis * 0.88;
+      if (ringAlpha > 0.01) {
+        let gateCol = vec3<f32>(0.133, 0.827, 0.933);
+        let outA = ringAlpha + alpha * (1.0 - ringAlpha);
+        rgb = (gateCol * ringAlpha + rgb * alpha * (1.0 - ringAlpha)) / max(0.001, outA);
+        alpha = outA;
+      }
     }
   }
 
-  // Subtle orbital garrison pip at top-right rim of the star (indicates stationed fleets in orbit)
+  // Subtle orbital garrison pip at top-right rim of the star (fades in when zooming in)
   if ((fl & 4u) != 0u) {
-    let pipOffset = (in.coreRad + 2.4) * 0.7071;
-    let pipCenter = vec2<f32>(pipOffset, -pipOffset);
-    let pipD = length(in.localPx - pipCenter);
-    let pipBorder = 1.0 - smoothstep(1.9, 2.5, pipD);
-    let pipCore = 1.0 - smoothstep(1.0, 1.5, pipD);
-    if (pipBorder > 0.01) {
-      let pipCol = mix(vec3<f32>(0.05, 0.09, 0.16), vec3<f32>(0.95, 0.98, 1.0), pipCore);
-      let outA = pipBorder + alpha * (1.0 - pipBorder);
-      rgb = (pipCol * pipBorder + rgb * alpha * (1.0 - pipBorder)) / max(0.001, outA);
-      alpha = outA;
+    let pipVis = smoothstep(1.3, 2.6, cam.zoom);
+    if (pipVis > 0.01) {
+      let pipOffset = (in.coreRad + 2.0) * 0.7071;
+      let pipCenter = vec2<f32>(pipOffset, -pipOffset);
+      let pipD = length(in.localPx - pipCenter);
+      let pipBorder = (1.0 - smoothstep(1.7, 2.3, pipD)) * pipVis;
+      let pipCore = 1.0 - smoothstep(0.9, 1.4, pipD);
+      if (pipBorder > 0.01) {
+        let pipCol = mix(vec3<f32>(0.05, 0.09, 0.16), vec3<f32>(0.95, 0.98, 1.0), pipCore);
+        let outA = pipBorder + alpha * (1.0 - pipBorder);
+        rgb = (pipCol * pipBorder + rgb * alpha * (1.0 - pipBorder)) / max(0.001, outA);
+        alpha = outA;
+      }
     }
   }
 
@@ -881,6 +1273,19 @@ const MAX_BLEND: GPUBlendState = {
   },
 };
 
+const ADD_BLEND: GPUBlendState = {
+  color: {
+    srcFactor: 'one',
+    dstFactor: 'one',
+    operation: 'add',
+  },
+  alpha: {
+    srcFactor: 'one',
+    dstFactor: 'one',
+    operation: 'add',
+  },
+};
+
 export class WebGpuGalaxyBackend {
   private readonly device: GPUDevice;
   private readonly context: GPUCanvasContext;
@@ -890,7 +1295,7 @@ export class WebGpuGalaxyBackend {
   private readonly paletteUniformBuf: GPUBuffer;
   private readonly rangesUniformBuf: GPUBuffer;
   private readonly fieldUniformBuf: GPUBuffer;
-  private readonly cameraData = new Float32Array(12);
+  private readonly cameraData = new Float32Array(16);
   private readonly paletteData = new Float32Array(17 * 4);
   private readonly rangesData = new Float32Array(17 * 4);
   private readonly fieldRawBuf = new ArrayBuffer(16);
@@ -899,6 +1304,10 @@ export class WebGpuGalaxyBackend {
   private readonly sharedBindGroup: GPUBindGroup;
   private readonly fieldTexBindGroupLayout: GPUBindGroupLayout;
   private readonly fieldSampler: GPUSampler;
+
+  private readonly galaxyDensityTex: GPUTexture;
+  private readonly galaxyDensityBindGroup: GPUBindGroup;
+  private lastGalaxyLayoutKey = '';
 
   private readonly bgStarsBuf: GPUBuffer;
   private readonly bgStarCount: number;
@@ -917,6 +1326,8 @@ export class WebGpuGalaxyBackend {
   private jamTex0: GPUTexture | null = null;
   private fieldTexBindGroup: GPUBindGroup | null = null;
 
+  private readonly galaxyDensityPipeline: GPURenderPipeline;
+  private readonly cosmicBgPipeline: GPURenderPipeline;
   private readonly bgStarsPipeline: GPURenderPipeline;
   private readonly signalFieldPipeline: GPURenderPipeline;
   private readonly ecmJammerPipeline: GPURenderPipeline;
@@ -936,7 +1347,7 @@ export class WebGpuGalaxyBackend {
 
   public static async create(
     canvas: HTMLCanvasElement,
-    bgStars: { x: number; y: number; r: number; a: number }[],
+    bgStars: BgStarSpec[],
     onDeviceLost: () => void,
   ): Promise<WebGpuGalaxyBackend | null> {
     if (typeof navigator === 'undefined' || !navigator.gpu) {
@@ -984,14 +1395,14 @@ export class WebGpuGalaxyBackend {
     device: GPUDevice,
     context: GPUCanvasContext,
     format: GPUTextureFormat,
-    bgStars: { x: number; y: number; r: number; a: number }[],
+    bgStars: BgStarSpec[],
   ) {
     this.device = device;
     this.context = context;
     this.format = format;
 
     this.cameraUniformBuf = device.createBuffer({
-      size: 48,
+      size: 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.paletteUniformBuf = device.createBuffer({
@@ -1086,14 +1497,50 @@ export class WebGpuGalaxyBackend {
       bindGroupLayouts: [bindGroupLayout, this.fieldTexBindGroupLayout],
     });
 
-    // Static background stars buffer
+    // World-space galaxy star-density texture (updated only when galaxy layout changes)
+    this.galaxyDensityTex = device.createTexture({
+      size: [256, 192],
+      format: 'rgba16float',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const densityBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          texture: { sampleType: 'float' },
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          sampler: { type: 'filtering' },
+        },
+      ],
+    });
+    this.galaxyDensityBindGroup = device.createBindGroup({
+      layout: densityBindGroupLayout,
+      entries: [
+        { binding: 0, resource: this.galaxyDensityTex.createView() },
+        { binding: 1, resource: this.fieldSampler },
+      ],
+    });
+    const cosmicBgPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [bindGroupLayout, densityBindGroupLayout],
+    });
+
+    // Static multi-layer parallax background stars buffer (8 floats per star)
     this.bgStarCount = bgStars.length;
-    const bgArr = new Float32Array(this.bgStarCount * 4);
+    const bgArr = new Float32Array(this.bgStarCount * 8);
     for (let i = 0; i < this.bgStarCount; i++) {
-      bgArr[i * 4] = bgStars[i].x;
-      bgArr[i * 4 + 1] = bgStars[i].y;
-      bgArr[i * 4 + 2] = bgStars[i].r;
-      bgArr[i * 4 + 3] = bgStars[i].a;
+      const o = i * 8;
+      bgArr[o] = bgStars[i].x;
+      bgArr[o + 1] = bgStars[i].y;
+      bgArr[o + 2] = bgStars[i].r;
+      bgArr[o + 3] = bgStars[i].a;
+      bgArr[o + 4] = bgStars[i].depth;
+      bgArr[o + 5] = bgStars[i].temp;
+      bgArr[o + 6] = bgStars[i].phase;
+      bgArr[o + 7] = 0;
     }
     this.bgStarsBuf = device.createBuffer({
       size: bgArr.byteLength,
@@ -1107,7 +1554,46 @@ export class WebGpuGalaxyBackend {
     this.debrisGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
     this.dynamicLinesGpuBuf = new DynamicGpuBuffer(device, GPUBufferUsage.VERTEX);
 
-    // 1. Background stars pipeline
+    // 0a. Galactic star-density splat pipeline (offscreen 256x192 rgba16float)
+    const densityMod = device.createShaderModule({ code: GALAXY_DENSITY_WGSL });
+    this.galaxyDensityPipeline = device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: {
+        module: densityMod,
+        entryPoint: 'vs_main',
+        buffers: [
+          {
+            arrayStride: 7 * 4,
+            stepMode: 'instance',
+            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }],
+          },
+        ],
+      },
+      fragment: {
+        module: densityMod,
+        entryPoint: 'fs_main',
+        targets: [{ format: 'rgba16float', blend: ADD_BLEND }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+
+    // 0b. Procedural cosmic nebula & galactic dust backdrop pipeline
+    const cosmicMod = device.createShaderModule({ code: COSMIC_BG_WGSL });
+    this.cosmicBgPipeline = device.createRenderPipeline({
+      layout: cosmicBgPipelineLayout,
+      vertex: {
+        module: cosmicMod,
+        entryPoint: 'vs_fullscreen',
+      },
+      fragment: {
+        module: cosmicMod,
+        entryPoint: 'fs_main',
+        targets: [{ format }],
+      },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    });
+
+    // 1. Multi-layer parallax background stars pipeline
     const bgMod = device.createShaderModule({ code: BG_STARS_WGSL });
     this.bgStarsPipeline = device.createRenderPipeline({
       layout: pipelineLayout,
@@ -1116,9 +1602,12 @@ export class WebGpuGalaxyBackend {
         entryPoint: 'vs_main',
         buffers: [
           {
-            arrayStride: 16,
+            arrayStride: 32,
             stepMode: 'instance',
-            attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }],
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: 'float32x4' },
+              { shaderLocation: 1, offset: 16, format: 'float32x4' },
+            ],
           },
         ],
       },
@@ -1481,7 +1970,7 @@ export class WebGpuGalaxyBackend {
     dataVersion: number,
     fieldSettings: ScannerFieldSettings,
   ): void {
-    // 1. Upload camera uniform (48 bytes), empire palette, real ranges & scanner field config
+    // 1. Upload camera uniform (64 bytes), empire palette, real ranges & scanner field config
     this.cameraData[0] = cam.offX;
     this.cameraData[1] = cam.offY;
     this.cameraData[2] = cam.scale;
@@ -1491,6 +1980,13 @@ export class WebGpuGalaxyBackend {
     this.cameraData[6] = cam.denseFactor;
     this.cameraData[7] = cam.invCrustNorm;
     this.cameraData[8] = cam.planetCount;
+    this.cameraData[9] = cam.worldW;
+    this.cameraData[10] = cam.worldH;
+    this.cameraData[11] = cam.timeSec;
+    this.cameraData[12] = cam.galaxyShape;
+    this.cameraData[13] = cam.panX;
+    this.cameraData[14] = cam.panY;
+    this.cameraData[15] = cam.galaxySeed;
     this.device.queue.writeBuffer(this.cameraUniformBuf, 0, this.cameraData);
     this.ensurePalette(empireColors);
     this.ensureRanges(empireRanges);
@@ -1537,6 +2033,34 @@ export class WebGpuGalaxyBackend {
     this.ensureFieldTextures(cam.viewportW, cam.viewportH);
 
     const encoder = this.device.createCommandEncoder();
+
+    // Pass 0: Update world-space galactic star-density texture ONLY when galaxy layout changes
+    if (pBuf && planetCount > 0) {
+      const p0x = Math.round(planetsBuf[0] ?? 0);
+      const p0y = Math.round(planetsBuf[1] ?? 0);
+      const midOff = Math.floor(planetCount * 0.5) * 7;
+      const pmx = Math.round(planetsBuf[midOff] ?? 0);
+      const pmy = Math.round(planetsBuf[midOff + 1] ?? 0);
+      const layoutKey = `${planetCount}:${Math.round(cam.worldW)}:${Math.round(cam.worldH)}:${cam.galaxyShape}:${p0x},${p0y}:${pmx},${pmy}`;
+      if (layoutKey !== this.lastGalaxyLayoutKey) {
+        this.lastGalaxyLayoutKey = layoutKey;
+        const densityPass = encoder.beginRenderPass({
+          colorAttachments: [
+            {
+              view: this.galaxyDensityTex.createView(),
+              clearValue: { r: 0, g: 0, b: 0, a: 0 },
+              loadOp: 'clear',
+              storeOp: 'store',
+            },
+          ],
+        });
+        densityPass.setBindGroup(0, this.sharedBindGroup);
+        densityPass.setVertexBuffer(0, pBuf);
+        densityPass.setPipeline(this.galaxyDensityPipeline);
+        densityPass.draw(6, Math.min(planetCount, 16384));
+        densityPass.end();
+      }
+    }
 
     // Pass 1: Accumulate scanner signal cones + active ECM jammer cones into MRT rgba16float targets
     if (
@@ -1595,7 +2119,12 @@ export class WebGpuGalaxyBackend {
 
     pass.setBindGroup(0, this.sharedBindGroup);
 
-    // Layer 0: Background stars
+    // Layer 0a: Procedural deep-space nebula & galactic dust lanes aligned to real star structure
+    pass.setPipeline(this.cosmicBgPipeline);
+    pass.setBindGroup(1, this.galaxyDensityBindGroup);
+    pass.draw(3);
+
+    // Layer 0b: Multi-layer parallax starfield
     if (this.bgStarCount > 0) {
       pass.setPipeline(this.bgStarsPipeline);
       pass.setVertexBuffer(0, this.bgStarsBuf);
@@ -1655,6 +2184,7 @@ export class WebGpuGalaxyBackend {
     this.paletteUniformBuf.destroy();
     this.rangesUniformBuf.destroy();
     this.fieldUniformBuf.destroy();
+    this.galaxyDensityTex.destroy();
     this.signalTex0?.destroy();
     this.signalTex1?.destroy();
     this.jamTex0?.destroy();

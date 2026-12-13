@@ -98,7 +98,7 @@ export interface TechCatalogView {
 }
 
 export type GalaxySize = 'small' | 'medium' | 'large' | 'huge' | 'colossal' | 'galactic';
-export type GalaxyShape = 'spiral' | 'random' | 'ring' | 'clusters' | 'elliptical';
+export type GalaxyShape = 'spiral' | 'random' | 'ring' | 'clusters' | 'elliptical' | 'irregular';
 
 export interface ScenarioModifiers {
   scannerRangeMult: number;

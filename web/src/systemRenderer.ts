@@ -1226,3 +1226,72 @@ export function exportPlanetTexturePng(
   gl.deleteProgram(prog);
   return true;
 }
+
+/**
+ * Shared offscreen WebGL2 equirectangular baker for 3D Orrery planet textures.
+ * Reuses a single WebGL2 context so we never hit browser context limits.
+ */
+let sharedEquirectCanvas: HTMLCanvasElement | null = null;
+let sharedEquirectGl: WebGL2RenderingContext | null = null;
+let sharedEquirectProg: WebGLProgram | null = null;
+let sharedEquirectVao: WebGLVertexArrayObject | null = null;
+
+export function renderPlanetEquirectCanvas(
+  body: SystemBodyView | MoonView,
+  star: StarView,
+  width = 512,
+  height = 256,
+): HTMLCanvasElement | null {
+  if (!sharedEquirectCanvas) {
+    sharedEquirectCanvas = document.createElement('canvas');
+    sharedEquirectCanvas.width = width;
+    sharedEquirectCanvas.height = height;
+    sharedEquirectGl = sharedEquirectCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
+    if (sharedEquirectGl) {
+      sharedEquirectProg = compileProgram(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
+      sharedEquirectVao = sharedEquirectGl.createVertexArray();
+    }
+  }
+  const gl = sharedEquirectGl;
+  const prog = sharedEquirectProg;
+  if (!sharedEquirectCanvas || !gl || !prog || !sharedEquirectVao) return null;
+
+  if (sharedEquirectCanvas.width !== width || sharedEquirectCanvas.height !== height) {
+    sharedEquirectCanvas.width = width;
+    sharedEquirectCanvas.height = height;
+  }
+
+  gl.viewport(0, 0, width, height);
+  gl.useProgram(prog);
+  gl.bindVertexArray(sharedEquirectVao);
+
+  const loc = (name: string) => gl.getUniformLocation(prog, name);
+  const ls = 'liveState' in body ? body.liveState : null;
+  gl.uniform1i(loc('uBodyType'), bodyTypeToInt(body.bodyType));
+  gl.uniform1f(loc('uSeed'), body.seed % 100000);
+  gl.uniform1f(loc('uTempK'), body.tempK);
+  gl.uniform1f(loc('uWaterPct'), body.waterPct);
+  gl.uniform1f(loc('uIcePct'), body.icePct);
+  gl.uniform1f(loc('uAtmoDensity'), body.atmoDensity);
+  gl.uniform3f(loc('uAtmoColor'), body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]);
+  gl.uniform1f(loc('uCloudPct'), body.cloudPct);
+  gl.uniform1f(loc('uPopNorm'), ls ? ls.popNorm : 0);
+  gl.uniform3f(
+    loc('uMineralTint'),
+    ls ? ls.mineralTint[0] : 0,
+    ls ? ls.mineralTint[1] : 0,
+    ls ? ls.mineralTint[2] : 0,
+  );
+  gl.uniform3f(loc('uStarColor'), star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
+
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.flush();
+
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  const ctx = out.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(sharedEquirectCanvas, 0, 0);
+  return out;
+}

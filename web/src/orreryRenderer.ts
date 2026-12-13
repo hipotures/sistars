@@ -1,90 +1,774 @@
-import type { BodyType, StarSystemView, StarView } from './types';
+import * as THREE from 'three';
+import { loadShipAsset } from './shipRenderer';
+import { renderPlanetEquirectCanvas } from './systemRenderer';
+import type {
+  BodyType,
+  FleetClass,
+  FleetView,
+  StarSystemView,
+  StarView,
+  SystemBodyView,
+} from './types';
 
-function rgbTuple(rgb: [number, number, number]): string {
-  return `${Math.round(rgb[0] * 255)},${Math.round(rgb[1] * 255)},${Math.round(rgb[2] * 255)}`;
+export interface OrreryOrbitContext {
+  fleets: FleetView[];
+  empireColors: string[];
+  starbaseTier?: number;
 }
 
-function bodyDiscColor(bodyType: BodyType, atmoRgb: [number, number, number]): string {
+export type OrreryBodyTarget = 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null };
+export type OrreryFocusTarget = 'overview' | OrreryBodyTarget;
+
+export interface OrreryCallbacks {
+  onInspectBody: (which: OrreryBodyTarget) => void;
+  onInspectFleet?: (fleetId: number) => void;
+  onFocusChange?: (label: string, target: OrreryFocusTarget) => void;
+  onHoverChange?: (text: string | null) => void;
+}
+
+interface OrbitingPlanetEntry {
+  bodyIndex: number;
+  body: SystemBodyView;
+  orbitRadius: number;
+  eccentricity: number;
+  inclination: number;
+  ascendingNode: number;
+  baseAngle: number;
+  angularSpeed: number;
+  visualRadius: number;
+  pivot: THREE.Group;
+  mesh: THREE.Mesh;
+  hitMesh: THREE.Mesh;
+  planetMat?: THREE.ShaderMaterial;
+  moons: {
+    name: string;
+    bodyType: BodyType;
+    visualRadius: number;
+    pivot: THREE.Group;
+    orbitR: number;
+    angle: number;
+    speed: number;
+    inclination: number;
+    mesh: THREE.Mesh;
+  }[];
+  cometTailGroup?: THREE.Group;
+}
+
+interface OrbitingShipEntry {
+  fleet: FleetView;
+  group: THREE.Group;
+  orbitR: number;
+  angle: number;
+  speed: number;
+  inclination: number;
+  ascNode: number;
+  hitMesh: THREE.Mesh;
+}
+
+const STAR_VERT = /* glsl */ `
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  varying vec3 vViewDir;
+  void main() {
+    vPos = position;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const STAR_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uTime;
+  uniform float uSeed;
+  varying vec3 vNormal;
+  varying vec3 vPos;
+  varying vec3 vViewDir;
+
+  float hash3(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+
+  float noise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+          mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+      mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+          mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+  }
+
+  float fbm(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise3(p);
+      p = p * 2.1 + vec3(3.1, -2.4, 1.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec3 p = normalize(vPos) * 4.2 + vec3(uTime * 0.18, -uTime * 0.11, uSeed);
+    float gran = fbm(p);
+    float flare = fbm(p * 2.2 - vec3(0.0, uTime * 0.25, 0.0));
+    float ndv = clamp(dot(normalize(vNormal), normalize(vViewDir)), 0.0, 1.0);
+    float limb = pow(1.0 - ndv, 2.1);
+    vec3 hotCore = mix(uColor, vec3(1.0, 0.99, 0.96), 0.55);
+    vec3 darkSpot = uColor * 0.42;
+    vec3 col = mix(darkSpot, hotCore, smoothstep(0.22, 0.82, gran * 0.65 + flare * 0.35));
+    col += uColor * limb * 0.85;
+    gl_FragColor = vec4(col * 1.25, 1.0);
+  }
+`;
+
+const ACCRETION_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vLocal;
+  void main() {
+    vUv = uv;
+    vLocal = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ACCRETION_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying vec3 vLocal;
+
+  void main() {
+    float r = length(vLocal.xy);
+    float normR = clamp((r - 1.15) / 2.65, 0.0, 1.0);
+    if (normR <= 0.001 || normR >= 0.999) discard;
+    float ang = atan(vLocal.y, vLocal.x);
+    float spiral1 = sin(ang * 5.0 - normR * 18.0 + uTime * 3.2) * 0.5 + 0.5;
+    float spiral2 = sin(ang * 9.0 - normR * 30.0 + uTime * 5.0) * 0.5 + 0.5;
+    float bands = 0.55 + 0.45 * (spiral1 * 0.65 + spiral2 * 0.35);
+    float innerHot = exp(-normR * 3.8);
+    float fade = smoothstep(0.0, 0.10, normR) * (1.0 - smoothstep(0.55, 1.0, normR));
+    float doppler = 0.78 + 0.36 * cos(ang - 0.6);
+    vec3 col = mix(vec3(0.95, 0.32, 0.06), vec3(1.0, 0.92, 0.74), clamp(innerHot * 1.15 + bands * 0.3, 0.0, 1.0));
+    float alpha = clamp(fade * bands * doppler * 0.92, 0.0, 1.0);
+    gl_FragColor = vec4(col * doppler * 1.45, alpha);
+  }
+`;
+
+const PLANET_3D_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vViewDir;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const PLANET_3D_FRAG = /* glsl */ `
+  uniform sampler2D uMap;
+  uniform vec3 uStarPos;
+  uniform vec3 uStarColor;
+  uniform vec3 uAtmoColor;
+  uniform float uAtmoDensity;
+  uniform float uPopNorm;
+  uniform float uWaterPct;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vViewDir;
+
+  float hash2(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    vec3 N = normalize(vNormalW);
+    vec3 V = normalize(vViewDir);
+    vec3 L = normalize(uStarPos - vWorldPos);
+
+    vec3 albedo = texture2D(uMap, vUv).rgb;
+    float ndl = dot(N, L);
+    float diff = smoothstep(-0.16, 0.88, ndl);
+
+    // Subtle ocean/ice specular glint
+    vec3 H = normalize(L + V);
+    float spec = pow(max(dot(N, H), 0.0), 28.0) * (0.06 + uWaterPct * 0.34) * smoothstep(0.0, 0.25, ndl);
+
+    // Atmospheric Fresnel rim glow on sunlit limb
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+    float sunRim = smoothstep(-0.28, 0.55, ndl);
+    vec3 atmoGlow = uAtmoColor * fresnel * uAtmoDensity * (0.16 + 0.84 * sunRim);
+
+    // Night-side golden colony city lights on inhabited worlds
+    float nightMask = smoothstep(0.08, -0.22, ndl);
+    vec2 grid = floor(vUv * vec2(160.0, 80.0));
+    float h = hash2(grid);
+    float cluster = hash2(floor(vUv * vec2(28.0, 14.0)));
+    float cityDot = step(0.84 - uPopNorm * 0.16, h) * step(0.45, cluster);
+    vec3 cityCol = vec3(1.0, 0.78, 0.38) * cityDot * uPopNorm * nightMask * 0.95;
+
+    vec3 lit = albedo * (vec3(0.055, 0.068, 0.105) + uStarColor * diff * 1.18)
+             + uStarColor * spec
+             + atmoGlow
+             + cityCol;
+
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const RING_3D_VERT = /* glsl */ `
+  varying vec3 vLocal;
+  void main() {
+    vLocal = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RING_3D_FRAG = /* glsl */ `
+  uniform float uInner;
+  uniform float uOuter;
+  uniform vec3 uColor;
+  varying vec3 vLocal;
+  void main() {
+    float r = length(vLocal.xy);
+    float t = clamp((r - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);
+    float edge = smoothstep(0.0, 0.08, t) * (1.0 - smoothstep(0.90, 1.0, t));
+    float bands = 0.52 + 0.28 * sin(t * 42.0) + 0.20 * cos(t * 95.0);
+    float cassini = 1.0 - 0.78 * exp(-pow((t - 0.62) / 0.035, 2.0));
+    float alpha = clamp(edge * bands * cassini * 0.66, 0.0, 0.85);
+    if (alpha < 0.02) discard;
+    vec3 col = uColor * (0.78 + 0.34 * bands);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const STARGATE_PORTAL_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const STARGATE_PORTAL_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float ang = atan(p.y, p.x);
+    float swirl = sin(ang * 4.0 - r * 10.0 + uTime * 3.8) * 0.5 + 0.5;
+    float ripple = sin(r * 16.0 - uTime * 4.5) * 0.5 + 0.5;
+    float rim = smoothstep(0.55, 0.98, r);
+    vec3 col = mix(vec3(0.05, 0.45, 0.85), vec3(0.45, 0.95, 1.0), swirl * 0.5 + ripple * 0.3 + rim * 0.5);
+    float a = (0.38 + 0.32 * swirl + 0.28 * rim) * (1.0 - smoothstep(0.92, 1.0, r));
+    gl_FragColor = vec4(col * 1.35, a);
+  }
+`;
+
+const ECM_DOME_VERT = /* glsl */ `
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    vLocalPos = position;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const ECM_DOME_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    float ndv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndv, 2.2);
+    float scan = 0.5 + 0.5 * sin(vLocalPos.y * 18.0 - uTime * 3.2);
+    float pulse = 0.65 + 0.35 * sin(uTime * 2.0);
+    float a = clamp((fresnel * 0.55 + scan * 0.14) * pulse, 0.0, 0.65);
+    vec3 col = mix(vec3(0.52, 0.30, 0.96), vec3(0.84, 0.62, 1.0), fresnel);
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+const COMET_TAIL_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const COMET_TAIL_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform float uSpeed;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+
+  void main() {
+    // vUv.y = 0 at comet head, 1 at far tail tip
+    float along = clamp(vUv.y, 0.0, 1.0);
+    // Soft edge falloff using view normal so no hard cone edges are ever visible
+    float ndv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+    float softEdge = pow(ndv, 1.85);
+
+    // Smooth entry near coma and long exponential fade toward tip
+    float fadeIn = smoothstep(0.0, 0.14, along);
+    float fadeOut = pow(1.0 - along, 1.85);
+
+    // Animated wispy filaments streaming outward from the head
+    float ang = vUv.x * 6.2831853;
+    float w1 = sin(ang * 5.0 + along * 9.0 - uTime * uSpeed) * 0.5 + 0.5;
+    float w2 = sin(ang * 11.0 - along * 15.0 - uTime * uSpeed * 1.45) * 0.5 + 0.5;
+    float w3 = sin(ang * 3.0 + along * 5.0 - uTime * uSpeed * 0.7) * 0.5 + 0.5;
+    float wisps = 0.42 + 0.58 * (w1 * 0.45 + w2 * 0.35 + w3 * 0.20);
+
+    float alpha = softEdge * fadeIn * fadeOut * wisps * uOpacity;
+    if (alpha < 0.004) discard;
+
+    vec3 col = mix(uColor * 1.35, uColor * 0.75, along);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+function createRadialGlowTexture(rgb: [number, number, number], sharp = false): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const half = size * 0.5;
+    const r = Math.round(rgb[0] * 255);
+    const g = Math.round(rgb[1] * 255);
+    const b = Math.round(rgb[2] * 255);
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, `rgba(255, 255, 255, 0.95)`);
+    grad.addColorStop(sharp ? 0.18 : 0.28, `rgba(${r}, ${g}, ${b}, 0.72)`);
+    grad.addColorStop(sharp ? 0.52 : 0.62, `rgba(${r}, ${g}, ${b}, 0.18)`);
+    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function seededRand(seed: number): () => number {
+  let s = (seed | 0) ^ 0x9e3779b9;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function bodyFallbackColor(bodyType: BodyType, atmoRgb: [number, number, number]): number {
   switch (bodyType) {
     case 'Oceanic':
-      return '#38bdf8';
+      return 0x38bdf8;
     case 'Terrestrial':
-      return '#4ade80';
+      return 0x4ade80;
     case 'Desert':
-      return '#e2a35a';
+      return 0xe2a35a;
     case 'Ice':
-      return '#bae6fd';
+      return 0xbae6fd;
     case 'Volcanic':
-      return '#f97316';
-    case 'Rock':
-      return '#94a3b8';
-    case 'Dwarf':
-      return '#cbd5e1';
+      return 0xf97316;
     case 'GasGiant':
-      return `rgb(${rgbTuple(atmoRgb)})`;
     case 'IceGiant':
-      return `rgb(${rgbTuple(atmoRgb)})`;
-    case 'Comet':
-      return '#7dd3fc';
+      return new THREE.Color(atmoRgb[0], atmoRgb[1], atmoRgb[2]).getHex();
     default:
-      return '#94a3b8';
+      return 0x94a3b8;
   }
 }
 
-interface HitCircle {
-  target: 'star' | 'star2' | number;
-  x: number;
-  y: number;
-  r: number;
+function shipClassScale(fc: FleetClass): number {
+  switch (fc) {
+    case 'battleship':
+      return 0.24;
+    case 'cruiser':
+      return 0.18;
+    case 'bomber':
+      return 0.15;
+    case 'freight':
+      return 0.19;
+    case 'col':
+      return 0.20;
+  }
 }
 
 /**
- * Interactive top-down animated Orrery renderer for StarSystemView.
- * Displays primary + binary stars, Keplerian orbiting planets & moons,
- * Asteroid & Kuiper particle belts, eccentric comets with anti-solar tails,
- * and live orbital infrastructure around the anchored Primary World.
+ * Interactive 3D Living Star System Orrery powered by Three.js.
+ * Combines procedural planet equirectangular textures, animated stars/black holes/pulsars,
+ * 3D instanced asteroid & Kuiper belts, dual-tail comets, and live 3D orbital infrastructure
+ * (Stargate, Orbital Starbase, ECM dome, and real Quaternius 3D stationed fleet models).
  */
 export class SystemOrreryRenderer {
   private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly callbacks: OrreryCallbacks;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(44, 2, 0.1, 450);
+  private readonly systemRoot = new THREE.Group();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+
   private sys: StarSystemView | null = null;
+  private orbitContext: OrreryOrbitContext = { fleets: [], empireColors: [] };
   private rafId: number | null = null;
-  private startMs = performance.now();
+  private lastFrameMs = 0;
+  private simTime = 0;
+  private paused = false;
   private active = false;
-  private hits: HitCircle[] = [];
-  private hovered: 'star' | 'star2' | number | null = null;
+  private buildGeneration = 0;
 
-  constructor(canvas: HTMLCanvasElement, onSelect: (which: 'star' | 'star2' | number) => void) {
+  // Dynamic animated entities
+  private starShaderMats: THREE.ShaderMaterial[] = [];
+  private starGroup: THREE.Group | null = null;
+  private star1Pivot: THREE.Group | null = null;
+  private star2Pivot: THREE.Group | null = null;
+  private pulsarJets: THREE.Group | null = null;
+  private starLight1: THREE.PointLight | null = null;
+  private starLight2: THREE.PointLight | null = null;
+  private planets: OrbitingPlanetEntry[] = [];
+  private belts: { mesh: THREE.InstancedMesh; speed: number }[] = [];
+  private ships: OrbitingShipEntry[] = [];
+  private stargatePortalMat: THREE.ShaderMaterial | null = null;
+  private stargateRingGroup: THREE.Group | null = null;
+  private starbaseGroup: THREE.Group | null = null;
+  private ecmDomeMat: THREE.ShaderMaterial | null = null;
+  private pickables: {
+    mesh: THREE.Object3D;
+    kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet';
+    index: number;
+    moonIndex?: number;
+    label: string;
+  }[] = [];
+  private disposableTextures: THREE.Texture[] = [];
+  private disposableGeos: THREE.BufferGeometry[] = [];
+  private disposableMats: THREE.Material[] = [];
+
+  // Smooth orbital camera state
+  private yaw = 0.55;
+  private pitch = 0.52;
+  private dist = 42;
+  private targetYaw = 0.55;
+  private targetPitch = 0.52;
+  private targetDist = 42;
+  private focusPos = new THREE.Vector3(0, 0, 0);
+  private desiredFocusPos = new THREE.Vector3(0, 0, 0);
+  private focusTarget: OrreryFocusTarget = 'overview';
+
+  // Pointer interaction state
+  private dragging = false;
+  private dragMoved = false;
+  private lastPtrX = 0;
+  private lastPtrY = 0;
+
+  constructor(canvas: HTMLCanvasElement, callbacks: OrreryCallbacks) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.callbacks = callbacks;
 
-    canvas.addEventListener('pointermove', (e) => {
-      const hit = this.hitTest(e.clientX, e.clientY);
-      this.hovered = hit;
-      canvas.style.cursor = hit !== null ? 'pointer' : 'default';
-    });
+    this.scene.background = new THREE.Color(0x040710);
+    this.scene.add(this.systemRoot);
 
-    canvas.addEventListener('click', (e) => {
-      const hit = this.hitTest(e.clientX, e.clientY);
-      if (hit !== null) {
-        onSelect(hit);
-      }
-    });
+    // Subtle ambient + hemisphere fill so shadowed planet rims remain legible
+    this.scene.add(new THREE.AmbientLight(0x3a4d75, 0.55));
+    this.scene.add(new THREE.HemisphereLight(0x88b4ff, 0x101828, 0.35));
+    this.addBackdropStarfield();
+    this.bindPointerEvents();
   }
 
-  public setSystem(sys: StarSystemView | null, animate = true): void {
+  private ensureRenderer(): THREE.WebGLRenderer | null {
+    if (this.renderer) return this.renderer;
+    try {
+      const r = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.12;
+      this.renderer = r;
+      return r;
+    } catch (err) {
+      console.warn('[Orrery3D] Failed to initialize Three.js WebGLRenderer:', err);
+      return null;
+    }
+  }
+
+  private addBackdropStarfield(): void {
+    const count = 2200;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const rand = seededRand(424242);
+    const col = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const u = rand() * 2 - 1;
+      const theta = rand() * Math.PI * 2;
+      const rad = 140 + rand() * 80;
+      const s = Math.sqrt(1 - u * u);
+      positions[i * 3] = rad * s * Math.cos(theta);
+      positions[i * 3 + 1] = rad * u;
+      positions[i * 3 + 2] = rad * s * Math.sin(theta);
+
+      const temp = rand();
+      const bright = 0.38 + Math.pow(rand(), 2.0) * 0.62;
+      if (temp < 0.32) col.setRGB(0.68 * bright, 0.82 * bright, 1.0 * bright);
+      else if (temp < 0.72) col.setRGB(0.92 * bright, 0.95 * bright, 1.0 * bright);
+      else col.setRGB(1.0 * bright, 0.84 * bright, 0.62 * bright);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.75,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      sizeAttenuation: true,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    this.scene.add(pts);
+  }
+
+  private bindPointerEvents(): void {
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      this.dragging = true;
+      this.dragMoved = false;
+      this.lastPtrX = e.clientX;
+      this.lastPtrY = e.clientY;
+      this.canvas.setPointerCapture(e.pointerId);
+    });
+
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.dragging) {
+        const dx = e.clientX - this.lastPtrX;
+        const dy = e.clientY - this.lastPtrY;
+        if (Math.hypot(dx, dy) > 2) this.dragMoved = true;
+        this.lastPtrX = e.clientX;
+        this.lastPtrY = e.clientY;
+        this.targetYaw -= dx * 0.0065;
+        this.targetPitch = Math.max(-1.38, Math.min(1.42, this.targetPitch + dy * 0.0065));
+        return;
+      }
+
+      const hit = this.pickAt(e.clientX, e.clientY);
+      this.canvas.style.cursor = hit ? 'pointer' : 'grab';
+      this.callbacks.onHoverChange?.(hit ? hit.label : null);
+    });
+
+    this.canvas.addEventListener('pointerup', (e) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      try {
+        this.canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (!this.dragMoved) {
+        const hit = this.pickAt(e.clientX, e.clientY);
+        if (hit) {
+          if (hit.kind === 'fleet') {
+            this.callbacks.onInspectFleet?.(hit.index);
+          } else if (hit.kind === 'star') {
+            this.focusOn('star');
+          } else if (hit.kind === 'star2') {
+            this.focusOn('star2');
+          } else if (hit.kind === 'moon') {
+            this.focusOn({ bodyIdx: hit.index, moonIdx: hit.moonIndex ?? 0 });
+          } else {
+            this.focusOn({ bodyIdx: hit.index, moonIdx: null });
+          }
+        }
+      }
+    });
+
+    this.canvas.addEventListener('dblclick', (e) => {
+      const hit = this.pickAt(e.clientX, e.clientY);
+      if (!hit) {
+        this.focusOn('overview');
+        return;
+      }
+      if (hit.kind === 'fleet') {
+        this.callbacks.onInspectFleet?.(hit.index);
+      } else if (hit.kind === 'star' || hit.kind === 'star2') {
+        this.callbacks.onInspectBody(hit.kind);
+      } else if (hit.kind === 'moon') {
+        this.callbacks.onInspectBody({ bodyIdx: hit.index, moonIdx: hit.moonIndex ?? 0 });
+      } else {
+        this.callbacks.onInspectBody({ bodyIdx: hit.index, moonIdx: null });
+      }
+    });
+
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.14 : 1 / 1.14;
+        const isMoon =
+          typeof this.focusTarget === 'object' && this.focusTarget.moonIdx !== null;
+        const minDist = this.focusTarget === 'overview' ? 8 : isMoon ? 0.9 : 2.1;
+        this.targetDist = Math.max(minDist, Math.min(95, this.targetDist * factor));
+      },
+      { passive: false },
+    );
+  }
+
+  private pickAt(
+    clientX: number,
+    clientY: number,
+  ): { kind: 'star' | 'star2' | 'planet' | 'moon' | 'fleet'; index: number; moonIndex?: number; label: string } | null {
+    if (this.pickables.length === 0) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    const meshes = this.pickables.map((p) => p.mesh);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    if (hits.length === 0) return null;
+    const hitObj = hits[0].object;
+    return this.pickables.find((p) => p.mesh === hitObj) ?? null;
+  }
+
+  public setSystem(
+    sys: StarSystemView | null,
+    animate = true,
+    orbitContext?: OrreryOrbitContext,
+  ): void {
     this.sys = sys;
-    this.hits = [];
-    this.hovered = null;
+    this.orbitContext = orbitContext ?? { fleets: [], empireColors: [] };
+    this.clearSystemScene();
+
     if (!sys || !animate) {
       this.stop();
       return;
     }
+
+    if (!this.ensureRenderer()) return;
+    this.buildSystemScene(sys, this.orbitContext);
+
+    // Start on a dramatic angled overview of the star system
+    this.focusTarget = 'overview';
+    this.yaw = 0.55;
+    this.pitch = 0.52;
+    this.dist = 42;
+    this.targetYaw = 0.55;
+    this.targetPitch = 0.52;
+    this.targetDist = 42;
+    this.focusPos.set(0, 0, 0);
+    this.desiredFocusPos.set(0, 0, 0);
+    this.callbacks.onFocusChange?.('System Overview', 'overview');
+
     this.active = true;
+    this.lastFrameMs = performance.now();
     if (this.rafId === null) {
-      this.startMs = performance.now();
       this.rafId = requestAnimationFrame(this.tick);
     }
+  }
+
+  public focusOn(target: OrreryFocusTarget): void {
+    this.focusTarget = target;
+    if (target === 'overview') {
+      this.targetDist = 42;
+      this.targetPitch = Math.max(0.32, Math.min(0.85, this.targetPitch));
+      this.callbacks.onFocusChange?.('System Overview', 'overview');
+    } else if (target === 'star') {
+      this.targetDist = 7.5;
+      this.callbacks.onFocusChange?.(
+        `${this.sys?.star.spectralClass ?? 'Primary'} Host Star`,
+        'star',
+      );
+    } else if (target === 'star2') {
+      this.targetDist = 6.5;
+      this.callbacks.onFocusChange?.(
+        `${this.sys?.companionStar?.spectralClass ?? 'Companion'} Star B`,
+        'star2',
+      );
+    } else {
+      const entry = this.planets.find((p) => p.bodyIndex === target.bodyIdx);
+      if (entry) {
+        if (target.moonIdx !== null) {
+          const moon = entry.moons[target.moonIdx];
+          if (moon) {
+            this.targetDist = Math.max(1.25, moon.visualRadius * 7.5);
+            this.targetPitch = 0.28;
+            this.callbacks.onFocusChange?.(`${moon.name} (${moon.bodyType} Moon)`, target);
+            return;
+          }
+        }
+        const isPrimary = this.sys && target.bodyIdx === this.sys.primaryIndex;
+        const hasInfra =
+          isPrimary &&
+          (entry.body.liveState?.hasStargate ||
+            entry.body.liveState?.hasStarbase ||
+            this.ships.length > 0);
+        this.targetDist = Math.max(3.1, entry.visualRadius * (hasInfra ? 5.8 : 4.6));
+        this.targetPitch = 0.36;
+        this.callbacks.onFocusChange?.(
+          `${isPrimary ? '★ ' : ''}${entry.body.name} (${entry.body.bodyType})`,
+          target,
+        );
+      }
+    }
+  }
+
+  public focusPrimaryWorld(): void {
+    if (!this.sys) return;
+    this.focusOn({ bodyIdx: this.sys.primaryIndex, moonIdx: null });
+  }
+
+  public togglePaused(): boolean {
+    this.paused = !this.paused;
+    return this.paused;
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public getFocusTarget(): OrreryFocusTarget {
+    return this.focusTarget;
   }
 
   public stop(): void {
@@ -95,346 +779,1048 @@ export class SystemOrreryRenderer {
     }
   }
 
-  private hitTest(clientX: number, clientY: number): 'star' | 'star2' | number | null {
-    const rect = this.canvas.getBoundingClientRect();
-    const mx = clientX - rect.left;
-    const my = clientY - rect.top;
-    let best: 'star' | 'star2' | number | null = null;
-    let bestD = Infinity;
-    for (const h of this.hits) {
-      const d = Math.hypot(mx - h.x, my - h.y);
-      if (d <= Math.max(12, h.r + 6) && d < bestD) {
-        bestD = d;
-        best = h.target;
+  private clearSystemScene(): void {
+    this.buildGeneration++;
+    while (this.systemRoot.children.length > 0) {
+      this.systemRoot.remove(this.systemRoot.children[0]);
+    }
+    for (const t of this.disposableTextures) t.dispose();
+    for (const g of this.disposableGeos) g.dispose();
+    for (const m of this.disposableMats) m.dispose();
+    this.disposableTextures = [];
+    this.disposableGeos = [];
+    this.disposableMats = [];
+    this.starShaderMats = [];
+    this.planets = [];
+    this.belts = [];
+    this.ships = [];
+    this.pickables = [];
+    this.starGroup = null;
+    this.star1Pivot = null;
+    this.star2Pivot = null;
+    this.pulsarJets = null;
+    this.starLight1 = null;
+    this.starLight2 = null;
+    this.stargatePortalMat = null;
+    this.stargateRingGroup = null;
+    this.starbaseGroup = null;
+    this.ecmDomeMat = null;
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.disposableGeos.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.disposableMats.push(m);
+    return m;
+  }
+
+  private trackTex<T extends THREE.Texture>(t: T): T {
+    this.disposableTextures.push(t);
+    return t;
+  }
+
+  private buildStarMesh(star: StarView, radius: number, label: string, kind: 'star' | 'star2'): THREE.Group {
+    const group = new THREE.Group();
+
+    if (star.starKind === 'BlackHole') {
+      // Pitch-black event horizon
+      const ehGeo = this.trackGeo(new THREE.SphereGeometry(radius * 0.92, 32, 32));
+      const ehMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      const ehMesh = new THREE.Mesh(ehGeo, ehMat);
+      group.add(ehMesh);
+
+      // Glowing golden-white photon ring
+      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.72, 0.32], true));
+      const photonSprite = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: photonTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.88,
+          }),
+        ),
+      );
+      photonSprite.scale.set(radius * 4.5, radius * 4.5, 1);
+      group.add(photonSprite);
+
+      // Swirling relativistic accretion disk
+      const diskGeo = this.trackGeo(new THREE.RingGeometry(1.15, 3.8, 96, 1));
+      const diskMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: ACCRETION_VERT,
+          fragmentShader: ACCRETION_FRAG,
+          uniforms: { uTime: { value: 0 } },
+          transparent: true,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.starShaderMats.push(diskMat);
+      const diskMesh = new THREE.Mesh(diskGeo, diskMat);
+      diskMesh.rotation.x = Math.PI * 0.5 - 0.22;
+      diskMesh.scale.setScalar(radius * 0.82);
+      group.add(diskMesh);
+    } else {
+      const geo = this.trackGeo(new THREE.SphereGeometry(radius, 36, 36));
+      const mat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: STAR_VERT,
+          fragmentShader: STAR_FRAG,
+          uniforms: {
+            uColor: { value: new THREE.Color(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]) },
+            uTime: { value: 0 },
+            uSeed: { value: (star.seed % 1000) * 0.01 },
+          },
+        }),
+      );
+      this.starShaderMats.push(mat);
+      group.add(new THREE.Mesh(geo, mat));
+
+      // Additive volumetric corona halo
+      const haloTex = this.trackTex(createRadialGlowTexture(star.colorRgb, false));
+      const haloSprite = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: haloTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: star.starKind === 'BrownDwarf' ? 0.45 : 0.85,
+          }),
+        ),
+      );
+      haloSprite.scale.set(radius * 5.6, radius * 5.6, 1);
+      group.add(haloSprite);
+
+      if (star.starKind === 'Pulsar') {
+        const jets = new THREE.Group();
+        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.52, radius * 8.0, 24, 1, true));
+        const jetMat = this.trackMat(
+          new THREE.MeshBasicMaterial({
+            color: 0x7dd3fc,
+            transparent: true,
+            opacity: 0.42,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        const topJet = new THREE.Mesh(coneGeo, jetMat);
+        topJet.position.y = radius * 4.0;
+        topJet.rotation.x = Math.PI;
+        const botJet = new THREE.Mesh(coneGeo, jetMat);
+        botJet.position.y = -radius * 4.0;
+        jets.add(topJet, botJet);
+        jets.rotation.z = 0.45;
+        group.add(jets);
+        this.pulsarJets = jets;
       }
     }
-    return best;
+
+    // Invisible click hit sphere
+    const hitMesh = new THREE.Mesh(
+      this.trackGeo(new THREE.SphereGeometry(Math.max(radius * 1.45, 1.2), 16, 16)),
+      this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+    );
+    group.add(hitMesh);
+    this.pickables.push({ mesh: hitMesh, kind, index: 0, label });
+
+    return group;
+  }
+
+  private buildOrbitLine(
+    radius: number,
+    eccentricity: number,
+    inclination: number,
+    ascNode: number,
+    colorHex: number,
+    opacity: number,
+  ): THREE.LineLoop {
+    const segs = 128;
+    const pts: THREE.Vector3[] = [];
+    const b = radius * Math.sqrt(Math.max(0.05, 1 - eccentricity * eccentricity));
+    const c = radius * eccentricity;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const lx = Math.cos(a) * radius - c;
+      const lz = Math.sin(a) * b;
+      const y = lz * Math.sin(inclination);
+      const z = lz * Math.cos(inclination);
+      const cosN = Math.cos(ascNode);
+      const sinN = Math.sin(ascNode);
+      pts.push(new THREE.Vector3(lx * cosN - z * sinN, y, lx * sinN + z * cosN));
+    }
+    const geo = this.trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
+    const mat = this.trackMat(
+      new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity }),
+    );
+    return new THREE.LineLoop(geo, mat);
+  }
+
+  private buildAsteroidBelt(
+    orbitRadius: number,
+    isKuiper: boolean,
+    seed: number,
+  ): void {
+    const count = isKuiper ? 1100 : 850;
+    const rand = seededRand(seed);
+    const geo = this.trackGeo(new THREE.DodecahedronGeometry(1, 0));
+    const mat = this.trackMat(
+      new THREE.MeshStandardMaterial({
+        color: isKuiper ? 0x9ec5e8 : 0xb09b82,
+        roughness: 0.88,
+        metalness: 0.12,
+      }),
+    );
+    const inst = new THREE.InstancedMesh(geo, mat, count);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    const halfWidth = isKuiper ? 1.8 : 1.05;
+    const maxY = isKuiper ? 0.55 : 0.30;
+
+    for (let i = 0; i < count; i++) {
+      const ang = rand() * Math.PI * 2;
+      const r = orbitRadius + (rand() + rand() - 1.0) * halfWidth;
+      const y = (rand() + rand() - 1.0) * maxY;
+      dummy.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
+      dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+      const s = (isKuiper ? 0.055 : 0.048) + Math.pow(rand(), 3.0) * 0.14;
+      dummy.scale.set(s * (0.7 + rand() * 0.6), s * (0.6 + rand() * 0.5), s * (0.7 + rand() * 0.6));
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+
+      const shade = 0.62 + rand() * 0.5;
+      if (isKuiper) col.setRGB(0.62 * shade, 0.78 * shade, 0.94 * shade);
+      else col.setRGB(0.74 * shade, 0.66 * shade, 0.56 * shade);
+      inst.setColorAt(i, col);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    this.systemRoot.add(inst);
+    this.belts.push({ mesh: inst, speed: isKuiper ? 0.015 : 0.032 });
+  }
+
+  private buildOrbitalInfrastructure(
+    parentPivot: THREE.Group,
+    planetRadius: number,
+    body: SystemBodyView,
+    ctx: OrreryOrbitContext,
+    gen: number,
+  ): void {
+    const ls = body.liveState;
+    if (!ls) return;
+
+    const ownerColor = new THREE.Color(ls.ownerColor || '#38bdf8');
+
+    // 1. 3D Stargate with swirling cyan plasma portal & rim pylons
+    if (ls.hasStargate) {
+      const gateGroup = new THREE.Group();
+      const gateR = Math.max(0.28, planetRadius * 0.34);
+      const torusGeo = this.trackGeo(new THREE.TorusGeometry(gateR, gateR * 0.11, 14, 42));
+      const torusMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 0.75,
+          metalness: 0.85,
+          roughness: 0.22,
+        }),
+      );
+      gateGroup.add(new THREE.Mesh(torusGeo, torusMat));
+
+      // 6 chevron pylons
+      const pylonGeo = this.trackGeo(new THREE.BoxGeometry(gateR * 0.16, gateR * 0.24, gateR * 0.22));
+      const pylonMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: 0x22d3ee,
+          emissiveIntensity: 0.9,
+          metalness: 0.6,
+          roughness: 0.3,
+        }),
+      );
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const p = new THREE.Mesh(pylonGeo, pylonMat);
+        p.position.set(Math.cos(a) * gateR, Math.sin(a) * gateR, 0);
+        p.rotation.z = a;
+        gateGroup.add(p);
+      }
+
+      // Animated vortex disc inside the Stargate
+      const portalGeo = this.trackGeo(new THREE.CircleGeometry(gateR * 0.92, 32));
+      const portalMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: STARGATE_PORTAL_VERT,
+          fragmentShader: STARGATE_PORTAL_FRAG,
+          uniforms: { uTime: { value: 0 } },
+          transparent: true,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.stargatePortalMat = portalMat;
+      gateGroup.add(new THREE.Mesh(portalGeo, portalMat));
+
+      const gateDist = planetRadius * 2.05;
+      gateGroup.position.set(gateDist, planetRadius * 0.28, 0.25);
+      gateGroup.rotation.y = -0.55;
+      parentPivot.add(gateGroup);
+      this.stargateRingGroup = gateGroup;
+    }
+
+    // 2. 3D Procedural Orbital Starbase (scaled by tier 1..5)
+    if (ls.hasStarbase) {
+      const tier = Math.max(1, Math.min(5, ctx.starbaseTier ?? 2));
+      const sbScale = 0.22 + tier * 0.045;
+      const sb = new THREE.Group();
+
+      const hullMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          metalness: 0.78,
+          roughness: 0.3,
+        }),
+      );
+      const accentMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: ownerColor,
+          emissive: ownerColor,
+          emissiveIntensity: 0.85,
+          metalness: 0.5,
+          roughness: 0.25,
+        }),
+      );
+
+      // Central spire
+      const spire = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.14 * sbScale, 0.28 * sbScale, 1.55 * sbScale, 12)),
+        hullMat,
+      );
+      sb.add(spire);
+
+      // Habitat ring
+      const habRing = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.68 * sbScale, 0.095 * sbScale, 10, 28)),
+        hullMat,
+      );
+      habRing.rotation.x = Math.PI * 0.5;
+      sb.add(habRing);
+
+      // Glowing command core band
+      const coreBand = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.42 * sbScale, 0.055 * sbScale, 8, 24)),
+        accentMat,
+      );
+      coreBand.rotation.x = Math.PI * 0.5;
+      coreBand.position.y = 0.22 * sbScale;
+      sb.add(coreBand);
+
+      // 4 docking arms
+      const armGeo = this.trackGeo(new THREE.BoxGeometry(1.4 * sbScale, 0.07 * sbScale, 0.1 * sbScale));
+      const arm1 = new THREE.Mesh(armGeo, hullMat);
+      const arm2 = new THREE.Mesh(armGeo, hullMat);
+      arm2.rotation.y = Math.PI * 0.5;
+      sb.add(arm1, arm2);
+
+      sb.position.set(-planetRadius * 1.78, planetRadius * 0.52, -planetRadius * 0.5);
+      parentPivot.add(sb);
+      this.starbaseGroup = sb;
+    }
+
+    // 3. 3D Holographic ECM Jammer Energy Dome
+    if (ls.hasJammer) {
+      const ecmGeo = this.trackGeo(new THREE.SphereGeometry(planetRadius * 1.38, 32, 24));
+      const ecmMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: ECM_DOME_VERT,
+          fragmentShader: ECM_DOME_FRAG,
+          uniforms: { uTime: { value: 0 } },
+          transparent: true,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.ecmDomeMat = ecmMat;
+      parentPivot.add(new THREE.Mesh(ecmGeo, ecmMat));
+    }
+
+    // 4. Real 3D Quaternius Ship Models for Stationed Fleets in Orbit!
+    const orbitingFleets = ctx.fleets.slice(0, 18);
+    orbitingFleets.forEach((fl, idx) => {
+      const empHex = ctx.empireColors[fl.emp - 1] ?? ls.ownerColor ?? '#38bdf8';
+      const empCol = new THREE.Color(empHex);
+      const shipGroup = new THREE.Group();
+      const orbitR = planetRadius * (1.75 + (idx % 4) * 0.42 + Math.floor(idx / 4) * 0.18);
+      const angle = (idx / Math.max(1, orbitingFleets.length)) * Math.PI * 2 + idx * 0.45;
+      const inclination = ((idx % 5) - 2) * 0.22;
+      const ascNode = idx * 1.15;
+      const speed = 0.28 + (idx % 3) * 0.08;
+
+      // Engine glow plume
+      const plumeGeo = this.trackGeo(new THREE.ConeGeometry(0.055, 0.24, 10));
+      plumeGeo.rotateX(Math.PI * 0.5);
+      const plumeMat = this.trackMat(
+        new THREE.MeshBasicMaterial({
+          color: empCol.clone().lerp(new THREE.Color(0xffffff), 0.45),
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      const plume = new THREE.Mesh(plumeGeo, plumeMat);
+      plume.position.z = -0.22;
+      shipGroup.add(plume);
+
+      // Clickable hit sphere for the ship
+      const hitMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(0.32, 10, 10)),
+        this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+      );
+      shipGroup.add(hitMesh);
+
+      const hpPct = fl.maxPower > 0 ? Math.round((fl.power / fl.maxPower) * 100) : 100;
+      const shipLabel = `Fleet F#${fl.id} · ${fl.type.toUpperCase()} · ${hpPct}% HP (click for 3D Ship View)`;
+      this.pickables.push({ mesh: hitMesh, kind: 'fleet', index: fl.id, label: shipLabel });
+
+      parentPivot.add(shipGroup);
+      this.ships.push({
+        fleet: fl,
+        group: shipGroup,
+        orbitR,
+        angle,
+        speed,
+        inclination,
+        ascNode,
+        hitMesh,
+      });
+
+      // Async load the real Quaternius GLB hull and attach it to shipGroup
+      void loadShipAsset(fl.type)
+        .then((asset) => {
+          if (gen !== this.buildGeneration) return;
+          const hullMat = this.trackMat(
+            new THREE.MeshStandardMaterial({
+              map: asset.texture ?? undefined,
+              color: empCol.clone().lerp(new THREE.Color(0xffffff), 0.35),
+              emissive: empCol,
+              emissiveIntensity: 0.22,
+              metalness: 0.62,
+              roughness: 0.34,
+            }),
+          );
+          const mesh = new THREE.Mesh(asset.geometry, hullMat);
+          const s = shipClassScale(fl.type);
+          mesh.scale.setScalar(s);
+          shipGroup.add(mesh);
+        })
+        .catch(() => {
+          // Fallback sleek wedge if GLB fails to load
+          if (gen !== this.buildGeneration) return;
+          const fallbackGeo = this.trackGeo(new THREE.ConeGeometry(0.08, 0.28, 4));
+          fallbackGeo.rotateX(Math.PI * 0.5);
+          const fallbackMat = this.trackMat(
+            new THREE.MeshStandardMaterial({ color: empCol, emissive: empCol, emissiveIntensity: 0.4 }),
+          );
+          shipGroup.add(new THREE.Mesh(fallbackGeo, fallbackMat));
+        });
+    });
+  }
+
+  private buildSystemScene(sys: StarSystemView, ctx: OrreryOrbitContext): void {
+    const gen = this.buildGeneration;
+
+    // 1. Subtle ecliptic reference rings
+    const eclipticRadii = [8, 16, 24, 32];
+    for (const r of eclipticRadii) {
+      this.systemRoot.add(this.buildOrbitLine(r, 0, 0, 0, 0x38bdf8, 0.06));
+    }
+
+    // 2. Host star(s) + real PointLight illumination
+    this.starGroup = new THREE.Group();
+    this.systemRoot.add(this.starGroup);
+
+    const isBinary = Boolean(sys.companionStar);
+    const star1R = sys.star.starKind === 'BlackHole' ? 1.55 : isBinary ? 1.45 : 1.85;
+    this.star1Pivot = this.buildStarMesh(
+      sys.star,
+      star1R,
+      `${sys.star.spectralClass} Host Star (${Math.round(sys.star.tempK)} K)`,
+      'star',
+    );
+    this.starGroup.add(this.star1Pivot);
+
+    const star1Col = new THREE.Color(sys.star.colorRgb[0], sys.star.colorRgb[1], sys.star.colorRgb[2]);
+    this.starLight1 = new THREE.PointLight(star1Col, 3.2, 160, 0.55);
+    this.star1Pivot.add(this.starLight1);
+
+    if (sys.companionStar) {
+      this.star2Pivot = this.buildStarMesh(
+        sys.companionStar,
+        1.05,
+        `${sys.companionStar.spectralClass} Companion Star B (${Math.round(sys.companionStar.tempK)} K)`,
+        'star2',
+      );
+      this.starGroup.add(this.star2Pivot);
+      const star2Col = new THREE.Color(
+        sys.companionStar.colorRgb[0],
+        sys.companionStar.colorRgb[1],
+        sys.companionStar.colorRgb[2],
+      );
+      this.starLight2 = new THREE.PointLight(star2Col, 1.8, 120, 0.65);
+      this.star2Pivot.add(this.starLight2);
+    }
+
+    // 3. Orbiting planets, belts, moons, rings, comet, and living orbital infrastructure
+    const nonCometBodies = sys.bodies
+      .map((body, idx) => ({ body, idx }))
+      .filter((item) => item.body.bodyType !== 'Comet')
+      .sort((a, b) => a.body.orbitAu - b.body.orbitAu);
+
+    const maxLogAu = Math.max(
+      ...sys.bodies.map((b) => Math.log10(Math.max(0.08, b.orbitAu) + 0.15)),
+      0.5,
+    );
+    const minLogAu = Math.log10(0.08 + 0.15);
+    const minOrbitR = isBinary ? 5.8 : 4.6;
+    const baseMaxOrbitR = 32.0;
+
+    const rawOrbitR = (au: number): number => {
+      const logV = Math.log10(Math.max(0.08, au) + 0.15);
+      const t = Math.max(0, Math.min(1, (logV - minLogAu) / Math.max(0.01, maxLogAu - minLogAu)));
+      return minOrbitR + t * (baseMaxOrbitR - minOrbitR);
+    };
+
+    const estimateVisualRadius = (body: SystemBodyView, idx: number): number => {
+      if (body.bodyType === 'Comet') return 0.24;
+      if (body.bodyType === 'GasGiant') return 1.15;
+      if (body.bodyType === 'IceGiant') return 0.88;
+      if (idx === sys.primaryIndex) return 0.78;
+      return Math.max(0.32, Math.min(0.72, 0.34 + Math.log10(Math.max(0.4, body.radiusEarth) + 1) * 0.42));
+    };
+
+    const estimateHalfFootprint = (body: SystemBodyView, idx: number): number => {
+      if (body.bodyType === 'KuiperBelt') return 2.1;
+      if (body.bodyType === 'AsteroidBelt') return 1.45;
+      const vr = estimateVisualRadius(body, idx);
+      const moonCount = Math.min(4, body.moons?.length ?? 0);
+      let extent = vr * (body.hasRings ? 2.65 : 1.35);
+      if (moonCount > 0) {
+        extent = Math.max(extent, vr * (body.hasRings ? 2.65 : 1.75) + (moonCount - 1) * vr * 0.55 + 0.3);
+      }
+      if (idx === sys.primaryIndex && (body.liveState?.hasStargate || ctx.fleets.length > 0)) {
+        extent = Math.max(extent, vr * 2.75);
+      }
+      return extent;
+    };
+
+    // Enforce collision-free radial clearance between every adjacent planet/belt orbit
+    const resolvedOrbitR = new Map<number, number>();
+    let prevOuterEdge = isBinary ? 4.2 : 3.2;
+    for (const { body, idx } of nonCometBodies) {
+      const footprint = estimateHalfFootprint(body, idx);
+      const isBelt = body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt';
+      const eccMargin = isBelt ? 0.0 : 0.75;
+      const desired = rawOrbitR(body.orbitAu);
+      const minAllowed = prevOuterEdge + footprint + eccMargin + 0.85;
+      const finalR = Math.max(desired, minAllowed);
+      resolvedOrbitR.set(idx, finalR);
+      prevOuterEdge = finalR + footprint + eccMargin;
+    }
+
+    const starColorVec = new THREE.Vector3(sys.star.colorRgb[0], sys.star.colorRgb[1], sys.star.colorRgb[2]);
+
+    sys.bodies.forEach((body, idx) => {
+      const orbitR = resolvedOrbitR.get(idx) ?? rawOrbitR(body.orbitAu);
+
+      if (body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt') {
+        this.buildAsteroidBelt(orbitR, body.bodyType === 'KuiperBelt', body.seed);
+        return;
+      }
+
+      const isPrimary = idx === sys.primaryIndex;
+      const isComet = body.bodyType === 'Comet';
+      const rand = seededRand(body.seed + idx * 17);
+      const eccentricity = isComet ? 0.56 : 0.015 + rand() * 0.025;
+      const inclination = isComet ? 0.32 : (rand() - 0.5) * 0.08;
+      const ascNode = rand() * Math.PI * 2;
+
+      // Orbit path line
+      const orbitColor = isPrimary
+        ? 0x38bdf8
+        : isComet
+          ? 0x7dd3fc
+          : 0x64748b;
+      const orbitOpacity = isPrimary ? 0.52 : isComet ? 0.34 : 0.22;
+      this.systemRoot.add(
+        this.buildOrbitLine(orbitR, eccentricity, inclination, ascNode, orbitColor, orbitOpacity),
+      );
+
+      const pivot = new THREE.Group();
+      this.systemRoot.add(pivot);
+
+      const visualRadius = estimateVisualRadius(body, idx);
+
+      let mesh: THREE.Mesh;
+      let planetMat: THREE.ShaderMaterial | undefined;
+
+      if (isComet) {
+        // Irregular craggy icy comet nucleus (deformed icosahedron)
+        const nucGeo = this.trackGeo(new THREE.IcosahedronGeometry(visualRadius, 2));
+        const posAttr = nucGeo.attributes.position;
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const vx = posAttr.getX(vi);
+          const vy = posAttr.getY(vi);
+          const vz = posAttr.getZ(vi);
+          const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+          const nx = vx / len;
+          const ny = vy / len;
+          const nz = vz / len;
+          const lump =
+            1.0 +
+            0.26 * Math.sin(nx * 3.7 + ny * 2.9 + body.seed) * Math.cos(nz * 4.1 - ny * 2.3) +
+            0.14 * Math.sin(nx * 8.2 - nz * 7.5 + body.seed * 0.3);
+          posAttr.setXYZ(vi, vx * lump * 1.25, vy * lump * 0.82, vz * lump * 0.95);
+        }
+        nucGeo.computeVertexNormals();
+        const nucMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xa8c8dc,
+            roughness: 0.92,
+            metalness: 0.05,
+            flatShading: true,
+          }),
+        );
+        mesh = new THREE.Mesh(nucGeo, nucMat);
+        pivot.add(mesh);
+
+        // Soft glowing icy coma around nucleus
+        const comaTex = this.trackTex(createRadialGlowTexture([0.55, 0.88, 1.0], false));
+        const coma = new THREE.Sprite(
+          this.trackMat(
+            new THREE.SpriteMaterial({
+              map: comaTex,
+              blending: THREE.AdditiveBlending,
+              transparent: true,
+              depthWrite: false,
+              opacity: 0.85,
+            }),
+          ),
+        );
+        coma.scale.set(1.55, 1.55, 1);
+        pivot.add(coma);
+
+        // Volumetric soft-edged dual anti-solar tails (flaring outward from head along +Z)
+        const tailGroup = new THREE.Group();
+
+        // 1. Straight electric-blue ion tail (narrow at head, gentle flare outward)
+        const ionLen = 5.4;
+        const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.62, 0.14, ionLen, 24, 1, true));
+        // CylinderGeometry has +Y at top (radiusTop=0.62, uv.y=1) and -Y at bottom (radiusBottom=0.14, uv.y=0)
+        ionGeo.rotateX(Math.PI * 0.5);
+        ionGeo.translate(0, 0, ionLen * 0.5 + 0.04);
+        const ionMat = this.trackMat(
+          new THREE.ShaderMaterial({
+            vertexShader: COMET_TAIL_VERT,
+            fragmentShader: COMET_TAIL_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(0x38bdf8) },
+              uTime: { value: 0 },
+              uOpacity: { value: 0.58 },
+              uSpeed: { value: 4.2 },
+            },
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        this.starShaderMats.push(ionMat);
+        tailGroup.add(new THREE.Mesh(ionGeo, ionMat));
+
+        // 2. Broader warm golden-cream dust tail slightly offset
+        const dustLen = 4.4;
+        const dustGeo = this.trackGeo(new THREE.CylinderGeometry(1.05, 0.18, dustLen, 24, 1, true));
+        dustGeo.rotateX(Math.PI * 0.5);
+        dustGeo.translate(0, 0, dustLen * 0.5 + 0.06);
+        const dustMat = this.trackMat(
+          new THREE.ShaderMaterial({
+            vertexShader: COMET_TAIL_VERT,
+            fragmentShader: COMET_TAIL_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(0xfbbf24) },
+              uTime: { value: 0 },
+              uOpacity: { value: 0.34 },
+              uSpeed: { value: 2.1 },
+            },
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        this.starShaderMats.push(dustMat);
+        const dustMesh = new THREE.Mesh(dustGeo, dustMat);
+        dustMesh.rotation.y = 0.24;
+        tailGroup.add(dustMesh);
+        pivot.add(tailGroup);
+
+        const hitMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(0.85, 12, 12)),
+          this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+        );
+        pivot.add(hitMesh);
+        this.pickables.push({
+          mesh: hitMesh,
+          kind: 'planet',
+          index: idx,
+          label: `${body.name} · Eccentric Comet (${body.orbitAu.toFixed(2)} AU)`,
+        });
+
+        this.planets.push({
+          bodyIndex: idx,
+          body,
+          orbitRadius: orbitR,
+          eccentricity,
+          inclination,
+          ascendingNode: ascNode,
+          baseAngle: body.orbitAngleRad,
+          angularSpeed: 0.26,
+          visualRadius,
+          pivot,
+          mesh,
+          hitMesh,
+          moons: [],
+          cometTailGroup: tailGroup,
+        });
+        return;
+      }
+
+      // Bake procedural equirectangular planet surface texture using existing WebGL2 shader!
+      const texCanvas = renderPlanetEquirectCanvas(body, sys.star, 512, 256);
+      const geo = this.trackGeo(new THREE.SphereGeometry(visualRadius, 36, 28));
+      if (texCanvas) {
+        const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.needsUpdate = true;
+
+        planetMat = this.trackMat(
+          new THREE.ShaderMaterial({
+            vertexShader: PLANET_3D_VERT,
+            fragmentShader: PLANET_3D_FRAG,
+            uniforms: {
+              uMap: { value: tex },
+              uStarPos: { value: new THREE.Vector3(0, 0, 0) },
+              uStarColor: { value: starColorVec.clone() },
+              uAtmoColor: {
+                value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
+              },
+              uAtmoDensity: { value: body.atmoDensity },
+              uPopNorm: { value: body.liveState?.popNorm ?? 0 },
+              uWaterPct: { value: body.waterPct },
+            },
+          }),
+        );
+        mesh = new THREE.Mesh(geo, planetMat);
+      } else {
+        mesh = new THREE.Mesh(
+          geo,
+          this.trackMat(
+            new THREE.MeshStandardMaterial({
+              color: bodyFallbackColor(body.bodyType, body.atmoColorRgb),
+              roughness: 0.72,
+            }),
+          ),
+        );
+      }
+      mesh.rotation.z = (rand() - 0.5) * 0.42;
+      pivot.add(mesh);
+
+      // Planetary rings
+      if (body.hasRings) {
+        const inner = visualRadius * Math.max(1.25, body.ringInner);
+        const outer = visualRadius * Math.min(2.6, Math.max(body.ringOuter, 1.85));
+        const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 72, 1));
+        const ringMat = this.trackMat(
+          new THREE.ShaderMaterial({
+            vertexShader: RING_3D_VERT,
+            fragmentShader: RING_3D_FRAG,
+            uniforms: {
+              uInner: { value: inner },
+              uOuter: { value: outer },
+              uColor: {
+                value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
+              },
+            },
+            transparent: true,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.rotation.x = Math.PI * 0.5 + 0.34;
+        ringMesh.rotation.y = 0.22;
+        pivot.add(ringMesh);
+      }
+
+      // Orbiting 3D moons
+      const moonEntries: OrbitingPlanetEntry['moons'] = [];
+      const moons = body.moons ?? [];
+      moons.slice(0, 4).forEach((m, mi) => {
+        const mPivot = new THREE.Group();
+        const mOrbitR = visualRadius * (body.hasRings ? 2.65 : 1.75) + mi * visualRadius * 0.55;
+        const mRad = Math.max(0.08, Math.min(0.18, visualRadius * 0.22));
+        const mTexCanvas = renderPlanetEquirectCanvas(m, sys.star, 128, 64);
+        const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
+        const mMat = this.trackMat(
+          mTexCanvas
+            ? new THREE.MeshStandardMaterial({
+                map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
+                roughness: 0.85,
+              })
+            : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
+        );
+        const mMesh = new THREE.Mesh(mGeo, mMat);
+        mPivot.add(mMesh);
+
+        // Clickable hit sphere for the moon
+        const mHitMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(Math.max(mRad * 2.2, 0.32), 10, 10)),
+          this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+        );
+        mPivot.add(mHitMesh);
+        this.pickables.push({
+          mesh: mHitMesh,
+          kind: 'moon',
+          index: idx,
+          moonIndex: mi,
+          label: `${m.name} · ${m.bodyType} Moon of ${body.name}`,
+        });
+
+        pivot.add(mPivot);
+
+        // Faint moon orbit ring
+        const mLine = this.buildOrbitLine(mOrbitR, 0, 0.14 + mi * 0.08, mi * 0.8, 0x94a3b8, 0.16);
+        pivot.add(mLine);
+
+        moonEntries.push({
+          name: m.name,
+          bodyType: m.bodyType,
+          visualRadius: mRad,
+          pivot: mPivot,
+          orbitR: mOrbitR,
+          angle: m.orbitAngleRad,
+          speed: 0.45 + mi * 0.18,
+          inclination: 0.14 + mi * 0.08,
+          mesh: mMesh,
+        });
+      });
+
+      // Living Orbital Infrastructure & 3D Ships around Primary World!
+      if (isPrimary) {
+        this.buildOrbitalInfrastructure(pivot, visualRadius, body, ctx, gen);
+      }
+
+      // Clickable hit sphere (generous radius for effortless clicking)
+      const hitMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(Math.max(visualRadius * 1.45, 0.85), 14, 14)),
+        this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+      );
+      pivot.add(hitMesh);
+      const fleetBadge = isPrimary && ctx.fleets.length > 0 ? ` · ${ctx.fleets.length} fleets` : '';
+      this.pickables.push({
+        mesh: hitMesh,
+        kind: 'planet',
+        index: idx,
+        label: `${isPrimary ? '★ ' : ''}${body.name} · ${body.bodyType} (${body.orbitAu.toFixed(2)} AU${fleetBadge})`,
+      });
+
+      // Kepler-inspired angular speed (inner worlds move faster)
+      const angularSpeed = 0.42 / Math.pow(Math.max(0.25, body.orbitAu), 0.58);
+
+      this.planets.push({
+        bodyIndex: idx,
+        body,
+        orbitRadius: orbitR,
+        eccentricity,
+        inclination,
+        ascendingNode: ascNode,
+        baseAngle: body.orbitAngleRad,
+        angularSpeed: Math.min(0.85, Math.max(0.04, angularSpeed)),
+        visualRadius,
+        pivot,
+        mesh,
+        hitMesh,
+        planetMat,
+        moons: moonEntries,
+      });
+    });
   }
 
   private readonly tick = (now: number): void => {
     this.rafId = null;
-    if (!this.active || !this.sys) return;
-    this.draw((now - this.startMs) * 0.001);
+    if (!this.active || !this.sys || !this.renderer) return;
+
+    const dt = Math.min(0.05, Math.max(0, (now - this.lastFrameMs) * 0.001));
+    this.lastFrameMs = now;
+    if (!this.paused) {
+      this.simTime += dt;
+    }
+
+    this.resizeIfNeeded();
+    this.updateScene(this.simTime, dt);
+    this.renderer.render(this.scene, this.camera);
     this.rafId = requestAnimationFrame(this.tick);
   };
 
-  private drawStar(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    star: StarView,
-    rad: number,
-    t: number,
-  ): void {
-    const rgb = rgbTuple(star.colorRgb);
-    if (star.starKind === 'BlackHole') {
-      // Swirling accretion glow + black event horizon + photon ring
-      const g = ctx.createRadialGradient(x, y, rad * 0.7, x, y, rad * 2.8);
-      g.addColorStop(0, 'rgba(255, 196, 110, 0.95)');
-      g.addColorStop(0.38, 'rgba(249, 115, 22, 0.45)');
-      g.addColorStop(1, 'rgba(249, 115, 22, 0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, rad * 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#000000';
-      ctx.beginPath();
-      ctx.arc(x, y, rad * 0.72, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 224, 160, 0.95)';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      return;
+  private resizeIfNeeded(): void {
+    if (!this.renderer) return;
+    const w = Math.max(1, this.canvas.clientWidth || 780);
+    const h = Math.max(1, this.canvas.clientHeight || 420);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const needResize =
+      Math.abs(this.canvas.width - Math.round(w * dpr)) > 1 ||
+      Math.abs(this.canvas.height - Math.round(h * dpr)) > 1;
+    if (needResize) {
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
     }
-
-    if (star.starKind === 'Pulsar') {
-      // Sweeping relativistic jet beams
-      const jetAng = t * 2.8;
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(jetAng);
-      for (const dir of [-1, 1]) {
-        const g = ctx.createLinearGradient(0, 0, dir * rad * 4.2, 0);
-        g.addColorStop(0, 'rgba(125, 211, 252, 0.85)');
-        g.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(dir * rad * 4.2, -rad * 0.75);
-        ctx.lineTo(dir * rad * 4.2, rad * 0.75);
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-
-    const corona = ctx.createRadialGradient(x, y, rad * 0.4, x, y, rad * 2.5);
-    corona.addColorStop(0, `rgba(${rgb}, 0.95)`);
-    corona.addColorStop(0.45, `rgba(${rgb}, 0.32)`);
-    corona.addColorStop(1, `rgba(${rgb}, 0)`);
-    ctx.fillStyle = corona;
-    ctx.beginPath();
-    ctx.arc(x, y, rad * 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = star.starKind === 'BrownDwarf' ? '#7a1f34' : `rgb(${rgb})`;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
   }
 
-  private draw(t: number): void {
-    const sys = this.sys;
-    const ctx = this.ctx;
-    if (!sys || !ctx) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cssW = Math.max(1, this.canvas.clientWidth || 780);
-    const cssH = Math.max(1, this.canvas.clientHeight || 390);
-    const bufW = Math.round(cssW * dpr);
-    const bufH = Math.round(cssH * dpr);
-    if (this.canvas.width !== bufW || this.canvas.height !== bufH) {
-      this.canvas.width = bufW;
-      this.canvas.height = bufH;
+  private updateScene(t: number, dt: number): void {
+    // 1. Animate star shaders, binary orbit & pulsar jets
+    for (const m of this.starShaderMats) {
+      m.uniforms.uTime.value = t;
+    }
+    const primaryStarPos = new THREE.Vector3(0, 0, 0);
+    if (this.star1Pivot && this.star2Pivot) {
+      const binAng = t * 0.42;
+      this.star1Pivot.position.set(Math.cos(binAng) * 1.45, 0, Math.sin(binAng) * 1.45);
+      this.star2Pivot.position.set(-Math.cos(binAng) * 1.85, 0, -Math.sin(binAng) * 1.85);
+      primaryStarPos.copy(this.star1Pivot.position);
+    }
+    if (this.pulsarJets) {
+      this.pulsarJets.rotation.y = t * 3.8;
     }
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#05080f';
-    ctx.fillRect(0, 0, cssW, cssH);
-
-    // Subtle background starfield
-    ctx.fillStyle = 'rgba(180, 210, 255, 0.25)';
-    for (let i = 0; i < 65; i++) {
-      const h1 = Math.sin((i + 1) * 127.1 + sys.systemSeed * 0.01) * 43758.5453;
-      const h2 = Math.sin((i + 1) * 269.5 + sys.systemSeed * 0.02) * 43758.5453;
-      const sx = (h1 - Math.floor(h1)) * cssW;
-      const sy = (h2 - Math.floor(h2)) * cssH;
-      ctx.fillRect(sx, sy, 1.2, 1.2);
+    // 2. Rotate asteroid & Kuiper belts prograde (matching planet orbital direction)
+    for (const b of this.belts) {
+      b.mesh.rotation.y = -t * b.speed;
     }
 
-    const cx = cssW * 0.5;
-    const cy = cssH * 0.5;
-    const maxR = Math.min(cssW, cssH) * 0.455;
-    const minR = sys.companionStar ? 38 : 28;
-    const count = Math.max(1, sys.bodies.length);
-    const stepR = (maxR - minR) / count;
+    // 3. Update planets, moons & comet tails
+    for (const p of this.planets) {
+      const ang = p.baseAngle + t * p.angularSpeed * 0.45;
+      const bSemi = p.orbitRadius * Math.sqrt(Math.max(0.05, 1 - p.eccentricity * p.eccentricity));
+      const cOff = p.orbitRadius * p.eccentricity;
+      const lx = Math.cos(ang) * p.orbitRadius - cOff;
+      const lz = Math.sin(ang) * bSemi;
+      const y = lz * Math.sin(p.inclination);
+      const z = lz * Math.cos(p.inclination);
+      const cosN = Math.cos(p.ascendingNode);
+      const sinN = Math.sin(p.ascendingNode);
+      p.pivot.position.set(lx * cosN - z * sinN, y, lx * sinN + z * cosN);
 
-    this.hits = [];
+      p.mesh.rotation.y = t * 0.32;
+      if (p.planetMat) {
+        p.planetMat.uniforms.uStarPos.value.copy(primaryStarPos);
+      }
 
-    // 1. Center Star (or tight Binary pair)
-    if (sys.companionStar) {
-      const binR = 13;
-      const binAng = t * 0.65;
-      const x1 = cx + Math.cos(binAng) * binR * 0.65;
-      const y1 = cy + Math.sin(binAng) * binR * 0.65;
-      const x2 = cx - Math.cos(binAng) * binR * 1.15;
-      const y2 = cy - Math.sin(binAng) * binR * 1.15;
-      this.drawStar(ctx, x1, y1, sys.star, 11, t);
-      this.drawStar(ctx, x2, y2, sys.companionStar, 7.5, t);
-      this.hits.push({ target: 'star', x: x1, y: y1, r: 12 });
-      this.hits.push({ target: 'star2', x: x2, y: y2, r: 9 });
-    } else {
-      const sRad =
-        sys.star.starKind === 'WhiteDwarf' || sys.star.starKind === 'Pulsar' ? 8.5 : 13;
-      this.drawStar(ctx, cx, cy, sys.star, sRad, t);
-      this.hits.push({ target: 'star', x: cx, y: cy, r: 14 });
+      if (p.cometTailGroup) {
+        // Orient comet dual tails directly away from host star
+        const away = p.pivot.position.clone().sub(primaryStarPos).normalize();
+        const target = p.pivot.position.clone().add(away);
+        p.cometTailGroup.lookAt(target);
+      }
+
+      for (const m of p.moons) {
+        const ma = m.angle + t * m.speed;
+        m.pivot.position.set(
+          Math.cos(ma) * m.orbitR,
+          Math.sin(ma) * m.orbitR * Math.sin(m.inclination),
+          Math.sin(ma) * m.orbitR * Math.cos(m.inclination),
+        );
+        m.mesh.rotation.y = t * 0.5;
+      }
     }
 
-    // 2. Orbits & Bodies
-    for (let i = 0; i < sys.bodies.length; i++) {
-      const body = sys.bodies[i];
-      const orbitR = minR + (i + 0.65) * stepR;
-      const isPrimary = i === sys.primaryIndex;
-      const isHovered = this.hovered === i;
+    // 4. Animate Stargate, Starbase, ECM dome & orbiting 3D ships
+    if (this.stargatePortalMat) {
+      this.stargatePortalMat.uniforms.uTime.value = t;
+    }
+    if (this.stargateRingGroup) {
+      this.stargateRingGroup.rotation.z = t * 0.35;
+    }
+    if (this.starbaseGroup) {
+      this.starbaseGroup.rotation.y = t * 0.45;
+    }
+    if (this.ecmDomeMat) {
+      this.ecmDomeMat.uniforms.uTime.value = t;
+    }
 
-      if (body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt') {
-        const isKuiper = body.bodyType === 'KuiperBelt';
-        const bandW = Math.max(8, stepR * 0.42);
-        ctx.beginPath();
-        ctx.arc(cx, cy, orbitR, 0, Math.PI * 2);
-        ctx.strokeStyle = isKuiper ? 'rgba(125, 211, 252, 0.14)' : 'rgba(203, 184, 152, 0.15)';
-        ctx.lineWidth = bandW;
-        ctx.stroke();
-        ctx.lineWidth = 1;
+    for (const s of this.ships) {
+      const a = s.angle + t * s.speed;
+      const aNext = a + 0.05;
+      const posAt = (ang: number): THREE.Vector3 => {
+        const lx = Math.cos(ang) * s.orbitR;
+        const lz = Math.sin(ang) * s.orbitR;
+        const y = lz * Math.sin(s.inclination);
+        const z = lz * Math.cos(s.inclination);
+        const cn = Math.cos(s.ascNode);
+        const sn = Math.sin(s.ascNode);
+        return new THREE.Vector3(lx * cn - z * sn, y, lx * sn + z * cn);
+      };
+      const curPos = posAt(a);
+      const nextPos = posAt(aNext);
+      s.group.position.copy(curPos);
+      // Point ship nose along its orbital velocity vector
+      const worldNext = s.group.parent ? s.group.parent.localToWorld(nextPos.clone()) : nextPos;
+      s.group.lookAt(worldNext);
+    }
 
-        const speckCount = isKuiper ? 95 : 75;
-        const baseSpeed = isKuiper ? 0.035 : 0.085;
-        ctx.fillStyle = isKuiper ? 'rgba(186, 230, 253, 0.68)' : 'rgba(214, 198, 172, 0.68)';
-        for (let k = 0; k < speckCount; k++) {
-          const s1 = Math.sin(k * 78.233 + body.seed * 0.01) * 43758.5453;
-          const s2 = Math.sin(k * 45.164 + body.seed * 0.02) * 43758.5453;
-          const f1 = s1 - Math.floor(s1);
-          const f2 = s2 - Math.floor(s2);
-          const ang = f1 * Math.PI * 2 + t * baseSpeed * (0.75 + f2 * 0.5);
-          const rr = orbitR + (f2 - 0.5) * bandW;
-          const px = cx + Math.cos(ang) * rr;
-          const py = cy + Math.sin(ang) * rr;
-          ctx.fillRect(px - 0.8, py - 0.8, 1.6, 1.6);
+    // 5. Smooth camera fly-to & orbital tracking
+    if (this.focusTarget === 'overview') {
+      this.desiredFocusPos.set(0, 0, 0);
+    } else if (this.focusTarget === 'star' && this.star1Pivot) {
+      this.desiredFocusPos.copy(this.star1Pivot.position);
+    } else if (this.focusTarget === 'star2' && this.star2Pivot) {
+      this.desiredFocusPos.copy(this.star2Pivot.position);
+    } else if (typeof this.focusTarget === 'object') {
+      const ft = this.focusTarget;
+      const entry = this.planets.find((p) => p.bodyIndex === ft.bodyIdx);
+      if (entry) {
+        if (ft.moonIdx !== null && entry.moons[ft.moonIdx]) {
+          entry.pivot.updateMatrixWorld(true);
+          entry.moons[ft.moonIdx].pivot.getWorldPosition(this.desiredFocusPos);
+        } else {
+          this.desiredFocusPos.copy(entry.pivot.position);
         }
-
-        // Clickable label marker on belt
-        const labelX = cx + Math.cos(body.orbitAngleRad) * orbitR;
-        const labelY = cy + Math.sin(body.orbitAngleRad) * orbitR;
-        this.hits.push({ target: i, x: labelX, y: labelY, r: 10 });
-        ctx.font = '9px monospace';
-        ctx.fillStyle = isHovered ? '#ffffff' : isKuiper ? 'rgba(125, 211, 252, 0.72)' : 'rgba(214, 198, 172, 0.72)';
-        ctx.fillText(isKuiper ? 'Kuiper Belt' : 'Main Belt', labelX + 5, labelY + 3);
-        continue;
       }
-
-      if (body.bodyType === 'Comet') {
-        // Eccentric elliptical orbit + animated dual anti-solar tail
-        const a = orbitR * 0.98;
-        const e = 0.54;
-        const b = a * Math.sqrt(1 - e * e);
-        const focusOff = a * e;
-        const tilt = body.orbitAngleRad;
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(tilt);
-        ctx.beginPath();
-        ctx.ellipse(-focusOff, 0, a, b, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
-        ctx.setLineDash([4, 4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-
-        const ang = body.orbitAngleRad + t * 0.28;
-        const lx = Math.cos(ang) * a - focusOff;
-        const ly = Math.sin(ang) * b;
-        const px = cx + lx * Math.cos(tilt) - ly * Math.sin(tilt);
-        const py = cy + lx * Math.sin(tilt) + ly * Math.cos(tilt);
-
-        // Tail always points radially AWAY from star (cx, cy)
-        const outAng = Math.atan2(py - cy, px - cx);
-        const tailLen = 28;
-        // Blue ion tail
-        const gIon = ctx.createLinearGradient(px, py, px + Math.cos(outAng) * tailLen, py + Math.sin(outAng) * tailLen);
-        gIon.addColorStop(0, 'rgba(56, 189, 248, 0.92)');
-        gIon.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.strokeStyle = gIon;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + Math.cos(outAng) * tailLen, py + Math.sin(outAng) * tailLen);
-        ctx.stroke();
-
-        // Warm dust tail (slightly angled)
-        const dustAng = outAng + 0.18;
-        const gDust = ctx.createLinearGradient(px, py, px + Math.cos(dustAng) * (tailLen * 0.8), py + Math.sin(dustAng) * (tailLen * 0.8));
-        gDust.addColorStop(0, 'rgba(254, 240, 199, 0.72)');
-        gDust.addColorStop(1, 'rgba(254, 240, 199, 0)');
-        ctx.strokeStyle = gDust;
-        ctx.lineWidth = 3.0;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + Math.cos(dustAng) * (tailLen * 0.8), py + Math.sin(dustAng) * (tailLen * 0.8));
-        ctx.stroke();
-        ctx.lineWidth = 1;
-
-        ctx.fillStyle = '#e0f2fe';
-        ctx.beginPath();
-        ctx.arc(px, py, 2.6, 0, Math.PI * 2);
-        ctx.fill();
-        this.hits.push({ target: i, x: px, y: py, r: 8 });
-        continue;
-      }
-
-      // Standard planet orbit track
-      ctx.beginPath();
-      ctx.arc(cx, cy, orbitR, 0, Math.PI * 2);
-      ctx.strokeStyle = isPrimary
-        ? 'rgba(74, 222, 128, 0.38)'
-        : isHovered
-          ? 'rgba(56, 189, 248, 0.45)'
-          : 'rgba(148, 163, 184, 0.16)';
-      ctx.lineWidth = isPrimary ? 1.4 : 1.0;
-      ctx.stroke();
-
-      // Keplerian angular speed (inner planets orbit faster)
-      const speed = 0.55 / Math.pow(orbitR / 35, 1.15);
-      const ang = body.orbitAngleRad + t * speed;
-      const px = cx + Math.cos(ang) * orbitR;
-      const py = cy + Math.sin(ang) * orbitR;
-      const discR =
-        body.bodyType === 'GasGiant'
-          ? 7.2
-          : body.bodyType === 'IceGiant'
-            ? 5.8
-            : body.bodyType === 'Dwarf'
-              ? 3.0
-              : Math.max(3.6, Math.min(5.6, 3.2 + body.radiusEarth * 1.4));
-
-      // Planetary rings
-      if (body.hasRings) {
-        ctx.beginPath();
-        ctx.ellipse(px, py, discR * 1.85, discR * 0.72, 0.35, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${rgbTuple(body.ringColorRgb)}, 0.75)`;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.lineWidth = 1;
-      }
-
-      // Active ECM Jammer pulsing aura around Primary World
-      const ls = body.liveState;
-      if (ls?.hasJammer) {
-        const pulse = 0.55 + 0.45 * Math.sin(t * 4.0);
-        ctx.beginPath();
-        ctx.arc(px, py, discR + 6 + pulse * 3, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(192, 132, 252, ${0.3 + pulse * 0.35})`;
-        ctx.setLineDash([3, 3]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // Active Stargate cyan ring around Primary World
-      if (ls?.hasStargate) {
-        ctx.beginPath();
-        ctx.arc(px, py, discR + 4.2, 0, Math.PI * 2);
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 1.4;
-        ctx.stroke();
-        ctx.lineWidth = 1;
-      }
-
-      // Planet disc
-      ctx.fillStyle = bodyDiscColor(body.bodyType, body.atmoColorRgb);
-      ctx.beginPath();
-      ctx.arc(px, py, discR, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (isPrimary) {
-        ctx.strokeStyle = ls?.owner ? ls.ownerColor : '#4ade80';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(px, py, discR + 2.2, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.lineWidth = 1;
-      }
-
-      // Orbiting moons
-      const moons = body.moons ?? [];
-      for (let m = 0; m < Math.min(4, moons.length); m++) {
-        const mn = moons[m];
-        const mr = discR + 4.5 + m * 3.0;
-        const mang = mn.orbitAngleRad + t * mn.orbitSpeed * 3.2;
-        const mx = px + Math.cos(mang) * mr;
-        const my = py + Math.sin(mang) * mr;
-        ctx.fillStyle = mn.bodyType === 'Ice' ? '#bae6fd' : mn.bodyType === 'Volcanic' ? '#fb923c' : '#cbd5e1';
-        ctx.beginPath();
-        ctx.arc(mx, my, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Label
-      const shortName = body.name.replace(/^System #\d+\s*/, '');
-      ctx.font = isPrimary ? 'bold 10px monospace' : '9px monospace';
-      ctx.fillStyle = isPrimary ? '#4ade80' : isHovered ? '#ffffff' : 'rgba(203, 213, 225, 0.78)';
-      ctx.fillText(isPrimary ? `★ ${shortName}` : shortName, px + discR + 5, py + 3);
-
-      this.hits.push({ target: i, x: px, y: py, r: discR + 4 });
     }
+
+    const lerpK = 1 - Math.exp(-Math.max(0.016, dt) * 6.5);
+    this.focusPos.lerp(this.desiredFocusPos, lerpK);
+    this.yaw += (this.targetYaw - this.yaw) * lerpK;
+    this.pitch += (this.targetPitch - this.pitch) * lerpK;
+    this.dist += (this.targetDist - this.dist) * lerpK;
+
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    const camX = this.focusPos.x + Math.sin(this.yaw) * cp * this.dist;
+    const camY = this.focusPos.y + sp * this.dist;
+    const camZ = this.focusPos.z + Math.cos(this.yaw) * cp * this.dist;
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(this.focusPos);
   }
 }

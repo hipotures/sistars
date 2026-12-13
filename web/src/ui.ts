@@ -8,7 +8,7 @@ import {
   type ScenarioId,
 } from './scenarios';
 import { ShipPreviewRenderer, type ShipViewMode } from './shipRenderer';
-import type { PersistedSettings } from './settingsStorage';
+import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
   exportPlanetTexturePng,
   ProceduralBodyRenderer,
@@ -72,6 +72,7 @@ export interface UiCallbacks {
   onEquilibriumModeChange: (mode: EquilibriumMode) => void;
   onContourModeChange: (mode: RangeContourMode) => void;
   onContourOpacityChange: (opacity: number) => void;
+  onThemeChange?: (theme: UiTheme) => void;
   onShowEventLogToggle: (enabled: boolean) => void;
   onDebugPerfToggle: (enabled: boolean) => void;
   onDebugHistoryToggle: (enabled: boolean) => void;
@@ -246,6 +247,7 @@ export class UiController {
   private activeTechTab: 'overview' | 'browser' = 'overview';
   private activeReportTab: ReportTab = 'planets';
   private activeLensEmpires: Set<number> | null = null;
+  private activeTheme: UiTheme = 'tactical';
   private activeContourMode: RangeContourMode = 'subtle';
   private lastNonZeroContourOpacity = 22;
 
@@ -254,6 +256,8 @@ export class UiController {
   private readonly sysPreviewRenderer: ProceduralBodyRenderer;
   private readonly sysOrreryRenderer: SystemOrreryRenderer;
   private activeModalSystem: StarSystemView | null = null;
+  private activeModalOrbitFleets: FleetView[] = [];
+  private activeModalStarbaseTier = 0;
   private activeModalSelection: 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null } = {
     bodyIdx: 0,
     moonIdx: null,
@@ -287,13 +291,34 @@ export class UiController {
     );
     this.sysOrreryRenderer = new SystemOrreryRenderer(
       getEl<HTMLCanvasElement>('sysOrreryCanvas'),
-      (which) => {
-        this.setSystemModalTab('bodies');
-        if (which === 'star' || which === 'star2') {
+      {
+        onInspectBody: (which) => {
+          this.setSystemModalTab('bodies');
           this.selectModalItem(which);
-        } else {
-          this.selectModalItem({ bodyIdx: which, moonIdx: null });
-        }
+        },
+        onInspectFleet: (fleetId) => {
+          void this.openFleetView(fleetId);
+        },
+        onFocusChange: (label, target) => {
+          getEl('sysOrreryFocusBadge').textContent = label;
+          getEl('btnOrreryOverview').classList.toggle('active', target === 'overview');
+          const isPrimaryFocused =
+            this.activeModalSystem !== null &&
+            typeof target === 'object' &&
+            target.moonIdx === null &&
+            target.bodyIdx === this.activeModalSystem.primaryIndex;
+          getEl('btnOrreryPrimary').classList.toggle('active', isPrimaryFocused);
+          getEl('btnOrreryInspect').style.display = target === 'overview' ? 'none' : 'inline-flex';
+        },
+        onHoverChange: (text) => {
+          const el = getEl('sysOrreryHoverBadge');
+          if (text) {
+            el.textContent = text;
+            el.style.display = 'block';
+          } else {
+            el.style.display = 'none';
+          }
+        },
       },
     );
     this.inspShipRenderer = new ShipPreviewRenderer(
@@ -410,7 +435,16 @@ export class UiController {
     }
   }
 
+  public applyTheme(theme: UiTheme): void {
+    this.activeTheme = theme;
+    document.documentElement.dataset.theme = theme;
+    document.querySelectorAll<HTMLButtonElement>('[data-ui-theme]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.uiTheme === theme);
+    });
+  }
+
   public applyPersistedSettings(s: PersistedSettings): void {
+    this.applyTheme(s.uiTheme);
     // Map & Scanner Field
     document.querySelectorAll<HTMLButtonElement>('[data-eq-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.eqMode === s.equilibriumMode);
@@ -532,6 +566,7 @@ export class UiController {
 
   private syncEventLogVisibility(): void {
     const visible = this.showEventLog && this.currentSpeed <= 1;
+    getEl('eventLogWrap').style.display = visible ? 'flex' : 'none';
     getEl('eventLog').style.display = visible ? 'flex' : 'none';
   }
 
@@ -866,6 +901,12 @@ export class UiController {
       }
       this.callbacks.onShowEventLogToggle(this.showEventLog);
     });
+    getEl('btnHideEventLog').addEventListener('click', () => {
+      this.showEventLog = false;
+      getEl<HTMLInputElement>('p_showEventLog').checked = false;
+      this.syncEventLogVisibility();
+      this.callbacks.onShowEventLogToggle(false);
+    });
     getEl<HTMLInputElement>('p_debugPerf').addEventListener('change', (e) => {
       this.callbacks.onDebugPerfToggle((e.target as HTMLInputElement).checked);
     });
@@ -1052,6 +1093,39 @@ export class UiController {
         const tab = btn.dataset.sysTab === 'orrery' ? 'orrery' : 'bodies';
         this.setSystemModalTab(tab);
       });
+    });
+    getEl('btnOrreryOverview').addEventListener('click', () => {
+      this.sysOrreryRenderer.focusOn('overview');
+    });
+    getEl('btnOrreryPrimary').addEventListener('click', () => {
+      this.sysOrreryRenderer.focusPrimaryWorld();
+    });
+    getEl('btnOrreryPause').addEventListener('click', () => {
+      const paused = this.sysOrreryRenderer.togglePaused();
+      getEl('btnOrreryPause').textContent = paused ? '▶ Orbits' : '⏸ Orbits';
+      getEl('btnOrreryPause').classList.toggle('active', paused);
+    });
+    getEl('btnOrreryInspect').addEventListener('click', () => {
+      const target = this.sysOrreryRenderer.getFocusTarget();
+      if (target === 'overview') return;
+      this.setSystemModalTab('bodies');
+      this.selectModalItem(target);
+    });
+
+    // Theme picker cards + top-bar quick-cycle button
+    const themeOrder: UiTheme[] = ['tactical', 'atlas', 'glass'];
+    document.querySelectorAll<HTMLButtonElement>('[data-ui-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = (btn.dataset.uiTheme as UiTheme) || 'tactical';
+        this.applyTheme(next);
+        this.callbacks.onThemeChange?.(next);
+      });
+    });
+    document.getElementById('btnCycleTheme')?.addEventListener('click', () => {
+      const idx = themeOrder.indexOf(this.activeTheme);
+      const next = themeOrder[(idx + 1) % themeOrder.length];
+      this.applyTheme(next);
+      this.callbacks.onThemeChange?.(next);
     });
 
     // Tech drawer tabs
@@ -1452,10 +1526,18 @@ export class UiController {
     }
   }
 
-  private formatTechBadges(perkMask: number): string {
+  private formatTechBadgesHtml(perkMask: number): string {
     return this.meta.breakthroughs
       .filter((bp) => (perkMask & bp.bit) !== 0)
-      .map((bp) => bp.icon)
+      .map((bp) => {
+        const code = bp.name
+          .split(/\s+/)
+          .map((w) => w[0] ?? '')
+          .join('')
+          .slice(0, 2)
+          .toUpperCase();
+        return `<span class="emp-perk-pip" title="${bp.name}: ${bp.desc}">${code}</span>`;
+      })
       .join('');
   }
 
@@ -1483,17 +1565,20 @@ export class UiController {
       this.lastHudSignature = sig;
       bar.innerHTML = hud.empires
         .map(
-          (emp, idx) => `<div class="emp-pill" id="hudPill_${idx}" data-emp-idx="${idx}" style="border-top-color:${emp.color};--emp-color:${emp.color};">
+          (emp, idx) => `<div class="emp-pill" id="hudPill_${idx}" data-emp-idx="${idx}" style="--emp-color:${emp.color};">
             <div class="emp-row1">
-              <span style="color:${emp.color};">■ ${emp.name}</span>
-              <span style="display:inline-flex;align-items:center;gap:3px;">
+              <span class="emp-name"><span class="emp-dot"></span>${emp.name}</span>
+              <span class="emp-badges">
                 <span class="emp-dip-badge" id="hudDip_${idx}"></span>
-                <span id="hudTechB_${idx}"></span>
+                <span class="emp-perks" id="hudTechB_${idx}"></span>
               </span>
             </div>
             <div class="emp-row2">
               <span id="hudStat_${idx}">1p · 25R</span>
-              <span id="hudKill_${idx}">💥0 🌀0</span>
+              <span class="emp-metrics">
+                <span class="emp-metric" title="Kills"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3"/></svg><span id="hudKill_${idx}">0</span></span>
+                <span class="emp-metric" title="Stargates"><svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2"/></svg><span id="hudGate_${idx}">0</span></span>
+              </span>
             </div>
           </div>`,
         )
@@ -1506,14 +1591,21 @@ export class UiController {
       const pillEl = document.getElementById(`hudPill_${i}`);
       const statEl = document.getElementById(`hudStat_${i}`);
       const killEl = document.getElementById(`hudKill_${i}`);
+      const gateEl = document.getElementById(`hudGate_${i}`);
       const badgeEl = document.getElementById(`hudTechB_${i}`);
       if (statEl) {
         statEl.textContent = `${formatCompact(emp.stats.planets)}p · ${formatCompact(emp.stats.res)}R`;
       }
       if (killEl) {
-        killEl.textContent = `💥${formatCompact(emp.doctrine.kills)} 🌀${formatCompact(emp.stats.gates)}`;
+        killEl.textContent = formatCompact(emp.doctrine.kills);
       }
-      if (badgeEl) badgeEl.textContent = this.formatTechBadges(emp.perks);
+      if (gateEl) {
+        gateEl.textContent = formatCompact(emp.stats.gates);
+      }
+      if (badgeEl) {
+        const nextHtml = this.formatTechBadgesHtml(emp.perks);
+        if (badgeEl.innerHTML !== nextHtml) badgeEl.innerHTML = nextHtml;
+      }
       if (pillEl) {
         const isExtinct = emp.stats.planets === 0;
         pillEl.classList.toggle('extinct', isExtinct);
@@ -1635,6 +1727,7 @@ export class UiController {
     if (sig === this.lastEventsSignature) return;
     this.lastEventsSignature = sig;
     const container = getEl('eventLog');
+    getEl('btnHideEventLog').style.display = hud.events.length > 0 ? 'inline-flex' : 'none';
     container.innerHTML = hud.events
       .map(
         (ev) =>
@@ -1660,6 +1753,8 @@ export class UiController {
     if (seq !== this.modalReqSeq || !sys) return;
 
     this.activeModalSystem = sys;
+    this.activeModalOrbitFleets = orbitFleets;
+    this.activeModalStarbaseTier = pl?.starbaseTier ?? 0;
     this.activeModalSelection = { bodyIdx: sys.primaryIndex, moonIdx: null };
     getEl('systemModal').style.display = 'flex';
     const binaryTag = sys.companionStar ? ' • Binary' : '';
@@ -1829,7 +1924,15 @@ export class UiController {
     getEl('sysOrreryPane').style.display = tab === 'orrery' ? 'flex' : 'none';
     if (tab === 'orrery' && this.activeModalSystem) {
       this.sysPreviewRenderer.stop();
-      this.sysOrreryRenderer.setSystem(this.activeModalSystem, true);
+      const empireColors = (this.lastHud?.empires ?? []).map((e) => e.color);
+      this.sysOrreryRenderer.setSystem(this.activeModalSystem, true, {
+        fleets: this.activeModalOrbitFleets,
+        empireColors,
+        starbaseTier: this.activeModalStarbaseTier,
+      });
+      const paused = this.sysOrreryRenderer.isPaused();
+      getEl('btnOrreryPause').textContent = paused ? '▶ Orbits' : '⏸ Orbits';
+      getEl('btnOrreryPause').classList.toggle('active', paused);
     } else {
       this.sysOrreryRenderer.stop();
       if (this.activeModalSystem) {

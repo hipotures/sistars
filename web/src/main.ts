@@ -712,6 +712,11 @@ async function bootstrap(): Promise<void> {
       persistSettings();
       scheduleRender();
     },
+    onThemeChange: (theme) => {
+      persisted.uiTheme = theme;
+      persistSettings();
+      scheduleRender();
+    },
     onShowEventLogToggle: (enabled) => {
       persisted.showEventLog = enabled;
       persistSettings();
@@ -1510,6 +1515,7 @@ async function bootstrap(): Promise<void> {
       selectedFleet,
       dataVersion,
       fieldSettings,
+      config.galaxyShape,
     );
     // Copy the freshly drawn map into a running "map" recording (must be the same task).
     // Never let a recording problem stop the render loop.

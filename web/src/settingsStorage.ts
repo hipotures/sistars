@@ -17,7 +17,11 @@ const VALID_GALAXY_SHAPES = new Set<GalaxyShape>([
   'ring',
   'clusters',
   'elliptical',
+  'irregular',
 ]);
+export type UiTheme = 'tactical' | 'atlas' | 'glass';
+
+const VALID_UI_THEMES = new Set<UiTheme>(['tactical', 'atlas', 'glass']);
 const VALID_EQ_MODES = new Set<EquilibriumMode>(['gap', 'none']);
 const VALID_CONTOUR_MODES = new Set<RangeContourMode>(['hidden', 'outer', 'subtle', 'full']);
 const VALID_SPEEDS = new Set<number>([0, 0.1, 0.25, 0.5, 1, 5, 20]);
@@ -43,6 +47,7 @@ export interface PersistedSettings {
   sprawlPenalty: number;
 
   // Debug & UI
+  uiTheme: UiTheme;
   showEventLog: boolean;
   debugPerf: boolean;
   debugHistory: boolean;
@@ -68,6 +73,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   aggroBias: 65,
   sprawlPenalty: 22,
 
+  uiTheme: 'tactical',
   showEventLog: true,
   debugPerf: false,
   debugHistory: false,
@@ -108,6 +114,10 @@ export function loadPersistedSettings(): PersistedSettings {
       ? (parsed.scenarioId as ScenarioId)
       : DEFAULT_SETTINGS.scenarioId;
 
+    const uiTheme = VALID_UI_THEMES.has(parsed.uiTheme as UiTheme)
+      ? (parsed.uiTheme as UiTheme)
+      : DEFAULT_SETTINGS.uiTheme;
+
     return {
       equilibriumMode: eq,
       contourMode: cm,
@@ -129,6 +139,7 @@ export function loadPersistedSettings(): PersistedSettings {
       aggroBias: Math.round(clampNum(parsed.aggroBias, DEFAULT_SETTINGS.aggroBias, 0, 100)),
       sprawlPenalty: Math.round(clampNum(parsed.sprawlPenalty, DEFAULT_SETTINGS.sprawlPenalty, 0, 50)),
 
+      uiTheme,
       showEventLog:
         typeof parsed.showEventLog === 'boolean' ? parsed.showEventLog : DEFAULT_SETTINGS.showEventLog,
       debugPerf: typeof parsed.debugPerf === 'boolean' ? parsed.debugPerf : DEFAULT_SETTINGS.debugPerf,

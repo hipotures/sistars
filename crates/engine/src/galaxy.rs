@@ -49,6 +49,7 @@ pub enum GalaxyShape {
     Ring,
     Clusters,
     Elliptical,
+    Irregular,
 }
 
 impl GalaxyShape {
@@ -59,6 +60,7 @@ impl GalaxyShape {
             "ring" => Some(GalaxyShape::Ring),
             "clusters" => Some(GalaxyShape::Clusters),
             "elliptical" => Some(GalaxyShape::Elliptical),
+            "irregular" => Some(GalaxyShape::Irregular),
             _ => None,
         }
     }
@@ -206,7 +208,7 @@ pub fn generate_galaxy(
     let cy = world_h * 0.5;
     let rx = world_w * 0.44;
     let ry = world_h * 0.43;
-    let min_spacing = 18.0f32;
+    let min_spacing = if n >= 5000 { 11.0f32 } else { 18.0f32 };
     let min_spacing_sq = min_spacing * min_spacing;
 
     let mut pos_x = Vec::with_capacity(n);
@@ -230,11 +232,57 @@ pub fn generate_galaxy(
         }
     }
 
+    let mut sat_clusters: Vec<(f32, f32)> = Vec::new();
+    if matches!(
+        shape,
+        GalaxyShape::Elliptical | GalaxyShape::Spiral | GalaxyShape::Irregular
+    ) {
+        let sat_count = match shape {
+            GalaxyShape::Elliptical => if n >= 1000 { 6 } else { 3 },
+            GalaxyShape::Spiral => if n >= 1000 { 5 } else { 3 },
+            GalaxyShape::Irregular => if n >= 1000 { 3 } else { 2 },
+            _ => 0,
+        };
+        for k in 0..sat_count {
+            let ang = base_angle + (k as f32 / sat_count as f32) * TAU + next_rand(rng_seed) * 0.65;
+            let rad_mod = match shape {
+                GalaxyShape::Spiral => 0.64 + next_rand(rng_seed) * 0.30,
+                _ => 0.56 + next_rand(rng_seed) * 0.34,
+            };
+            let sx = (cx + ang.cos() * rx * rad_mod).clamp(margin + 40.0, world_w - margin - 40.0);
+            let sy = (cy + ang.sin() * ry * rad_mod).clamp(margin + 40.0, world_h - margin - 40.0);
+            sat_clusters.push((sx, sy));
+        }
+    }
+
+    // Asymmetric starburst clouds & tidal lobes for Irregular galaxies (LMC / NGC 4449 style)
+    let mut irreg_lobes: Vec<(f32, f32, f32, f32, f32)> = Vec::new(); // (x, y, spread_x, spread_y, angle)
+    let mut irreg_bar_cx = cx;
+    let mut irreg_bar_cy = cy;
+    if shape == GalaxyShape::Irregular {
+        irreg_bar_cx = cx + (next_rand(rng_seed) - 0.5) * rx * 0.28;
+        irreg_bar_cy = cy + (next_rand(rng_seed) - 0.5) * ry * 0.24;
+        let lobe_count = 6usize;
+        for k in 0..lobe_count {
+            let ang = base_angle + (k as f32 / lobe_count as f32) * TAU + (next_rand(rng_seed) - 0.5) * 0.85;
+            let dist = 0.16 + next_rand(rng_seed) * 0.44;
+            let lx = (irreg_bar_cx + ang.cos() * rx * dist).clamp(margin + 60.0, world_w - margin - 60.0);
+            let ly = (irreg_bar_cy + ang.sin() * ry * dist).clamp(margin + 60.0, world_h - margin - 60.0);
+            let sx = (world_w.min(world_h) * (0.08 + next_rand(rng_seed) * 0.10)).clamp(36.0, 950.0);
+            let sy = sx * (0.45 + next_rand(rng_seed) * 0.55);
+            let rot = next_rand(rng_seed) * TAU;
+            irreg_lobes.push((lx, ly, sx, sy, rot));
+        }
+    }
+
     // 1. Generate all N stars strictly inside the chosen galaxy topology (O(N) via SpacingGrid)
-    let num_arms = if n >= 400 { 4 } else { 3 };
-    let arm_twist = 2.6f32;
+    //    Spiral uses a realistic logarithmic density-wave model:
+    //    central bulge/bar + 2 primary & 2 secondary logarithmic arms + organic spurs + exponential inter-arm disk.
+    let num_arms = if n >= 400 { 4 } else { 2 };
+    let log_twist = 2.65f32;
+    let bar_strength = if next_rand(rng_seed) < 0.65 { 0.16f32 } else { 0.06f32 };
     let mut safety = 0usize;
-    let max_attempts = n.saturating_mul(10).max(6000);
+    let max_attempts = n.saturating_mul(12).max(8000);
 
     while pos_x.len() < n && safety < max_attempts {
         safety += 1;
@@ -244,19 +292,76 @@ pub fn generate_galaxy(
                 margin + next_rand(rng_seed) * (world_h - margin * 2.0),
             ),
             GalaxyShape::Spiral => {
-                if next_rand(rng_seed) < 0.14 {
-                    let r = next_rand(rng_seed).powf(0.7) * 0.24;
-                    let a = next_rand(rng_seed) * TAU;
-                    (cx + a.cos() * rx * r, cy + a.sin() * ry * r)
-                } else {
-                    let arm = (next_rand(rng_seed) * num_arms as f32) as usize % num_arms;
-                    let r = 0.12 + next_rand(rng_seed).powf(0.75) * 0.88;
+                let roll = next_rand(rng_seed);
+                if roll < 0.18 {
+                    // Dense central galactic bulge + subtle barred core
+                    let u = next_rand(rng_seed).max(0.001);
+                    let r = ((-u.ln()) * 0.105).min(0.32);
+                    let local_a = next_rand(rng_seed) * TAU;
+                    let lx = local_a.cos() * r * (1.0 + bar_strength * 2.2);
+                    let ly = local_a.sin() * r * (1.0 - bar_strength * 1.1);
+                    let cb = base_angle.cos();
+                    let sb = base_angle.sin();
+                    let gx = lx * cb - ly * sb;
+                    let gy = lx * sb + ly * cb;
+                    (cx + gx * rx, cy + gy * ry)
+                } else if roll < 0.78 {
+                    // Logarithmic spiral density-wave arms (2 dominant primary + 2 softer secondary + spurs)
+                    let arm = if num_arms == 4 {
+                        // 68% on the 2 primary arms (0, 2), 32% on the 2 secondary arms (1, 3)
+                        if next_rand(rng_seed) < 0.68 {
+                            if next_rand(rng_seed) < 0.5 { 0 } else { 2 }
+                        } else if next_rand(rng_seed) < 0.5 {
+                            1
+                        } else {
+                            3
+                        }
+                    } else if next_rand(rng_seed) < 0.5 {
+                        0
+                    } else {
+                        1
+                    };
+                    // Exponential disk radial falloff (dense inner-mid disk, graceful fade at edges)
+                    let u = (1.0 - next_rand(rng_seed) * 0.945).max(0.02);
+                    let r = ((-u.ln()) * 0.34 + 0.06).min(1.06);
                     let arm_base = base_angle + (arm as f32 / num_arms as f32) * TAU;
-                    let scatter = rand_normal(rng_seed) * (0.16 + 0.14 * (1.0 - r));
-                    let theta = arm_base + r * arm_twist + scatter;
-                    let radial_jitter = rand_normal(rng_seed) * 0.05;
-                    let rr = (r + radial_jitter).clamp(0.05, 1.0);
+                    let spiral_angle = (1.0 + r * 5.2).ln() * log_twist;
+
+                    // Organic spurs / feathers branching slightly off the trailing side of the arm
+                    let is_spur = next_rand(rng_seed) < 0.22;
+                    let spur_offset = if is_spur {
+                        (0.18 + next_rand(rng_seed) * 0.34) * (0.5 + 0.5 * r)
+                    } else {
+                        0.0
+                    };
+
+                    // Natural arm broadening with radius (narrow near bulge, feathery in outer disk)
+                    let ang_sigma = if is_spur {
+                        0.18 + 0.14 * r
+                    } else {
+                        0.11 + 0.15 * r
+                    };
+                    let scatter = rand_normal(rng_seed) * ang_sigma;
+                    let theta = arm_base + spiral_angle + spur_offset + scatter;
+                    let radial_fuzz = rand_normal(rng_seed) * (0.045 + 0.04 * r);
+                    let rr = (r + radial_fuzz).clamp(0.04, 1.06);
                     (cx + theta.cos() * rx * rr, cy + theta.sin() * ry * rr)
+                } else if roll < 0.94 || sat_clusters.is_empty() {
+                    // Continuous exponential inter-arm disk & faint outer stellar halo
+                    let u = (1.0 - next_rand(rng_seed) * 0.95).max(0.02);
+                    let r = ((-u.ln()) * 0.37).clamp(0.03, 1.08);
+                    let theta = next_rand(rng_seed) * TAU;
+                    (cx + theta.cos() * rx * r, cy + theta.sin() * ry * r)
+                } else {
+                    // Compact globular clusters / dwarf satellites orbiting in the spiral halo
+                    let s_idx = (next_rand(rng_seed) * sat_clusters.len() as f32) as usize
+                        % sat_clusters.len();
+                    let (scx, scy) = sat_clusters[s_idx];
+                    let spread = (world_w.min(world_h) * 0.028).clamp(16.0, 220.0);
+                    let u = next_rand(rng_seed).max(0.002);
+                    let sr = ((-u.ln()) * 0.45).min(1.7) * spread;
+                    let sa = next_rand(rng_seed) * TAU;
+                    (scx + sa.cos() * sr, scy + sa.sin() * sr)
                 }
             }
             GalaxyShape::Ring => {
@@ -275,9 +380,81 @@ pub fn generate_galaxy(
                 )
             }
             GalaxyShape::Elliptical => {
-                let r = next_rand(rng_seed).powf(0.62);
-                let theta = next_rand(rng_seed) * TAU;
-                (cx + theta.cos() * rx * r, cy + theta.sin() * ry * r)
+                // de Vaucouleurs / Sérsic-inspired profile:
+                // sharp cuspy nucleus + smooth tilted elliptical envelope + orbiting globular/dwarf satellites
+                let roll = next_rand(rng_seed);
+                let cb = base_angle.cos();
+                let sb = base_angle.sin();
+                if roll < 0.28 {
+                    // Sharp, densely concentrated central nucleus
+                    let u = next_rand(rng_seed).max(0.0005);
+                    let r = ((-u.ln()) * 0.115).min(0.42);
+                    let a = next_rand(rng_seed) * TAU;
+                    let lx = a.cos() * r;
+                    let ly = a.sin() * r * 0.72;
+                    let gx = lx * cb - ly * sb;
+                    let gy = lx * sb + ly * cb;
+                    (cx + gx * rx, cy + gy * ry)
+                } else if roll < 0.90 || sat_clusters.is_empty() {
+                    // Broad, smoothly fading elliptical stellar halo (no hard outer edge)
+                    let u = (1.0 - next_rand(rng_seed) * 0.96).max(0.015);
+                    let r = ((-u.ln()) * 0.34).min(1.08);
+                    let a = next_rand(rng_seed) * TAU;
+                    let lx = a.cos() * r;
+                    let ly = a.sin() * r * 0.72;
+                    let gx = lx * cb - ly * sb;
+                    let gy = lx * sb + ly * cb;
+                    (cx + gx * rx, cy + gy * ry)
+                } else {
+                    // Compact globular clusters / dwarf elliptical satellites in the outer halo
+                    let s_idx = (next_rand(rng_seed) * sat_clusters.len() as f32) as usize
+                        % sat_clusters.len();
+                    let (scx, scy) = sat_clusters[s_idx];
+                    let spread = (world_w.min(world_h) * 0.032).clamp(18.0, 260.0);
+                    let u = next_rand(rng_seed).max(0.002);
+                    let sr = ((-u.ln()) * 0.45).min(1.8) * spread;
+                    let sa = next_rand(rng_seed) * TAU;
+                    (scx + sa.cos() * sr, scy + sa.sin() * sr)
+                }
+            }
+            GalaxyShape::Irregular => {
+                // Chaotic asymmetric starburst galaxy (LMC / NGC 4449 style):
+                // off-center skewed bar + overlapping star-forming clouds & tidal wisps + globulars
+                let roll = next_rand(rng_seed);
+                if roll < 0.28 {
+                    // Off-center tilted starburst bar/ridge
+                    let cb = base_angle.cos();
+                    let sb = base_angle.sin();
+                    let lx = rand_normal(rng_seed) * rx * 0.28;
+                    let ly = rand_normal(rng_seed) * ry * 0.10;
+                    (irreg_bar_cx + lx * cb - ly * sb, irreg_bar_cy + lx * sb + ly * cb)
+                } else if roll < 0.78 && !irreg_lobes.is_empty() {
+                    // Chaotic overlapping star-forming knots & tidal streamers
+                    let l_idx = (next_rand(rng_seed) * irreg_lobes.len() as f32) as usize
+                        % irreg_lobes.len();
+                    let (lx, ly, sx, sy, rot) = irreg_lobes[l_idx];
+                    let cr = rot.cos();
+                    let sr = rot.sin();
+                    let dx = rand_normal(rng_seed) * sx;
+                    let dy = rand_normal(rng_seed) * sy;
+                    (lx + dx * cr - dy * sr, ly + dx * sr + dy * cr)
+                } else if roll < 0.94 || sat_clusters.is_empty() {
+                    // Asymmetric wispy outer stellar halo
+                    let u = (1.0 - next_rand(rng_seed) * 0.95).max(0.02);
+                    let r = ((-u.ln()) * 0.36).min(1.06);
+                    let theta = next_rand(rng_seed) * TAU;
+                    (irreg_bar_cx + theta.cos() * rx * r, irreg_bar_cy + theta.sin() * ry * r)
+                } else {
+                    // Detached halo globular clusters
+                    let s_idx = (next_rand(rng_seed) * sat_clusters.len() as f32) as usize
+                        % sat_clusters.len();
+                    let (scx, scy) = sat_clusters[s_idx];
+                    let spread = (world_w.min(world_h) * 0.028).clamp(16.0, 220.0);
+                    let u = next_rand(rng_seed).max(0.002);
+                    let sr = ((-u.ln()) * 0.45).min(1.7) * spread;
+                    let sa = next_rand(rng_seed) * TAU;
+                    (scx + sa.cos() * sr, scy + sa.sin() * sr)
+                }
             }
         };
 
@@ -482,6 +659,7 @@ mod tests {
                 GalaxyShape::Ring,
                 GalaxyShape::Clusters,
                 GalaxyShape::Elliptical,
+                GalaxyShape::Irregular,
             ] {
                 let mut seed = 12345u32;
                 let g = generate_galaxy(size, shape, 6, 800.0, 2, &mut seed);

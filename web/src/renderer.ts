@@ -1,13 +1,14 @@
 import type {
   CombatFxView,
   FleetView,
+  GalaxyShape,
   HudSnapshot,
   JumpFxView,
   MapSelection,
   RenderFrame,
   ScannerFieldSettings,
 } from './types';
-import { WebGpuGalaxyBackend } from './webgpu';
+import { type BgStarSpec, WebGpuGalaxyBackend } from './webgpu';
 
 export type RenderBackendName = 'WebGPU' | 'Canvas2D';
 
@@ -24,11 +25,58 @@ export const DEBRIS_STRIDE = 3; // [x, y, totalKt]
 
 const MAX_VISIBLE_PLANET_LABELS = 250;
 
-interface BgStar {
-  x: number;
-  y: number;
-  r: number;
-  a: number;
+function galaxyShapeCode(shape: GalaxyShape): number {
+  switch (shape) {
+    case 'spiral':
+      return 0;
+    case 'random':
+      return 1;
+    case 'ring':
+      return 2;
+    case 'clusters':
+      return 3;
+    case 'elliptical':
+      return 4;
+    case 'irregular':
+      return 5;
+    default:
+      return 0;
+  }
+}
+
+function generateParallaxStars(): BgStarSpec[] {
+  // Deterministic Mulberry32 PRNG so the starfield is crisp and reproducible
+  let seed = 0x51a7a123;
+  const rand = (): number => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const stars: BgStarSpec[] = [];
+  const layers: { count: number; depth: number; rMin: number; rMax: number; aMin: number; aMax: number }[] = [
+    { count: 920, depth: 0.055, rMin: 0.55, rMax: 1.15, aMin: 0.12, aMax: 0.34 },
+    { count: 520, depth: 0.145, rMin: 0.95, rMax: 1.75, aMin: 0.22, aMax: 0.52 },
+    { count: 160, depth: 0.28, rMin: 1.45, rMax: 2.45, aMin: 0.38, aMax: 0.76 },
+  ];
+
+  for (const layer of layers) {
+    for (let i = 0; i < layer.count; i++) {
+      // Bias slightly toward faint stars within each layer for natural astronomy distribution
+      const sizeT = Math.pow(rand(), 1.65);
+      stars.push({
+        x: rand(),
+        y: rand(),
+        r: layer.rMin + sizeT * (layer.rMax - layer.rMin),
+        a: layer.aMin + Math.pow(rand(), 1.2) * (layer.aMax - layer.aMin),
+        depth: layer.depth * (0.85 + rand() * 0.3),
+        temp: rand(),
+        phase: rand() * Math.PI * 2,
+      });
+    }
+  }
+  return stars;
 }
 
 interface ViewportTransform {
@@ -60,7 +108,8 @@ export class GalaxyRenderer {
   private cssW = window.innerWidth;
   private cssH = window.innerHeight;
   private dpr = 1;
-  private readonly bgStars: BgStar[];
+  private readonly bgStars: BgStarSpec[];
+  private readonly startTimeMs = performance.now();
   private readonly glowSpriteCache = new Map<string, HTMLCanvasElement>();
   private combatFx: CombatFxView[] = [];
   private jumpFx: JumpFxView[] = [];
@@ -99,12 +148,7 @@ export class GalaxyRenderer {
     this.worldW = worldW;
     this.worldH = worldH;
 
-    this.bgStars = Array.from({ length: 160 }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      r: Math.random() * 1.3 + 0.3,
-      a: Math.random() * 0.5 + 0.15,
-    }));
+    this.bgStars = generateParallaxStars();
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -132,10 +176,11 @@ export class GalaxyRenderer {
       this.fallbackToOverlay = false;
     } else {
       // A <canvas> previously bound to 'webgpu' cannot return a '2d' context per HTML spec.
-      // Fall back to rendering the base galaxy layer onto overlayCtx and hide the stale WebGPU canvas.
+      // Fall back to rendering the base galaxy layer onto overlayCtx and make the stale WebGPU
+      // canvas transparent (using opacity:0 instead of visibility:hidden so wheel/pointer events still work).
       this.fallbackCtx = this.overlayCtx;
       this.fallbackToOverlay = true;
-      this.canvas.style.visibility = 'hidden';
+      this.canvas.style.opacity = '0';
     }
   }
 
@@ -255,7 +300,7 @@ export class GalaxyRenderer {
 
   private getHudTopHeight(): number {
     const hudEl = document.querySelector('header.hud-top');
-    return hudEl ? hudEl.getBoundingClientRect().height : 54;
+    return hudEl ? Math.ceil(hudEl.getBoundingClientRect().bottom) : 54;
   }
 
   private getBaseTransform(): ViewportTransform {
@@ -400,6 +445,7 @@ export class GalaxyRenderer {
       contourOpacity: 0.22,
       empireMask: 0xffff,
     },
+    galaxyShape: GalaxyShape = 'spiral',
   ): void {
     const { hud, planetsBuf, fleetsBuf, debrisBuf } = frame;
     const transform = this.getTransform();
@@ -414,6 +460,11 @@ export class GalaxyRenderer {
       emp.loadout.ecmJammerStrength,
     ]);
 
+    const timeSec = (performance.now() - this.startTimeMs) * 0.001;
+    const p0x = planetsBuf[0] ?? 1.0;
+    const p0y = planetsBuf[1] ?? 1.0;
+    const galaxySeed = (Math.sin(p0x * 0.0173 + p0y * 0.0291 + planetCount * 0.13) * 0.5 + 0.5) * 100.0;
+
     if (this.gpuBackend) {
       try {
         this.gpuBackend.render(
@@ -427,6 +478,13 @@ export class GalaxyRenderer {
             denseFactor,
             invCrustNorm,
             planetCount,
+            worldW: this.worldW,
+            worldH: this.worldH,
+            timeSec,
+            galaxyShape: galaxyShapeCode(galaxyShape),
+            panX: this.panX,
+            panY: this.panY,
+            galaxySeed,
           },
           empColors,
           empRanges,
@@ -491,9 +549,23 @@ export class GalaxyRenderer {
       ctx.clearRect(0, 0, W, H);
     }
 
-    for (const s of this.bgStars) {
-      ctx.fillStyle = `rgba(180, 210, 255, ${s.a})`;
-      ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
+    // Deep-space gradient + multi-layer parallax starfield (Canvas2D fallback)
+    const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.5, 20, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bgGrad.addColorStop(0, '#0a1326');
+    bgGrad.addColorStop(0.55, '#060b17');
+    bgGrad.addColorStop(1, '#03060d');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const zoomDelta = Math.log2(Math.max(0.5, this.zoom));
+    for (let i = 0; i < this.bgStars.length; i += 2) {
+      const s = this.bgStars[i];
+      const zScale = 1.0 + zoomDelta * s.depth * 0.22;
+      const nx = (((s.x - 0.5) * zScale + 0.5 + (this.panX / Math.max(1, W)) * s.depth) % 1 + 1) % 1;
+      const ny = (((s.y - 0.5) * zScale + 0.5 + (this.panY / Math.max(1, H)) * s.depth) % 1 + 1) % 1;
+      const rgb = s.temp < 0.35 ? '175, 212, 255' : s.temp < 0.72 ? '235, 242, 255' : '255, 224, 180';
+      ctx.fillStyle = `rgba(${rgb}, ${s.a.toFixed(2)})`;
+      ctx.fillRect(nx * W, ny * H, s.r, s.r);
     }
 
     const { scale, offX, offY } = transform;
@@ -592,7 +664,10 @@ export class GalaxyRenderer {
       const py = sy(planetsBuf[off + 1]);
       if (px < -30 || px > W + 30 || py < -30 || py > H + 30) continue;
 
-      const owner = planetsBuf[off + 2];
+      const rawOwner = Math.round(planetsBuf[off + 2]);
+      const ownerVisible =
+        rawOwner > 0 && (fieldSettings.empireMask & (1 << (rawOwner - 1))) !== 0;
+      const owner = ownerVisible ? rawOwner : 0;
       const factories = planetsBuf[off + 3];
       const hab = planetsBuf[off + 4];
       const pFlags = Math.round(planetsBuf[off + 5]);
@@ -1005,20 +1080,61 @@ export class GalaxyRenderer {
       }
     }
     const barW = Math.max(48, Math.min(200, Math.round(ly * scale)));
+    const theme = document.documentElement.dataset.theme || 'tactical';
     const x = this.cssW <= 768 ? 10 : 16;
     const y = Math.round(this.getHudTopHeight() + 10);
     const boxW = Math.max(barW + 24, 130);
     const boxH = 34;
 
-    ctx.fillStyle = 'rgba(10, 15, 25, 0.82)';
-    ctx.strokeStyle = '#233148';
-    ctx.lineWidth = 1;
-    ctx.fillRect(x, y, boxW, boxH);
-    ctx.strokeRect(x, y, boxW, boxH);
+    const drawRoundedRect = (rx: number, ry: number, rw: number, rh: number, rad: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(rx + rad, ry);
+      ctx.lineTo(rx + rw - rad, ry);
+      ctx.quadraticCurveTo(rx + rw, ry, rx + rw, ry + rad);
+      ctx.lineTo(rx + rw, ry + rh - rad);
+      ctx.quadraticCurveTo(rx + rw, ry + rh, rx + rw - rad, ry + rh);
+      ctx.lineTo(rx + rad, ry + rh);
+      ctx.quadraticCurveTo(rx, ry + rh, rx, ry + rh - rad);
+      ctx.lineTo(rx, ry + rad);
+      ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+      ctx.closePath();
+    };
+
+    if (theme === 'atlas') {
+      ctx.fillStyle = 'rgba(9, 11, 23, 0.80)';
+      ctx.strokeStyle = 'rgba(226, 185, 111, 0.34)';
+      ctx.lineWidth = 1;
+      drawRoundedRect(x, y, boxW, boxH, 6);
+      ctx.fill();
+      ctx.stroke();
+    } else if (theme === 'glass') {
+      ctx.fillStyle = 'rgba(9, 14, 28, 0.56)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      drawRoundedRect(x, y, boxW, boxH, 10);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Tactical CIC: subtle 45° chamfered corners
+      const c = 7;
+      ctx.fillStyle = 'rgba(7, 11, 20, 0.82)';
+      ctx.strokeStyle = 'rgba(92, 200, 255, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + boxW - c, y);
+      ctx.lineTo(x + boxW, y + c);
+      ctx.lineTo(x + boxW, y + boxH);
+      ctx.lineTo(x + c, y + boxH);
+      ctx.lineTo(x, y + boxH - c);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
 
     const bx = x + 12;
     const by = y + 22;
-    ctx.strokeStyle = '#94a3b8';
+    ctx.strokeStyle = theme === 'atlas' ? '#e2b96f' : theme === 'glass' ? 'rgba(226, 232, 240, 0.78)' : '#5cc8ff';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.moveTo(bx, by - 5);
@@ -1030,13 +1146,13 @@ export class GalaxyRenderer {
     ctx.stroke();
 
     ctx.font = '600 10px monospace';
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = theme === 'atlas' ? '#f5efe3' : '#e2e8f0';
     ctx.textAlign = 'left';
     ctx.fillText('0', bx - 2, y + 12);
     ctx.textAlign = 'right';
     ctx.fillText(`${ly} ly`, bx + barW + 2, y + 12);
 
-    ctx.fillStyle = '#7c8ea8';
+    ctx.fillStyle = theme === 'atlas' ? '#b8a88a' : '#7c8ea8';
     ctx.fillText(`${this.zoom.toFixed(1)}x`, x + boxW - 8, y + 31);
     ctx.textAlign = 'left';
     ctx.lineWidth = 1.0;

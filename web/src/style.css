@@ -781,12 +781,77 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.sys-orrery-stage {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 410px;
+  display: flex;
+}
+
 .sys-orrery-canvas {
   width: 100%;
-  height: 410px;
+  height: 100%;
+  min-height: 410px;
   display: block;
   border: 1px solid #1a2538;
-  background: #05080f;
+  background: #040710;
+  cursor: grab;
+}
+
+.sys-orrery-canvas:active {
+  cursor: grabbing;
+}
+
+.sys-orrery-hud-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.sys-orrery-controls {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+}
+
+.sys-orrery-controls .hud-btn:not(.active) {
+  background: rgba(10, 16, 28, 0.82);
+  backdrop-filter: blur(4px);
+}
+
+.sys-orrery-badge {
+  font-family: monospace;
+  font-size: 0.7rem;
+  color: #e2e8f0;
+  background: rgba(10, 16, 28, 0.82);
+  border: 1px solid #26354d;
+  padding: 4px 9px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.sys-orrery-hover {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: monospace;
+  font-size: 0.72rem;
+  color: #f8fafc;
+  background: rgba(10, 16, 28, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  padding: 4px 11px;
+  border-radius: 4px;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 .sys-preview-bar {
@@ -941,7 +1006,7 @@ button:disabled {
 }
 
 /* Event Log */
-#eventLog {
+#eventLogWrap {
   position: absolute;
   bottom: 16px;
   right: 16px;
@@ -949,8 +1014,38 @@ button:disabled {
   pointer-events: none;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 4px;
   z-index: 10;
+}
+
+.event-log-hide-btn {
+  display: none;
+  pointer-events: auto;
+  background: rgba(8, 12, 22, 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 3px);
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-family: monospace;
+  padding: 2px 7px;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.event-log-hide-btn:hover {
+  opacity: 1;
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+#eventLog {
+  width: 100%;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .log-item {
@@ -2488,4 +2583,871 @@ tr.rep-row-selected:hover {
 
 .replay-item-actions .hud-btn {
   padding: 3px 10px;
+}
+
+
+/* ============================================================================
+   SI-STARS MULTI-THEME UI FRAMEWORK
+   Three cohesive themes with distinct visual language AND HUD layouts:
+     1. data-theme="tactical" (Default · God View / CIC · Chamfered Sci-Fi)
+     2. data-theme="atlas"    (Stars! Observatory · Gold Hairlines & Floating Island)
+     3. data-theme="glass"    (Astronomical Glass · Minimalist Smoked Blur)
+   ============================================================================ */
+
+/* Shared custom form controls & precision instrument polish */
+.nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+}
+
+.nav-icon svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Custom checkboxes (replaces harsh native white/blue browser checkboxes) */
+input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: rgba(6, 10, 20, 0.72);
+  border-radius: var(--ctrl-radius, 2px);
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  margin: 0;
+}
+
+input[type='checkbox']::before {
+  content: '';
+  width: 8px;
+  height: 5px;
+  border-left: 2px solid var(--check-fg, #040812);
+  border-bottom: 2px solid var(--check-fg, #040812);
+  transform: rotate(-45deg) scale(0) translate(1px, -1px);
+  transition: transform 0.12s ease;
+}
+
+input[type='checkbox']:hover {
+  border-color: var(--accent);
+}
+
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow, rgba(92, 200, 255, 0.35));
+}
+
+input[type='checkbox']:checked::before {
+  transform: rotate(-45deg) scale(1) translate(1px, -1px);
+}
+
+/* Custom range sliders */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 999px;
+  outline: none;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #060a14;
+  cursor: pointer;
+  box-shadow: 0 0 8px var(--accent-glow, rgba(92, 200, 255, 0.45));
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #060a14;
+  cursor: pointer;
+}
+
+/* Refined select & text inputs */
+.select-input,
+.text-input {
+  background: var(--input-bg, rgba(6, 11, 22, 0.78));
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 2px);
+  color: var(--text);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.select-input:focus,
+.text-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.select-input optgroup {
+  background: #070c17;
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.select-input option {
+  background: #0a1120;
+  color: var(--text);
+}
+
+/* Subtle cosmic scrollbars */
+.drawer::-webkit-scrollbar,
+.sys-modal-card::-webkit-scrollbar,
+.rep-table-wrap::-webkit-scrollbar,
+.race-list::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.drawer::-webkit-scrollbar-track,
+.sys-modal-card::-webkit-scrollbar-track,
+.rep-table-wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.drawer::-webkit-scrollbar-thumb,
+.sys-modal-card::-webkit-scrollbar-thumb,
+.rep-table-wrap::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+
+/* Theme Picker cards inside Settings */
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 8px 8px 7px;
+  background: rgba(8, 13, 24, 0.65);
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 3px);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.12s ease;
+}
+
+.theme-card:hover {
+  border-color: var(--accent);
+  background: rgba(16, 24, 42, 0.78);
+}
+
+.theme-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft, rgba(92, 200, 255, 0.14));
+  box-shadow: inset 0 0 0 1px var(--accent-glow, rgba(92, 200, 255, 0.25));
+}
+
+.theme-swatch {
+  width: 100%;
+  height: 6px;
+  border-radius: 2px;
+  display: block;
+}
+
+.theme-swatch-tactical {
+  background: linear-gradient(90deg, #0d1b2a 0%, #5cc8ff 55%, #1b2a41 100%);
+}
+
+.theme-swatch-atlas {
+  background: linear-gradient(90deg, #121024 0%, #e2b96f 55%, #3b4b75 100%);
+}
+
+.theme-swatch-glass {
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.35) 0%, rgba(255, 255, 255, 0.72) 55%, rgba(99, 102, 241, 0.35) 100%);
+}
+
+.theme-card-name {
+  font-size: 0.71rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
+}
+
+.theme-card-sub {
+  font-size: 0.58rem;
+  color: var(--muted);
+  font-family: monospace;
+}
+
+/* ============================================================================
+   THEME 1: TACTICAL CIC (God / Observer View — Chamfered Military Sci-Fi)
+   ============================================================================ */
+html[data-theme='tactical'] {
+  --bg: #04070e;
+  --panel: rgba(7, 11, 20, 0.84);
+  --border: rgba(92, 200, 255, 0.22);
+  --text: #dce8f5;
+  --muted: #7a91ad;
+  --accent: #5cc8ff;
+  --accent-soft: rgba(92, 200, 255, 0.15);
+  --accent-glow: rgba(92, 200, 255, 0.35);
+  --input-bg: rgba(5, 9, 18, 0.82);
+  --ctrl-radius: 1px;
+  --check-fg: #030712;
+}
+
+html[data-theme='tactical'] header.hud-top {
+  background: linear-gradient(180deg, rgba(6, 10, 18, 0.90) 0%, rgba(7, 12, 22, 0.76) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(92, 200, 255, 0.24);
+}
+
+html[data-theme='tactical'] .brand-title {
+  letter-spacing: 0.18em;
+  color: #e6f4ff;
+  text-shadow: 0 0 12px rgba(92, 200, 255, 0.38);
+}
+
+html[data-theme='tactical'] .year-box {
+  background: rgba(5, 10, 20, 0.85);
+  border-color: rgba(92, 200, 255, 0.28);
+  color: #bae6fd;
+}
+
+html[data-theme='tactical'] .hud-btn {
+  background: rgba(11, 18, 32, 0.72);
+  border: 1px solid rgba(92, 200, 255, 0.20);
+  color: #cbd9ea;
+  border-radius: 1px;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+html[data-theme='tactical'] .hud-btn:hover {
+  background: rgba(20, 34, 58, 0.86);
+  border-color: rgba(92, 200, 255, 0.52);
+  color: #f8fafc;
+}
+
+html[data-theme='tactical'] .hud-btn.active {
+  background: rgba(92, 200, 255, 0.20);
+  border-color: #5cc8ff;
+  color: #e0f5ff;
+  box-shadow: inset 0 0 10px rgba(92, 200, 255, 0.22);
+}
+
+html[data-theme='tactical'] .drawer,
+html[data-theme='tactical'] #inspector,
+html[data-theme='tactical'] .sys-modal-card {
+  background: rgba(7, 11, 20, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: rgba(92, 200, 255, 0.24);
+}
+
+html[data-theme='tactical'] #inspector,
+html[data-theme='tactical'] .sys-modal-card {
+  border-top: 2px solid var(--accent);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+}
+
+html[data-theme='tactical'] .drawer-title {
+  letter-spacing: 0.14em;
+  color: #bae6fd;
+}
+
+html[data-theme='tactical'] .race-card,
+html[data-theme='tactical'] .insp-stat,
+html[data-theme='tactical'] .scenario-box {
+  background: rgba(9, 15, 28, 0.68);
+  border-color: rgba(92, 200, 255, 0.16);
+}
+
+html[data-theme='tactical'] .map-legend {
+  background: rgba(7, 11, 20, 0.74);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(92, 200, 255, 0.18);
+  clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 100%, 0 100%);
+  padding: 4px 18px;
+}
+
+/* ============================================================================
+   THEME 2: CELESTIAL ATLAS (Stars! Observatory — Gold & Floating Island HUD)
+   ============================================================================ */
+html[data-theme='atlas'] {
+  --bg: #04060d;
+  --panel: rgba(9, 11, 23, 0.82);
+  --border: rgba(226, 185, 111, 0.26);
+  --text: #ece6da;
+  --muted: #9893a8;
+  --accent: #e2b96f;
+  --accent-soft: rgba(226, 185, 111, 0.14);
+  --accent-glow: rgba(226, 185, 111, 0.38);
+  --input-bg: rgba(7, 9, 20, 0.82);
+  --ctrl-radius: 4px;
+  --check-fg: #0c0a06;
+}
+
+/* Distinct Floating Island Layout for Celestial Atlas */
+html[data-theme='atlas'] header.hud-top {
+  top: 10px;
+  left: 14px;
+  right: 14px;
+  height: 50px;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 185, 111, 0.30);
+  background: linear-gradient(180deg, rgba(13, 15, 30, 0.88) 0%, rgba(8, 10, 22, 0.80) 100%);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.16);
+}
+
+html[data-theme='atlas'] #arenaBar {
+  top: 66px;
+  left: 14px;
+  right: 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 185, 111, 0.26);
+  background: rgba(10, 12, 24, 0.84);
+  backdrop-filter: blur(14px);
+}
+
+html[data-theme='atlas'] .brand-title {
+  color: #f3d69b;
+  letter-spacing: 0.2em;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+
+html[data-theme='atlas'] .year-box {
+  background: rgba(8, 10, 22, 0.85);
+  border-color: rgba(226, 185, 111, 0.34);
+  border-radius: 4px;
+  color: #f7e4bc;
+}
+
+html[data-theme='atlas'] .hud-btn {
+  background: rgba(15, 17, 34, 0.70);
+  border: 1px solid rgba(226, 185, 111, 0.22);
+  border-radius: 4px;
+  color: #ded6c8;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html[data-theme='atlas'] .hud-btn:hover {
+  background: rgba(30, 28, 48, 0.82);
+  border-color: rgba(226, 185, 111, 0.58);
+  color: #fff8eb;
+}
+
+html[data-theme='atlas'] .hud-btn.active {
+  background: rgba(226, 185, 111, 0.20);
+  border-color: #e2b96f;
+  color: #fdf1d5;
+  box-shadow: inset 0 0 10px rgba(226, 185, 111, 0.22);
+}
+
+html[data-theme='atlas'] .drawer {
+  top: 70px;
+  right: 14px;
+  bottom: 14px;
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 185, 111, 0.28);
+  background: rgba(9, 11, 23, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.15);
+}
+
+html[data-theme='atlas'] #inspector {
+  left: 14px;
+  bottom: 14px;
+  border-radius: 6px;
+  border: 1px solid rgba(226, 185, 111, 0.30);
+  border-top: 2px solid #e2b96f;
+  background: rgba(9, 11, 23, 0.84);
+  backdrop-filter: blur(16px);
+}
+
+html[data-theme='atlas'] .sys-modal-card {
+  border-radius: 8px;
+  border: 1px solid rgba(226, 185, 111, 0.34);
+  border-top: 2px solid #e2b96f;
+  background: rgba(9, 11, 23, 0.90);
+  backdrop-filter: blur(18px);
+}
+
+html[data-theme='atlas'] .drawer-title {
+  color: #f3d69b;
+  letter-spacing: 0.12em;
+}
+
+html[data-theme='atlas'] .race-card,
+html[data-theme='atlas'] .insp-stat,
+html[data-theme='atlas'] .scenario-box {
+  background: rgba(14, 16, 32, 0.66);
+  border-color: rgba(226, 185, 111, 0.18);
+  border-radius: 4px;
+}
+
+html[data-theme='atlas'] .map-legend {
+  bottom: 12px;
+  border-radius: 999px;
+  padding: 4px 16px;
+  background: rgba(9, 11, 23, 0.78);
+  border: 1px solid rgba(226, 185, 111, 0.26);
+  backdrop-filter: blur(12px);
+}
+
+/* ============================================================================
+   THEME 3: ASTRONOMICAL GLASS (Minimalist Cinema — Ultra-Translucent Blur)
+   ============================================================================ */
+html[data-theme='glass'] {
+  --bg: #040710;
+  --panel: rgba(9, 14, 26, 0.56);
+  --border: rgba(255, 255, 255, 0.13);
+  --text: #eef4fc;
+  --muted: #93a6c2;
+  --accent: #7dd3fc;
+  --accent-soft: rgba(125, 211, 252, 0.18);
+  --accent-glow: rgba(125, 211, 252, 0.40);
+  --input-bg: rgba(8, 14, 28, 0.52);
+  --ctrl-radius: 8px;
+  --check-fg: #04101d;
+}
+
+/* Distinct Minimalist Floating Pill Layout for Astronomical Glass */
+html[data-theme='glass'] header.hud-top {
+  top: 10px;
+  left: 16px;
+  right: 16px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  background: rgba(9, 14, 28, 0.52);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+}
+
+html[data-theme='glass'] #arenaBar {
+  top: 64px;
+  left: 16px;
+  right: 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(9, 14, 28, 0.56);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+html[data-theme='glass'] .brand-title {
+  color: #f8fafc;
+  letter-spacing: 0.14em;
+  font-weight: 700;
+}
+
+html[data-theme='glass'] .year-box {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  color: #f1f5f9;
+}
+
+html[data-theme='glass'] .hud-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  color: #dbeafe;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+html[data-theme='glass'] .hud-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+html[data-theme='glass'] .hud-btn.active {
+  background: rgba(125, 211, 252, 0.24);
+  border-color: rgba(125, 211, 252, 0.65);
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(125, 211, 252, 0.22);
+}
+
+html[data-theme='glass'] .drawer {
+  top: 68px;
+  right: 16px;
+  bottom: 16px;
+  height: auto;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  background: rgba(8, 13, 26, 0.60);
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+}
+
+html[data-theme='glass'] #inspector {
+  left: 16px;
+  bottom: 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-top-color: rgba(255, 255, 255, 0.26);
+  background: rgba(8, 13, 26, 0.62);
+  backdrop-filter: blur(22px) saturate(145%);
+}
+
+html[data-theme='glass'] .sys-modal-card {
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-top-color: rgba(255, 255, 255, 0.28);
+  background: rgba(8, 13, 26, 0.74);
+  backdrop-filter: blur(24px) saturate(145%);
+}
+
+html[data-theme='glass'] .drawer-title {
+  color: #f8fafc;
+  letter-spacing: 0.06em;
+}
+
+html[data-theme='glass'] .race-card,
+html[data-theme='glass'] .insp-stat,
+html[data-theme='glass'] .scenario-box {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.10);
+  border-radius: 10px;
+}
+
+html[data-theme='glass'] .map-legend {
+  bottom: 12px;
+  border-radius: 999px;
+  padding: 4px 16px;
+  background: rgba(8, 13, 26, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(18px);
+}
+
+/* Keep floating layouts flush on narrow mobile viewports */
+@media (max-width: 768px) {
+  html[data-theme='atlas'] header.hud-top,
+  html[data-theme='glass'] header.hud-top {
+    top: 0;
+    left: 0;
+    right: 0;
+    border-radius: 0;
+  }
+  html[data-theme='atlas'] .drawer,
+  html[data-theme='glass'] .drawer {
+    top: 54px;
+    right: 0;
+    bottom: 0;
+    border-radius: 0;
+  }
+}
+
+
+/* ============================================================================
+   EMPIRE TELEMETRY CARDS (.emp-pill) — PER-THEME STYLING & CLEAN SVG METRICS
+   ============================================================================ */
+.emp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--emp-color, var(--text));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.emp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emp-color, var(--accent));
+  box-shadow: 0 0 6px var(--emp-color, var(--accent));
+  flex-shrink: 0;
+}
+
+.emp-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.emp-perks {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.emp-perk-pip {
+  font-family: monospace;
+  font-size: 0.54rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border);
+  color: var(--text);
+  letter-spacing: 0.02em;
+}
+
+.emp-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.emp-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+
+.emp-metric svg {
+  opacity: 0.72;
+}
+
+/* Theme 1: Tactical CIC empire strips (left vertical faction bar + top-right 45° chamfer) */
+html[data-theme='tactical'] .emp-pill {
+  background: rgba(9, 15, 28, 0.78);
+  border: 1px solid rgba(92, 200, 255, 0.16);
+  border-left: 3px solid var(--emp-color, var(--accent));
+  border-top: 1px solid rgba(92, 200, 255, 0.16);
+  border-radius: 0;
+  clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+  padding: 3px 8px;
+}
+
+html[data-theme='tactical'] .emp-pill .emp-dot {
+  display: none;
+}
+
+html[data-theme='tactical'] .emp-pill:hover {
+  background: rgba(16, 28, 48, 0.90);
+  border-color: rgba(92, 200, 255, 0.42);
+  border-left-color: var(--emp-color, var(--accent));
+}
+
+html[data-theme='tactical'] .emp-pill.lens-active {
+  background: rgba(18, 34, 58, 0.94);
+  border-color: var(--emp-color, var(--accent));
+  box-shadow: inset 0 0 12px rgba(92, 200, 255, 0.18);
+}
+
+/* Theme 2: Celestial Atlas empire plaques (obsidian-gold frame + luminous bottom faction hairline) */
+html[data-theme='atlas'] .emp-pill {
+  background: linear-gradient(180deg, rgba(16, 18, 36, 0.76) 0%, rgba(9, 11, 24, 0.86) 100%);
+  border: 1px solid rgba(226, 185, 111, 0.22);
+  border-bottom: 2px solid var(--emp-color, var(--accent));
+  border-top: 1px solid rgba(226, 185, 111, 0.28);
+  border-radius: 4px;
+  padding: 3px 8px;
+}
+
+html[data-theme='atlas'] .emp-pill .emp-name {
+  color: #f5efe3;
+  letter-spacing: 0.03em;
+}
+
+html[data-theme='atlas'] .emp-pill .emp-perk-pip {
+  background: rgba(226, 185, 111, 0.14);
+  border-color: rgba(226, 185, 111, 0.34);
+  color: #f3d69b;
+}
+
+html[data-theme='atlas'] .emp-pill:hover {
+  background: linear-gradient(180deg, rgba(28, 28, 52, 0.86) 0%, rgba(14, 16, 32, 0.92) 100%);
+  border-color: rgba(226, 185, 111, 0.52);
+  border-bottom-color: var(--emp-color, var(--accent));
+}
+
+html[data-theme='atlas'] .emp-pill.lens-active {
+  border-color: #e2b96f;
+  border-bottom-color: var(--emp-color, #e2b96f);
+  box-shadow: 0 0 10px rgba(226, 185, 111, 0.22);
+}
+
+/* Theme 3: Astro Glass empire capsules (translucent rounded glass pills, no heavy borders) */
+html[data-theme='glass'] .emp-pill {
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  padding: 3px 9px;
+}
+
+html[data-theme='glass'] .emp-pill .emp-name {
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+html[data-theme='glass'] .emp-pill .emp-perk-pip {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+html[data-theme='glass'] .emp-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+html[data-theme='glass'] .emp-pill.lens-active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--emp-color, #7dd3fc);
+  box-shadow: 0 0 12px rgba(125, 211, 252, 0.25);
+}
+
+
+/* ============================================================================
+   PERF HUD (#perfHud), EVENT LOG (.log-item) & SPEED MENU — PER-THEME STYLING
+   ============================================================================ */
+/* Tactical CIC */
+html[data-theme='tactical'] #perfHud {
+  background: rgba(7, 11, 20, 0.82);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(92, 200, 255, 0.24);
+  border-top: 2px solid #5cc8ff;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px));
+}
+
+html[data-theme='tactical'] .log-item {
+  background: rgba(7, 11, 20, 0.80);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(92, 200, 255, 0.16);
+  border-right-width: 3px;
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+}
+
+html[data-theme='tactical'] .speed-menu {
+  background: rgba(7, 11, 20, 0.94);
+  backdrop-filter: blur(14px);
+  border-color: rgba(92, 200, 255, 0.28);
+}
+
+/* Celestial Atlas */
+html[data-theme='atlas'] #perfHud {
+  top: 68px;
+  right: 14px;
+  background: rgba(9, 11, 23, 0.82);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(226, 185, 111, 0.30);
+  border-top: 1px solid rgba(226, 185, 111, 0.55);
+  border-radius: 6px;
+}
+
+html[data-theme='atlas'] .log-item {
+  background: rgba(9, 11, 23, 0.80);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(226, 185, 111, 0.22);
+  border-right-width: 3px;
+  border-radius: 5px;
+  color: #ece6da;
+}
+
+html[data-theme='atlas'] .speed-menu {
+  background: rgba(9, 11, 23, 0.94);
+  backdrop-filter: blur(16px);
+  border-color: rgba(226, 185, 111, 0.32);
+  border-radius: 6px;
+}
+
+/* Astronomical Glass */
+html[data-theme='glass'] #perfHud {
+  top: 66px;
+  right: 16px;
+  background: rgba(9, 14, 28, 0.56);
+  backdrop-filter: blur(20px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-color: rgba(255, 255, 255, 0.24);
+  border-radius: 10px;
+}
+
+html[data-theme='glass'] .log-item {
+  background: rgba(9, 14, 28, 0.54);
+  backdrop-filter: blur(18px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-right-width: 3px;
+  border-radius: 10px;
+  color: #eef4fc;
+}
+
+html[data-theme='glass'] .speed-menu {
+  background: rgba(9, 14, 28, 0.78);
+  backdrop-filter: blur(22px) saturate(145%);
+  border-color: rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+}
+
+
+/* ============================================================================
+   SCENARIO TAGS (.hud-scenario-tag), LOCK BADGES (.lock-badge) & .scenario-badge
+   ============================================================================ */
+/* Tactical CIC */
+html[data-theme='tactical'] .hud-scenario-tag,
+html[data-theme='tactical'] .lock-badge,
+html[data-theme='tactical'] .scenario-badge {
+  border-radius: 0;
+  background: rgba(92, 200, 255, 0.10);
+  border: 1px solid rgba(92, 200, 255, 0.36);
+  color: #bae6fd;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+html[data-theme='tactical'] .lock-badge {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+}
+
+/* Celestial Atlas */
+html[data-theme='atlas'] .hud-scenario-tag,
+html[data-theme='atlas'] .lock-badge,
+html[data-theme='atlas'] .scenario-badge {
+  border-radius: 4px;
+  background: rgba(226, 185, 111, 0.13);
+  border: 1px solid rgba(226, 185, 111, 0.42);
+  color: #f3d69b;
+}
+
+/* Astronomical Glass */
+html[data-theme='glass'] .hud-scenario-tag,
+html[data-theme='glass'] .lock-badge,
+html[data-theme='glass'] .scenario-badge {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  color: #e0f2fe;
+  padding-left: 9px;
+  padding-right: 9px;
+}
+
+html[data-theme='glass'] .lock-badge {
+  background: rgba(250, 204, 21, 0.12);
+  border-color: rgba(250, 204, 21, 0.30);
+  color: #fde68a;
 }

@@ -23,7 +23,7 @@ export const SHIP_MODEL_PATHS: Record<FleetClass, string> = {
 
 const MINERAL_COLORS: readonly string[] = ['#60a5fa', '#34d399', '#fbbf24'];
 
-interface CachedShipAsset {
+export interface CachedShipAsset {
   geometry: THREE.BufferGeometry;
   texture: THREE.Texture | null;
   radius: number;
@@ -32,7 +32,7 @@ interface CachedShipAsset {
 const gltfLoader = new GLTFLoader();
 const assetCache = new Map<FleetClass, Promise<CachedShipAsset>>();
 
-function loadShipAsset(fleetClass: FleetClass): Promise<CachedShipAsset> {
+export function loadShipAsset(fleetClass: FleetClass): Promise<CachedShipAsset> {
   const existing = assetCache.get(fleetClass);
   if (existing) return existing;
 
