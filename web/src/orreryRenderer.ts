@@ -477,110 +477,6 @@ const ECM_DOME_FRAG = /* glsl */ `
   }
 `;
 
-const COMET_NUCLEUS_VERT = /* glsl */ `
-  varying vec3 vLocalPos;
-  varying vec3 vNormalW;
-  varying vec3 vWorldPos;
-  varying vec3 vRotX;
-  varying vec3 vRotY;
-  varying vec3 vRotZ;
-  void main() {
-    vLocalPos = position;
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    mat3 m3 = mat3(modelMatrix);
-    vRotX = normalize(m3[0]);
-    vRotY = normalize(m3[1]);
-    vRotZ = normalize(m3[2]);
-    vNormalW = normalize(m3 * normal);
-    gl_Position = projectionMatrix * viewMatrix * wp;
-  }
-`;
-
-const COMET_NUCLEUS_FRAG = /* glsl */ `
-  uniform vec3 uStarPos;
-  uniform vec3 uStarColor;
-  uniform float uSeed;
-  varying vec3 vLocalPos;
-  varying vec3 vNormalW;
-  varying vec3 vWorldPos;
-  varying vec3 vRotX;
-  varying vec3 vRotY;
-  varying vec3 vRotZ;
-
-  float hash31(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.yzx + 33.33);
-    return fract((p.x + p.y) * p.z);
-  }
-
-  float vnoise(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
-    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
-    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
-    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
-    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
-    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
-    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
-    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
-    float nx00 = mix(n000, n100, f.x);
-    float nx10 = mix(n010, n110, f.x);
-    float nx01 = mix(n001, n101, f.x);
-    float nx11 = mix(n011, n111, f.x);
-    float nxy0 = mix(nx00, nx10, f.y);
-    float nxy1 = mix(nx01, nx11, f.y);
-    return mix(nxy0, nxy1, f.z);
-  }
-
-  float rockFbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * vnoise(p);
-      p = p * 2.07 + vec3(13.1, 7.7, 19.3);
-      a *= 0.5;
-    }
-    return v;
-  }
-
-  void main() {
-    vec3 seedOff = vec3(fract(uSeed * 0.013) * 17.0, fract(uSeed * 0.029) * 19.0, fract(uSeed * 0.041) * 23.0);
-    vec3 p = vLocalPos * 16.0 + seedOff;
-    float h0 = rockFbm(p);
-    float e = 0.14;
-    vec3 gradLocal = vec3(
-      rockFbm(p + vec3(e, 0.0, 0.0)) - h0,
-      rockFbm(p + vec3(0.0, e, 0.0)) - h0,
-      rockFbm(p + vec3(0.0, 0.0, e)) - h0
-    ) / e;
-    // Transform local bump gradient into world space so micro-shadows align accurately with the host star
-    vec3 gradW = vRotX * gradLocal.x + vRotY * gradLocal.y + vRotZ * gradLocal.z;
-
-    vec3 nGeom = normalize(vNormalW);
-    vec3 n = normalize(nGeom - gradW * 0.36);
-    vec3 lightDir = normalize(uStarPos - vWorldPos);
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float ndl = smoothstep(-0.12, 0.85, dot(n, lightDir));
-    float macroSun = smoothstep(-0.20, 0.65, dot(nGeom, lightDir));
-
-    float frost = smoothstep(0.54, 0.76, rockFbm(vLocalPos * 9.5 - seedOff * 0.6));
-    vec3 crust = mix(vec3(0.11, 0.12, 0.15), vec3(0.36, 0.38, 0.42), h0);
-    vec3 albedo = mix(crust, vec3(0.74, 0.88, 0.98), frost * 0.58);
-
-    // Crisp day/night terminator driven directly by the host star
-    vec3 col = albedo * uStarColor * (0.045 + 1.38 * ndl);
-
-    // Coma Fresnel rim glow strictly on the sunlit hemisphere (no fake bright rim on the dark back side)
-    float fresnel = pow(1.0 - max(0.0, dot(n, viewDir)), 2.8);
-    col += vec3(0.48, 0.86, 1.0) * fresnel * (0.03 + 0.68 * macroSun);
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
 const COMET_TAIL_VERT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNormalW;
@@ -741,6 +637,9 @@ const ASTEROID_ROCK_FRAG = /* glsl */ `
   uniform vec3 uColorDark;
   uniform vec3 uColorLight;
   uniform float uIsIcy;
+  uniform vec3 uFrostColor;
+  uniform vec3 uComaTint;
+  uniform float uMetalness;
   varying vec3 vUnitPos;
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
@@ -865,17 +764,30 @@ const ASTEROID_ROCK_FRAG = /* glsl */ `
     vec3 albedo = mix(uColorDark, uColorLight, clamp(macroVar * 0.65 + fineVar * 0.35 + h0 * 0.32, 0.0, 1.0));
     albedo = mix(albedo, uColorLight * 1.24, ejecta * 0.55);
 
-    // Subtle icy frost patches only on outer icy centaurs/moons
-    float frostSpec = 0.0;
+    // Subtle icy frost patches on outer centaurs/comets + metallic glint on M-type Fe-Ni asteroids
+    float specAmt = 0.0;
+    vec3 specTint = uStarColor;
+    vec3 H = normalize(L + V);
     if (uIsIcy > 0.5) {
-      float frost = smoothstep(0.56, 0.80, vnoise3(p * 4.5 - seedOff * 0.4) + ejecta * 0.35);
-      albedo = mix(albedo, vec3(0.80, 0.90, 0.98), frost * 0.52);
-      vec3 H = normalize(L + V);
-      frostSpec = pow(max(0.0, dot(n, H)), 24.0) * frost * 0.18 * termMask;
+      float frost = smoothstep(0.54, 0.78, vnoise3(p * 4.5 - seedOff * 0.4) + ejecta * 0.38);
+      albedo = mix(albedo, uFrostColor, frost * 0.56);
+      specAmt = max(specAmt, pow(max(0.0, dot(n, H)), 24.0) * frost * 0.20 * termMask);
+    }
+    if (uMetalness > 0.05) {
+      float metSpec = pow(max(0.0, dot(n, H)), 18.0) * uMetalness * 0.34 * termMask;
+      specAmt += metSpec;
+      specTint = mix(uStarColor, uColorLight * 1.2, 0.5);
     }
 
     vec3 col = albedo * cavityAO * (vec3(0.016, 0.018, 0.024) + uStarColor * dustyDiff * termMask * 1.12)
-             + uStarColor * frostSpec;
+             + specTint * specAmt;
+
+    // Optional sunlit chemical coma Fresnel rim glow (non-zero only for comets)
+    if (dot(uComaTint, uComaTint) > 0.001) {
+      float fresnel = pow(1.0 - max(0.0, dot(n, V)), 2.7);
+      float macroSun = smoothstep(-0.20, 0.65, macroNdl);
+      col += uComaTint * fresnel * (0.04 + 0.68 * macroSun);
+    }
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -999,6 +911,89 @@ function createNaturalAsteroidGeometry(
   return geo;
 }
 
+interface CometChemistryPalette {
+  name: string;
+  innerComaRgb: [number, number, number];
+  outerComaRgb: [number, number, number];
+  ionTailHex: number;
+  dustTailHex: number;
+  orbitHex: number;
+  nucleusDarkHex: number;
+  nucleusLightHex: number;
+  frostHex: number;
+}
+
+function getCometChemistryPalette(seed: number): CometChemistryPalette {
+  const idx = Math.abs(Math.floor(seed * 19 + 7)) % 5;
+  switch (idx) {
+    case 0:
+      // C2 + CN diatomic carbon & cyanogen (emerald-green coma, electric-blue ion tail, rosy-ivory dust)
+      return {
+        name: 'C₂ / CN Carbon-Rich',
+        innerComaRgb: [0.36, 1.0, 0.72],
+        outerComaRgb: [0.14, 0.84, 0.54],
+        ionTailHex: 0x38bdf8,
+        dustTailHex: 0xebbca8,
+        orbitHex: 0x34d399,
+        nucleusDarkHex: 0x1c1f24,
+        nucleusLightHex: 0x525a64,
+        frostHex: 0x9ef0d8,
+      };
+    case 1:
+      // CO+ + Silicate dust (Hale-Bopp style: bright ivory-cyan coma, vivid royal-blue ion tail, golden-cream dust)
+      return {
+        name: 'CO⁺ / Silicate Dust',
+        innerComaRgb: [0.84, 0.96, 1.0],
+        outerComaRgb: [0.36, 0.72, 1.0],
+        ionTailHex: 0x3b82f6,
+        dustTailHex: 0xfce19c,
+        orbitHex: 0x60a5fa,
+        nucleusDarkHex: 0x2b231e,
+        nucleusLightHex: 0x736355,
+        frostHex: 0xd8ecff,
+      };
+    case 2:
+      // H2O + CO+ plasma (Hyakutake style: luminous turquoise coma, icy-cyan ion streamers, silver-blue dust)
+      return {
+        name: 'H₂O / Turquoise Plasma',
+        innerComaRgb: [0.64, 0.98, 1.0],
+        outerComaRgb: [0.18, 0.78, 0.92],
+        ionTailHex: 0x22d3ee,
+        dustTailHex: 0xb8d6ea,
+        orbitHex: 0x22d3ee,
+        nucleusDarkHex: 0x202c38,
+        nucleusLightHex: 0x627c94,
+        frostHex: 0xc2f2ff,
+      };
+    case 3:
+      // Na + Tholin organics (NEOWISE style: warm pale-gold coma, amber dust fan, cobalt-violet ion tail)
+      return {
+        name: 'Na / Tholin Organics',
+        innerComaRgb: [1.0, 0.92, 0.72],
+        outerComaRgb: [0.95, 0.62, 0.34],
+        ionTailHex: 0x6382ff,
+        dustTailHex: 0xf5be72,
+        orbitHex: 0xfbbf24,
+        nucleusDarkHex: 0x33201b,
+        nucleusLightHex: 0x825a48,
+        frostHex: 0xf2dfd0,
+      };
+    default:
+      // NH3 + CN (jade-emerald coma, lavender-blue ion tail, soft silver-cream dust)
+      return {
+        name: 'NH₃ / Cyanogen',
+        innerComaRgb: [0.42, 0.98, 0.64],
+        outerComaRgb: [0.16, 0.76, 0.60],
+        ionTailHex: 0x818cf8,
+        dustTailHex: 0xd8dde8,
+        orbitHex: 0x6ee7b7,
+        nucleusDarkHex: 0x24222d,
+        nucleusLightHex: 0x5f5c70,
+        frostHex: 0xc9e8e0,
+      };
+  }
+}
+
 function createAsteroidRockMaterial(
   radius: number,
   seed: number,
@@ -1006,25 +1001,47 @@ function createAsteroidRockMaterial(
   starPos: THREE.Vector3,
   starColor: THREE.Vector3,
 ): THREE.ShaderMaterial {
-  const paletteRoll = (seed * 31) % 3;
+  const paletteRoll = Math.abs(Math.floor(seed * 37 + 11)) % 5;
   let darkCol: THREE.Color;
   let lightCol: THREE.Color;
+  let frostCol = new THREE.Color(0xcce6fa);
+  let metalness = 0.0;
+
   if (isIcy) {
-    darkCol = new THREE.Color(0x465463);
-    lightCol = new THREE.Color(0x9bb2c7);
+    if (paletteRoll % 2 === 0) {
+      // Icy slate-blue Centaur / KBO with bright water-ice frost
+      darkCol = new THREE.Color(0x283c4f);
+      lightCol = new THREE.Color(0x96c4e4);
+      frostCol = new THREE.Color(0xd2f0ff);
+    } else {
+      // Reddish tholin KBO (Arrokoth / Sedna-like) with methane-pink frost
+      darkCol = new THREE.Color(0x4d2d28);
+      lightCol = new THREE.Color(0xb87a68);
+      frostCol = new THREE.Color(0xf2dce4);
+    }
   } else if (paletteRoll === 0) {
-    // S-type silicate (Eros / Ida warm dusty tan-grey)
-    darkCol = new THREE.Color(0x4a423a);
-    lightCol = new THREE.Color(0xa69888);
+    // S-type silicate (Eros / Ida warm sandy-ochre terracotta)
+    darkCol = new THREE.Color(0x5e422d);
+    lightCol = new THREE.Color(0xc8a27c);
   } else if (paletteRoll === 1) {
-    // C-type carbonaceous (Phobos / Bennu cool charcoal-taupe)
-    darkCol = new THREE.Color(0x363433);
-    lightCol = new THREE.Color(0x7c7772);
+    // C-type carbonaceous (Bennu / Ryugu deep matte charcoal-obsidian)
+    darkCol = new THREE.Color(0x1b1a1e);
+    lightCol = new THREE.Color(0x524e4c);
+  } else if (paletteRoll === 2) {
+    // M-type metallic Fe-Ni (Psyche cool steely-silver with metallic sheen)
+    darkCol = new THREE.Color(0x464e59);
+    lightCol = new THREE.Color(0xbcc4cf);
+    metalness = 0.55;
+  } else if (paletteRoll === 3) {
+    // D/P-type outer Trojan (deep rusty reddish-mahogany)
+    darkCol = new THREE.Color(0x4d2520);
+    lightCol = new THREE.Color(0xb06652);
   } else {
-    // M-type metallic-silicate (Psyche / Vesta silvery-ochre)
-    darkCol = new THREE.Color(0x4c4b49);
-    lightCol = new THREE.Color(0x9f9b93);
+    // V-type basaltic (Vesta-like bright pale chalk-ash)
+    darkCol = new THREE.Color(0x5b5852);
+    lightCol = new THREE.Color(0xd6d0c4);
   }
+
   return new THREE.ShaderMaterial({
     vertexShader: ASTEROID_ROCK_VERT,
     fragmentShader: ASTEROID_ROCK_FRAG,
@@ -1036,6 +1053,36 @@ function createAsteroidRockMaterial(
       uColorDark: { value: darkCol },
       uColorLight: { value: lightCol },
       uIsIcy: { value: isIcy ? 1.0 : 0.0 },
+      uFrostColor: { value: frostCol },
+      uComaTint: { value: new THREE.Vector3(0, 0, 0) },
+      uMetalness: { value: metalness },
+    },
+  });
+}
+
+function createCometNucleusMaterial(
+  radius: number,
+  seed: number,
+  chem: CometChemistryPalette,
+  starPos: THREE.Vector3,
+  starColor: THREE.Vector3,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: ASTEROID_ROCK_VERT,
+    fragmentShader: ASTEROID_ROCK_FRAG,
+    uniforms: {
+      uInvRadius: { value: 1.0 / Math.max(0.01, radius) },
+      uStarPos: { value: starPos.clone() },
+      uStarColor: { value: starColor.clone() },
+      uSeed: { value: seed },
+      uColorDark: { value: new THREE.Color(chem.nucleusDarkHex) },
+      uColorLight: { value: new THREE.Color(chem.nucleusLightHex) },
+      uIsIcy: { value: 1.0 },
+      uFrostColor: { value: new THREE.Color(chem.frostHex) },
+      uComaTint: {
+        value: new THREE.Vector3(chem.innerComaRgb[0], chem.innerComaRgb[1], chem.innerComaRgb[2]),
+      },
+      uMetalness: { value: 0.0 },
     },
   });
 }
@@ -2333,10 +2380,11 @@ export class SystemOrreryRenderer {
       const ascNode = rand() * Math.PI * 2;
 
       // Orbit path line
+      const cometChem = isComet ? getCometChemistryPalette(body.seed) : null;
       const orbitColor = isPrimary
         ? 0x38bdf8
-        : isComet
-          ? 0x7dd3fc
+        : cometChem
+          ? cometChem.orbitHex
           : isMinorAst
             ? body.icePct > 0.2
               ? 0x7dd3fc
@@ -2414,11 +2462,11 @@ export class SystemOrreryRenderer {
       }
 
       if (isComet) {
-        // Silky-smooth rounded bilobed icy-rocky comet nucleus (67P-style) with procedural bump shader
+        // Bilobed 67P-style cratered comet nucleus with chemistry-driven coma & dual tails
         const cometSeed = body.seed;
+        const chem = cometChem ?? getCometChemistryPalette(cometSeed);
         const nucGeo = this.trackGeo(
           createSmoothDisplacedSphere(visualRadius, 64, 48, 1.38, 0.88, 0.94, (nx, ny, nz) => {
-            // Smooth bilobed waist + gentle lobe asymmetry (zero discontinuities!)
             const neckPinch = 1.0 - 0.24 * Math.exp(-Math.pow((nx - 0.14) / 0.34, 2.0));
             const lobeBlend = 1.0 / (1.0 + Math.exp(-(nx - 0.14) * 5.5));
             const lobeScale = 1.06 * (1.0 - lobeBlend) + 0.84 * lobeBlend;
@@ -2431,21 +2479,19 @@ export class SystemOrreryRenderer {
           }),
         );
         planetMat = this.trackMat(
-          new THREE.ShaderMaterial({
-            vertexShader: COMET_NUCLEUS_VERT,
-            fragmentShader: COMET_NUCLEUS_FRAG,
-            uniforms: {
-              uStarPos: { value: new THREE.Vector3(0, 0, 0) },
-              uStarColor: { value: starColorVec.clone() },
-              uSeed: { value: cometSeed },
-            },
-          }),
+          createCometNucleusMaterial(
+            visualRadius,
+            cometSeed,
+            chem,
+            new THREE.Vector3(0, 0, 0),
+            starColorVec,
+          ),
         );
         mesh = new THREE.Mesh(nucGeo, planetMat);
         pivot.add(mesh);
 
-        // Tight inner cyan-white coma + delicate outer halo (preserves crisp nucleus visibility up close)
-        const innerComaTex = this.trackTex(createRadialGlowTexture([0.72, 0.94, 1.0], true));
+        // Tight inner chemical coma + delicate outer halo (preserves crisp cratered nucleus up close)
+        const innerComaTex = this.trackTex(createRadialGlowTexture(chem.innerComaRgb, true));
         const innerComa = new THREE.Sprite(
           this.trackMat(
             new THREE.SpriteMaterial({
@@ -2460,7 +2506,7 @@ export class SystemOrreryRenderer {
         innerComa.scale.set(0.95, 0.95, 1);
         pivot.add(innerComa);
 
-        const outerComaTex = this.trackTex(createRadialGlowTexture([0.32, 0.76, 1.0], false));
+        const outerComaTex = this.trackTex(createRadialGlowTexture(chem.outerComaRgb, false));
         const outerComa = new THREE.Sprite(
           this.trackMat(
             new THREE.SpriteMaterial({
@@ -2478,7 +2524,7 @@ export class SystemOrreryRenderer {
         // Volumetric soft-edged dual anti-solar tails (flaring outward from head along +Z)
         const tailGroup = new THREE.Group();
 
-        // 1. Straight slender electric-blue ion tail (rayed plasma streamers)
+        // 1. Straight slender plasma ion tail (rayed streamers, color driven by comet chemistry)
         const ionLen = 5.8;
         const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.42, 0.10, ionLen, 32, 16, true));
         ionGeo.rotateX(Math.PI * 0.5);
@@ -2488,7 +2534,7 @@ export class SystemOrreryRenderer {
             vertexShader: COMET_TAIL_VERT,
             fragmentShader: COMET_TAIL_FRAG,
             uniforms: {
-              uColor: { value: new THREE.Color(0x38bdf8) },
+              uColor: { value: new THREE.Color(chem.ionTailHex) },
               uTime: { value: 0 },
               uOpacity: { value: 0.64 },
               uSpeed: { value: 4.5 },
@@ -2503,7 +2549,7 @@ export class SystemOrreryRenderer {
         this.starShaderMats.push(ionMat);
         tailGroup.add(new THREE.Mesh(ionGeo, ionMat));
 
-        // 2. Gracefully curved warm golden-ivory dust tail (bent along +X as Z increases)
+        // 2. Gracefully curved silicate/organic dust tail (bent along +X as Z increases)
         const dustLen = 4.9;
         const dustGeo = this.trackGeo(new THREE.CylinderGeometry(0.92, 0.14, dustLen, 32, 20, true));
         dustGeo.rotateX(Math.PI * 0.5);
@@ -2520,9 +2566,9 @@ export class SystemOrreryRenderer {
             vertexShader: COMET_TAIL_VERT,
             fragmentShader: COMET_TAIL_FRAG,
             uniforms: {
-              uColor: { value: new THREE.Color(0xf6d598) },
+              uColor: { value: new THREE.Color(chem.dustTailHex) },
               uTime: { value: 0 },
-              uOpacity: { value: 0.36 },
+              uOpacity: { value: 0.38 },
               uSpeed: { value: 1.9 },
               uIsIon: { value: 0.0 },
             },
@@ -2545,7 +2591,7 @@ export class SystemOrreryRenderer {
           mesh: hitMesh,
           kind: 'planet',
           index: idx,
-          label: `${body.name} · Eccentric Comet (${body.orbitAu.toFixed(2)} AU)`,
+          label: `${body.name} · ${chem.name} Comet (${body.orbitAu.toFixed(2)} AU)`,
         });
 
         this.planets.push({
@@ -3529,9 +3575,10 @@ export class IsolatedObject3DRenderer {
     light.position.copy(keyStarPos);
     this.root.add(light);
 
-    // 2. Comet: exact same smooth bilobed 67P nucleus + procedural bump shader + coma + dual curved tails
+    // 2. Comet: cratered bilobed 67P nucleus + chemistry-driven coma + dual curved tails
     if (body.bodyType === 'Comet') {
       const cometSeed = body.seed;
+      const chem = getCometChemistryPalette(cometSeed);
       const nucGeo = this.trackGeo(
         createSmoothDisplacedSphere(0.52, 64, 48, 1.38, 0.88, 0.94, (nx, ny, nz) => {
           const neckPinch = 1.0 - 0.24 * Math.exp(-Math.pow((nx - 0.14) / 0.34, 2.0));
@@ -3546,21 +3593,13 @@ export class IsolatedObject3DRenderer {
         }),
       );
       const nucMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: COMET_NUCLEUS_VERT,
-          fragmentShader: COMET_NUCLEUS_FRAG,
-          uniforms: {
-            uStarPos: { value: keyStarPos.clone() },
-            uStarColor: { value: starColVec.clone() },
-            uSeed: { value: cometSeed },
-          },
-        }),
+        createCometNucleusMaterial(0.52, cometSeed, chem, keyStarPos, starColVec),
       );
       const nucMesh = new THREE.Mesh(nucGeo, nucMat);
       this.root.add(nucMesh);
       this.spinMesh = nucMesh;
 
-      const innerComaTex = this.trackTex(createRadialGlowTexture([0.72, 0.94, 1.0], true));
+      const innerComaTex = this.trackTex(createRadialGlowTexture(chem.innerComaRgb, true));
       const innerComa = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
@@ -3575,7 +3614,7 @@ export class IsolatedObject3DRenderer {
       innerComa.scale.set(2.1, 2.1, 1);
       this.root.add(innerComa);
 
-      const outerComaTex = this.trackTex(createRadialGlowTexture([0.32, 0.76, 1.0], false));
+      const outerComaTex = this.trackTex(createRadialGlowTexture(chem.outerComaRgb, false));
       const outerComa = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
@@ -3590,7 +3629,7 @@ export class IsolatedObject3DRenderer {
       outerComa.scale.set(4.1, 4.1, 1);
       this.root.add(outerComa);
 
-      // Dual tails pointing away from keyStarPos
+      // Dual tails pointing away from keyStarPos (colored by comet chemistry)
       const tailGroup = new THREE.Group();
       const ionLen = 9.2;
       const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.82, 0.22, ionLen, 32, 16, true));
@@ -3601,7 +3640,7 @@ export class IsolatedObject3DRenderer {
           vertexShader: COMET_TAIL_VERT,
           fragmentShader: COMET_TAIL_FRAG,
           uniforms: {
-            uColor: { value: new THREE.Color(0x38bdf8) },
+            uColor: { value: new THREE.Color(chem.ionTailHex) },
             uTime: { value: 0 },
             uOpacity: { value: 0.65 },
             uSpeed: { value: 4.5 },
@@ -3632,9 +3671,9 @@ export class IsolatedObject3DRenderer {
           vertexShader: COMET_TAIL_VERT,
           fragmentShader: COMET_TAIL_FRAG,
           uniforms: {
-            uColor: { value: new THREE.Color(0xf6d598) },
+            uColor: { value: new THREE.Color(chem.dustTailHex) },
             uTime: { value: 0 },
-            uOpacity: { value: 0.36 },
+            uOpacity: { value: 0.38 },
             uSpeed: { value: 1.9 },
             uIsIon: { value: 0.0 },
           },
