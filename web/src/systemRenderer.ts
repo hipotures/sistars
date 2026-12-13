@@ -122,12 +122,11 @@ vec3 worleyCraterLayer(vec3 p, float density, float saltProb) {
 }
 
 vec3 worleyCraters(vec3 p, bool allowSalt) {
-  vec3 c1 = worleyCraterLayer(p * 4.2, 0.62, allowSalt ? 0.04 : 0.0);
-  vec3 c2 = worleyCraterLayer(p * 10.2 + vec3(7.1, -3.4, 5.2), 0.74, allowSalt ? 0.02 : 0.0);
-  vec3 c3 = worleyCraterLayer(p * 22.5 + vec3(-4.3, 9.1, -6.8), 0.82, 0.0);
+  vec3 c1 = worleyCraterLayer(p * 4.5, 0.64, allowSalt ? 0.045 : 0.0);
+  vec3 c2 = worleyCraterLayer(p * 11.4 + vec3(7.1, -3.4, 5.2), 0.78, allowSalt ? 0.022 : 0.0);
   return vec3(
-    clamp(c1.x * 0.65 + c2.x * 0.45 + c3.x * 0.28, 0.0, 1.0),
-    clamp(c1.y * 0.72 + c2.y * 0.52 + c3.y * 0.30, 0.0, 1.0),
+    clamp(c1.x * 0.72 + c2.x * 0.50, 0.0, 1.0),
+    clamp(c1.y * 0.78 + c2.y * 0.56, 0.0, 1.0),
     clamp(max(c1.z, c2.z), 0.0, 1.2)
   );
 }
@@ -780,18 +779,18 @@ void main() {
       float t = 0.85;
       bool hitNuc = false;
       vec3 hitLoc = vec3(0.0);
-      for (int stepIdx = 0; stepIdx < 36; stepIdx++) {
+      for (int stepIdx = 0; stepIdx < 16; stepIdx++) {
         vec3 wp = cRo + cRd * t;
         // Rotate into nucleus local space
         vec3 lp = vec3(wp.x, wp.y * cx - wp.z * sx, wp.y * sx + wp.z * cx);
         lp = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
         float d = cometNucleusSdf(lp, seedOff);
-        if (d < 0.0018) {
+        if (d < 0.0025) {
           hitNuc = true;
           hitLoc = lp;
           break;
         }
-        t += max(d * 0.85, 0.004);
+        t += max(d * 0.92, 0.008);
         if (t > 1.65) break;
       }
 
@@ -846,18 +845,18 @@ void main() {
       float t = 0.72;
       bool hitAst = false;
       vec3 hitLoc = vec3(0.0);
-      for (int si = 0; si < 40; si++) {
+      for (int si = 0; si < 18; si++) {
         vec3 wp = aRo + aRd * t;
         vec3 lp = vec3(wp.x, wp.y * cx - wp.z * sx, wp.y * sx + wp.z * cx);
         lp = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
         // Scale up our smooth bilobed/craggy rock SDF to fill the preview frame nicely
         float d = cometNucleusSdf(lp * 0.34, seedOff) / 0.34;
-        if (d < 0.0028) {
+        if (d < 0.0035) {
           hitAst = true;
           hitLoc = lp;
           break;
         }
-        t += max(d * 0.82, 0.006);
+        t += max(d * 0.90, 0.010);
         if (t > 2.2) break;
       }
 
@@ -1293,37 +1292,55 @@ function bodyTypeToInt(t: BodyType): number {
   }
 }
 
-function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): WebGLProgram | null {
+/**
+ * Starts WebGL2 shader compilation & linking WITHOUT calling getShaderParameter/getProgramParameter
+ * immediately, allowing Chrome/Firefox KHR_parallel_shader_compile to finish off the main thread!
+ */
+function startCompileProgramAsync(
+  gl: WebGL2RenderingContext,
+  vsSrc: string,
+  fsSrc: string,
+): { prog: WebGLProgram; vs: WebGLShader; fs: WebGLShader; verified: boolean } | null {
   const vs = gl.createShader(gl.VERTEX_SHADER);
   const fs = gl.createShader(gl.FRAGMENT_SHADER);
-  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  if (!vs || !fs || !prog) return null;
   gl.shaderSource(vs, vsSrc);
   gl.compileShader(vs);
-  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
   gl.shaderSource(fs, fsSrc);
   gl.compileShader(fs);
-  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
-    console.error('[SystemRenderer] Fragment shader compile error:', gl.getShaderInfoLog(fs));
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
-  const prog = gl.createProgram();
-  if (!prog) return null;
   gl.attachShader(prog, vs);
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-    gl.deleteProgram(prog);
+  return { prog, vs, fs, verified: false };
+}
+
+function verifyAsyncProgram(
+  gl: WebGL2RenderingContext,
+  handle: { prog: WebGLProgram; vs: WebGLShader; fs: WebGLShader; verified: boolean } | null,
+): WebGLProgram | null {
+  if (!handle) return null;
+  if (handle.verified) return handle.prog;
+  handle.verified = true;
+  const ok = gl.getProgramParameter(handle.prog, gl.LINK_STATUS);
+  if (!ok) {
+    console.error('[SystemRenderer] Shader link error:', gl.getProgramInfoLog(handle.prog));
+    if (!gl.getShaderParameter(handle.fs, gl.COMPILE_STATUS)) {
+      console.error('[SystemRenderer] Fragment shader error:', gl.getShaderInfoLog(handle.fs));
+    }
+    gl.deleteShader(handle.vs);
+    gl.deleteShader(handle.fs);
+    gl.deleteProgram(handle.prog);
     return null;
   }
-  return prog;
+  gl.deleteShader(handle.vs);
+  gl.deleteShader(handle.fs);
+  return handle.prog;
+}
+
+function compileProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): WebGLProgram | null {
+  const handle = startCompileProgramAsync(gl, vsSrc, fsSrc);
+  return verifyAsyncProgram(gl, handle);
 }
 
 function starKindToInt(k: StarKind): number {
@@ -1360,7 +1377,8 @@ function moonBaseRgb(m: MoonView): [number, number, number] {
 export class ProceduralBodyRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext | null;
-  private readonly prog: WebGLProgram | null = null;
+  private progHandle: { prog: WebGLProgram; vs: WebGLShader; fs: WebGLShader; verified: boolean } | null = null;
+  private prog: WebGLProgram | null = null;
   private readonly vao: WebGLVertexArrayObject | null = null;
   private readonly fixedSize: boolean;
   private target: ProceduralTarget | null = null;
@@ -1378,7 +1396,8 @@ export class ProceduralBodyRenderer {
       preserveDrawingBuffer: fixedSize,
     });
     if (this.gl) {
-      this.prog = compileProgram(this.gl, FULLSCREEN_VS, SPHERE_FS);
+      // Non-blocking background shader compile via KHR_parallel_shader_compile
+      this.progHandle = startCompileProgramAsync(this.gl, FULLSCREEN_VS, SPHERE_FS);
       this.vao = this.gl.createVertexArray();
     }
   }
@@ -1435,7 +1454,12 @@ export class ProceduralBodyRenderer {
     }
 
     const gl = this.gl;
-    if (!gl || !this.prog || !this.vao) return;
+    if (!gl || !this.vao) return;
+    if (!this.prog && this.progHandle) {
+      this.prog = verifyAsyncProgram(gl, this.progHandle);
+      if (!this.prog) this.progHandle = null;
+    }
+    if (!this.prog) return;
 
     gl.viewport(0, 0, bufW, bufH);
     gl.useProgram(this.prog);
@@ -1568,7 +1592,7 @@ export function warmupProceduralShaders(): void {
     sharedEquirectCanvas.height = 256;
     sharedEquirectGl = sharedEquirectCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
     if (sharedEquirectGl) {
-      sharedEquirectProg = compileProgram(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
+      sharedEquirectHandle = startCompileProgramAsync(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
       sharedEquirectVao = sharedEquirectGl.createVertexArray();
     }
   }
@@ -1660,6 +1684,7 @@ export function exportPlanetTexturePng(
  */
 let sharedEquirectCanvas: HTMLCanvasElement | null = null;
 let sharedEquirectGl: WebGL2RenderingContext | null = null;
+let sharedEquirectHandle: { prog: WebGLProgram; vs: WebGLShader; fs: WebGLShader; verified: boolean } | null = null;
 let sharedEquirectProg: WebGLProgram | null = null;
 let sharedEquirectVao: WebGLVertexArrayObject | null = null;
 
@@ -1675,13 +1700,18 @@ export function renderPlanetEquirectCanvas(
     sharedEquirectCanvas.height = height;
     sharedEquirectGl = sharedEquirectCanvas.getContext('webgl2', { preserveDrawingBuffer: true });
     if (sharedEquirectGl) {
-      sharedEquirectProg = compileProgram(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
+      sharedEquirectHandle = startCompileProgramAsync(sharedEquirectGl, FULLSCREEN_VS, EQUIRECT_FS);
       sharedEquirectVao = sharedEquirectGl.createVertexArray();
     }
   }
   const gl = sharedEquirectGl;
+  if (!sharedEquirectCanvas || !gl || !sharedEquirectVao) return null;
+  if (!sharedEquirectProg && sharedEquirectHandle) {
+    sharedEquirectProg = verifyAsyncProgram(gl, sharedEquirectHandle);
+    if (!sharedEquirectProg) sharedEquirectHandle = null;
+  }
   const prog = sharedEquirectProg;
-  if (!sharedEquirectCanvas || !gl || !prog || !sharedEquirectVao) return null;
+  if (!prog) return null;
 
   if (sharedEquirectCanvas.width !== width || sharedEquirectCanvas.height !== height) {
     sharedEquirectCanvas.width = width;

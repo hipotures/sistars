@@ -1920,17 +1920,8 @@ async function bootstrap(): Promise<void> {
 
   scheduleRender();
 
-  // Pre-warm procedural WebGL2 thumbnail & planet-baker shaders during idle time so the very first star click is instant
-  const scheduleWarmup = () => {
-    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void })
-      .requestIdleCallback;
-    if (ric) {
-      ric(() => warmupProceduralShaders(), { timeout: 1200 });
-    } else {
-      window.setTimeout(() => warmupProceduralShaders(), 450);
-    }
-  };
-  window.setTimeout(scheduleWarmup, 250);
+  // Kick off non-blocking background WebGL2 shader compilation right after first frame (uses KHR_parallel_shader_compile)
+  requestAnimationFrame(() => warmupProceduralShaders());
 }
 
 void bootstrap();
