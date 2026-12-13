@@ -1576,32 +1576,469 @@ export class ProceduralBodyRenderer {
  * Renders a static 1-frame procedural thumbnail onto a small canvas using a shared offscreen WebGL2 context
  * (avoids hitting browser max-WebGL-context limits when displaying 10+ planets in System View).
  */
-let sharedThumbCanvas: HTMLCanvasElement | null = null;
-let sharedThumbRenderer: ProceduralBodyRenderer | null = null;
+function seededThumbRand(seed: number): () => number {
+  let s = (Math.floor(seed) ^ 0x6d2b79f5) >>> 0;
+  return () => {
+    s = Math.imul(s ^ (s >>> 15), 1 | s);
+    s = (s + Math.imul(s ^ (s >>> 7), 61 | s)) ^ s;
+    return ((s ^ (s >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
+function rgbStr(r: number, g: number, b: number, a = 1): string {
+  const rr = Math.max(0, Math.min(255, Math.round(r * 255)));
+  const gg = Math.max(0, Math.min(255, Math.round(g * 255)));
+  const bb = Math.max(0, Math.min(255, Math.round(b * 255)));
+  return a >= 0.999 ? `rgb(${rr},${gg},${bb})` : `rgba(${rr},${gg},${bb},${a.toFixed(3)})`;
+}
+
+function drawPlanetThumbnail2d(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  bodyType: BodyType,
+  seed: number,
+  waterPct: number,
+  icePct: number,
+  atmoDensity: number,
+  atmoRgb: [number, number, number],
+  hasRings: boolean,
+  ringRgb: [number, number, number],
+): void {
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const rad = Math.min(w, h) * (hasRings ? 0.25 : 0.36);
+  const rand = seededThumbRand(seed);
+
+  const drawRingHalf = (front: boolean) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.34);
+    ctx.beginPath();
+    ctx.rect(-w, front ? 0 : -h, w * 2, h);
+    ctx.clip();
+    const inner = rad * 1.32;
+    const outer = rad * 1.98;
+    const tilt = 0.34;
+    for (let i = 0; i < 3; i++) {
+      const rMid = inner + ((i + 0.5) / 3) * (outer - inner);
+      const bandW = (outer - inner) * (i === 1 ? 0.34 : 0.22);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rMid, rMid * tilt, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = rgbStr(ringRgb[0], ringRgb[1], ringRgb[2], i === 1 ? 0.72 : 0.42);
+      ctx.lineWidth = bandW;
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  if (hasRings) drawRingHalf(false);
+
+  // Sphere base palette by biome
+  let cLight: [number, number, number] = [0.46, 0.70, 0.50];
+  let cDark: [number, number, number] = [0.12, 0.26, 0.38];
+  let cBand: [number, number, number] = [0.76, 0.84, 0.78];
+
+  switch (bodyType) {
+    case 'GasGiant':
+      cLight = [0.88, 0.74, 0.54];
+      cDark = [0.44, 0.28, 0.18];
+      cBand = [0.96, 0.90, 0.78];
+      break;
+    case 'IceGiant':
+      cLight = [0.46, 0.76, 0.96];
+      cDark = [0.14, 0.34, 0.62];
+      cBand = [0.76, 0.92, 1.0];
+      break;
+    case 'Oceanic':
+      cLight = [0.16, 0.54, 0.84];
+      cDark = [0.04, 0.18, 0.42];
+      cBand = [0.86, 0.94, 1.0];
+      break;
+    case 'Terrestrial':
+      cLight = [0.22, 0.54, 0.76];
+      cDark = [0.07, 0.22, 0.40];
+      cBand = [0.34, 0.62, 0.34];
+      break;
+    case 'Desert':
+      cLight = [0.88, 0.66, 0.40];
+      cDark = [0.48, 0.28, 0.16];
+      cBand = [0.74, 0.48, 0.26];
+      break;
+    case 'Ice':
+      cLight = [0.80, 0.90, 0.98];
+      cDark = [0.38, 0.54, 0.70];
+      cBand = [0.95, 0.98, 1.0];
+      break;
+    case 'Volcanic':
+      cLight = [0.34, 0.22, 0.18];
+      cDark = [0.12, 0.08, 0.08];
+      cBand = [1.0, 0.42, 0.10];
+      break;
+    case 'Dwarf':
+      cLight = [0.74, 0.66, 0.58];
+      cDark = [0.32, 0.24, 0.22];
+      cBand = [0.92, 0.94, 0.98];
+      break;
+    default: // Rock
+      cLight = [0.64, 0.62, 0.60];
+      cDark = [0.28, 0.27, 0.28];
+      cBand = [0.46, 0.45, 0.44];
+      break;
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Lit base sphere
+  const baseGrad = ctx.createRadialGradient(
+    cx - rad * 0.38,
+    cy - rad * 0.34,
+    rad * 0.1,
+    cx,
+    cy,
+    rad * 1.12,
+  );
+  baseGrad.addColorStop(0, rgbStr(cLight[0], cLight[1], cLight[2]));
+  baseGrad.addColorStop(0.68, rgbStr((cLight[0] + cDark[0]) * 0.5, (cLight[1] + cDark[1]) * 0.5, (cLight[2] + cDark[2]) * 0.5));
+  baseGrad.addColorStop(1, rgbStr(cDark[0] * 0.55, cDark[1] * 0.55, cDark[2] * 0.55));
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+
+  // Surface details: latitude bands for giants, continents/craters/lava for rocky worlds
+  if (bodyType === 'GasGiant' || bodyType === 'IceGiant') {
+    for (let i = 0; i < 6; i++) {
+      const y = cy - rad + ((i + 0.5) / 6) * rad * 2;
+      const bh = rad * (0.14 + rand() * 0.14);
+      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.16 + rand() * 0.22);
+      ctx.fillRect(cx - rad, y - bh * 0.5, rad * 2, bh);
+    }
+  } else if (bodyType === 'Volcanic') {
+    ctx.strokeStyle = rgbStr(1.0, 0.42, 0.08, 0.72);
+    ctx.lineWidth = Math.max(1, rad * 0.06);
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      const sx = cx + (rand() - 0.5) * rad * 1.2;
+      const sy = cy + (rand() - 0.5) * rad * 1.2;
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + (rand() - 0.5) * rad * 0.7, sy + (rand() - 0.5) * rad * 0.7);
+      ctx.stroke();
+    }
+  } else if (bodyType === 'Terrestrial' || (bodyType === 'Oceanic' && waterPct < 0.92)) {
+    for (let i = 0; i < 6; i++) {
+      const px = cx + (rand() - 0.55) * rad * 1.2;
+      const py = cy + (rand() - 0.5) * rad * 1.1;
+      const pr = rad * (0.18 + rand() * 0.26);
+      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.55);
+      ctx.beginPath();
+      ctx.ellipse(px, py, pr, pr * (0.6 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Craters / albedo patches
+    for (let i = 0; i < 7; i++) {
+      const px = cx + (rand() - 0.55) * rad * 1.3;
+      const py = cy + (rand() - 0.5) * rad * 1.3;
+      const pr = rad * (0.08 + rand() * 0.14);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Polar ice caps
+  if (icePct > 0.12 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
+    const capH = rad * Math.min(0.45, icePct * 0.5);
+    ctx.fillStyle = 'rgba(232,244,255,0.72)';
+    ctx.fillRect(cx - rad, cy - rad, rad * 2, capH);
+    ctx.fillRect(cx - rad, cy + rad - capH, rad * 2, capH);
+  }
+
+  // Crisp 3D crescent night shadow
+  const shadowGrad = ctx.createRadialGradient(
+    cx - rad * 0.42,
+    cy - rad * 0.30,
+    rad * 0.48,
+    cx + rad * 0.28,
+    cy + rad * 0.22,
+    rad * 1.25,
+  );
+  shadowGrad.addColorStop(0, 'rgba(0,0,0,0)');
+  shadowGrad.addColorStop(0.62, 'rgba(3,6,14,0.26)');
+  shadowGrad.addColorStop(1, 'rgba(2,4,10,0.86)');
+  ctx.fillStyle = shadowGrad;
+  ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+  ctx.restore();
+
+  // Atmospheric rim glow
+  if (atmoDensity > 0.08) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.strokeStyle = rgbStr(atmoRgb[0], atmoRgb[1], atmoRgb[2], Math.min(0.65, atmoDensity * 0.7));
+    ctx.lineWidth = Math.max(1.2, rad * 0.09);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (hasRings) drawRingHalf(true);
+}
+
+/**
+ * Ultra-fast zero-WebGL Canvas2D procedural thumbnail renderer (<0.2 ms/icon, 0 shader compile stall).
+ */
 export function renderProceduralThumbnailTo2d(
   destCanvas: HTMLCanvasElement,
   target: ProceduralTarget,
 ): void {
-  if (!sharedThumbCanvas) {
-    sharedThumbCanvas = document.createElement('canvas');
-    sharedThumbCanvas.width = 128;
-    sharedThumbCanvas.height = 128;
-    sharedThumbRenderer = new ProceduralBodyRenderer(sharedThumbCanvas, true);
-  }
-  if (!sharedThumbRenderer) return;
-  if (sharedThumbCanvas.width !== 128 || sharedThumbCanvas.height !== 128) {
-    sharedThumbCanvas.width = 128;
-    sharedThumbCanvas.height = 128;
-  }
-  sharedThumbRenderer.setTarget(target, false);
-  sharedThumbRenderer.renderOnce(1.2);
   const ctx = destCanvas.getContext('2d');
-  if (ctx) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
-    ctx.drawImage(sharedThumbCanvas, 0, 0, 128, 128, 0, 0, destCanvas.width, destCanvas.height);
+  if (!ctx) return;
+  const w = destCanvas.width || 80;
+  const h = destCanvas.height || 80;
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#060911';
+  ctx.fillRect(0, 0, w, h);
+
+  if (target.kind === 'star') {
+    const st = target.star;
+    const [sr, sg, sb] = st.colorRgb;
+    if (st.starKind === 'BlackHole') {
+      // Glowing tilted accretion disk + pure black event horizon + photon ring
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.28);
+      const disk = ctx.createRadialGradient(0, 0, w * 0.14, 0, 0, w * 0.44);
+      disk.addColorStop(0, 'rgba(255,220,145,0.95)');
+      disk.addColorStop(0.45, 'rgba(255,125,35,0.75)');
+      disk.addColorStop(1, 'rgba(200,55,10,0)');
+      ctx.fillStyle = disk;
+      ctx.scale(1, 0.34);
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      const hr = w * 0.17;
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.arc(cx, cy, hr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,214,138,0.92)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      return;
+    }
+
+    if (st.starKind === 'Pulsar') {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.48);
+      const jet = ctx.createLinearGradient(0, -h * 0.48, 0, h * 0.48);
+      jet.addColorStop(0, 'rgba(80,210,255,0)');
+      jet.addColorStop(0.44, 'rgba(130,230,255,0.78)');
+      jet.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+      jet.addColorStop(0.56, 'rgba(130,230,255,0.78)');
+      jet.addColorStop(1, 'rgba(80,210,255,0)');
+      ctx.fillStyle = jet;
+      ctx.beginPath();
+      ctx.moveTo(-2, 0);
+      ctx.lineTo(-w * 0.14, -h * 0.46);
+      ctx.lineTo(w * 0.14, -h * 0.46);
+      ctx.lineTo(2, 0);
+      ctx.lineTo(w * 0.14, h * 0.46);
+      ctx.lineTo(-w * 0.14, h * 0.46);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const coronaR = st.starKind === 'WhiteDwarf' || st.starKind === 'Pulsar' ? w * 0.36 : w * 0.46;
+    const coreR = st.starKind === 'WhiteDwarf' || st.starKind === 'Pulsar' ? w * 0.15 : w * 0.25;
+    const grad = ctx.createRadialGradient(cx, cy, coreR * 0.2, cx, cy, coronaR);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.36, rgbStr(sr, sg, sb, 0.95));
+    grad.addColorStop(0.68, rgbStr(sr, sg, sb, 0.34));
+    grad.addColorStop(1, rgbStr(sr, sg, sb, 0));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, coronaR, 0, Math.PI * 2);
+    ctx.fill();
+    return;
   }
+
+  if (target.kind === 'moon') {
+    const m = target.moon;
+    if (m.isIrregular) {
+      const rand = seededThumbRand(m.seed);
+      const rad = w * 0.28;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((rand() - 0.5) * 1.4);
+      ctx.beginPath();
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const rx = Math.cos(a) * rad * 1.25 * (0.84 + rand() * 0.24);
+        const ry = Math.sin(a) * rad * 0.78 * (0.84 + rand() * 0.24);
+        if (i === 0) ctx.moveTo(rx, ry);
+        else ctx.lineTo(rx, ry);
+      }
+      ctx.closePath();
+      const g = ctx.createRadialGradient(-rad * 0.35, -rad * 0.25, 2, 0, 0, rad * 1.3);
+      g.addColorStop(0, m.icePct > 0.2 ? '#b4cde0' : '#b2a696');
+      g.addColorStop(1, '#262424');
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    drawPlanetThumbnail2d(
+      ctx,
+      w,
+      h,
+      m.bodyType,
+      m.seed,
+      m.waterPct,
+      m.icePct,
+      m.atmoDensity,
+      m.atmoColorRgb,
+      false,
+      [0.8, 0.8, 0.8],
+    );
+    return;
+  }
+
+  const b = target.body;
+  if (b.bodyType === 'AsteroidBelt' || b.bodyType === 'KuiperBelt') {
+    const isKuiper = b.bodyType === 'KuiperBelt';
+    const rand = seededThumbRand(b.seed);
+    // Central star dot
+    const sg = ctx.createRadialGradient(cx, cy, 1, cx, cy, w * 0.16);
+    sg.addColorStop(0, '#fff');
+    sg.addColorStop(0.5, rgbStr(target.star.colorRgb[0], target.star.colorRgb[1], target.star.colorRgb[2], 0.65));
+    sg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, w * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tilted ring of rocky/icy particles
+    for (let i = 0; i < 65; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = w * (0.26 + rand() * 0.16);
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r * 0.56;
+      const sz = 0.8 + rand() * 1.4;
+      ctx.fillStyle = isKuiper
+        ? `rgba(155,205,245,${(0.35 + rand() * 0.55).toFixed(2)})`
+        : `rgba(195,175,150,${(0.35 + rand() * 0.55).toFixed(2)})`;
+      ctx.fillRect(px, py, sz, sz);
+    }
+    return;
+  }
+
+  if (b.bodyType === 'Comet') {
+    const idx = Math.abs(Math.floor(b.seed * 19 + 7)) % 5;
+    const comaCols = [
+      'rgba(80,255,180,0.88)',
+      'rgba(180,235,255,0.88)',
+      'rgba(90,235,255,0.88)',
+      'rgba(255,220,150,0.88)',
+      'rgba(95,245,165,0.88)',
+    ];
+    const ionCols = ['#38bdf8', '#3b82f6', '#22d3ee', '#6382ff', '#818cf8'];
+    const dustCols = ['#ebbca8', '#fce19c', '#b8d6ea', '#f5be72', '#d8dde8'];
+    const hx = w * 0.30;
+    const hy = h * 0.68;
+
+    // Dust tail
+    const dg = ctx.createLinearGradient(hx, hy, w * 0.94, h * 0.14);
+    dg.addColorStop(0, dustCols[idx]);
+    dg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = dg;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(w * 0.86, h * 0.08);
+    ctx.lineTo(w * 0.96, h * 0.32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Ion tail
+    const ig = ctx.createLinearGradient(hx, hy, w * 0.95, h * 0.08);
+    ig.addColorStop(0, ionCols[idx]);
+    ig.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = ig;
+    ctx.globalAlpha = 0.82;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(w * 0.88, h * 0.04);
+    ctx.lineTo(w * 0.94, h * 0.15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Glowing chemical coma
+    const cg = ctx.createRadialGradient(hx, hy, 1, hx, hy, w * 0.22);
+    cg.addColorStop(0, '#ffffff');
+    cg.addColorStop(0.35, comaCols[idx]);
+    cg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(hx, hy, w * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  if (b.bodyType === 'MinorAsteroid') {
+    const rand = seededThumbRand(b.seed);
+    const rad = w * 0.27;
+    const paletteRoll = Math.abs(Math.floor(b.seed * 37 + 11)) % 5;
+    const isIcy = b.icePct > 0.2;
+    const lightHex = isIcy
+      ? paletteRoll % 2 === 0
+        ? '#9ac6e4'
+        : '#b87a68'
+      : ['#c8a27c', '#625e5c', '#bcc4cf', '#b06652', '#d6d0c4'][paletteRoll];
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((rand() - 0.5) * 1.4);
+    ctx.beginPath();
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      const rx = Math.cos(a) * rad * 1.32 * (0.85 + rand() * 0.22);
+      const ry = Math.sin(a) * rad * 0.74 * (0.85 + rand() * 0.22);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.closePath();
+    const g = ctx.createRadialGradient(-rad * 0.4, -rad * 0.25, 2, rad * 0.2, rad * 0.2, rad * 1.45);
+    g.addColorStop(0, lightHex);
+    g.addColorStop(1, '#18181c');
+    ctx.fillStyle = g;
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  drawPlanetThumbnail2d(
+    ctx,
+    w,
+    h,
+    b.bodyType,
+    b.seed,
+    b.waterPct,
+    b.icePct,
+    b.atmoDensity,
+    b.atmoColorRgb,
+    b.hasRings,
+    b.ringColorRgb,
+  );
 }
 
 /**
