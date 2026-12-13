@@ -17,6 +17,7 @@ export interface CameraUniformData {
   panX: number;
   panY: number;
   galaxySeed: number;
+  diffractionMode: number; // 0=off, 1=hubble 4-pt, 2=jwst 6-pt
 }
 
 export interface BgStarSpec {
@@ -104,6 +105,10 @@ struct CameraUniforms {
   panX: f32,
   panY: f32,
   galaxySeed: f32,
+  diffractionMode: f32,
+  _pad0: f32,
+  _pad1: f32,
+  _pad2: f32,
 };
 
 struct EmpirePalette {
@@ -139,6 +144,46 @@ fn screenToClip(px: vec2<f32>) -> vec4<f32> {
   let x = (px.x / max(1.0, cam.viewportW)) * 2.0 - 1.0;
   let y = 1.0 - (px.y / max(1.0, cam.viewportH)) * 2.0;
   return vec4<f32>(x, y, 0.0, 1.0);
+}
+
+// Analytical telescope diffraction spikes: 1.0 = Hubble 4-pt cross, 2.0 = JWST 6-pt hex + faint horizontal strut
+fn evalDiffractionSpikes(localPx: vec2<f32>, spikeLen: f32, mode: f32) -> vec3<f32> {
+  if (mode < 0.5) {
+    return vec3<f32>(0.0);
+  }
+  let invLen = 1.0 / max(2.0, spikeLen);
+  let rDist = length(localPx);
+  // Subtle spectral dispersion shimmer along outer spike length
+  let dispPhase = rDist * invLen * 5.2;
+  let dispersion = mix(
+    vec3<f32>(1.0),
+    vec3<f32>(0.92 + 0.22 * sin(dispPhase), 0.96 + 0.14 * sin(dispPhase + 2.1), 1.04 + 0.22 * sin(dispPhase + 4.2)),
+    smoothstep(0.18, 0.92, rDist * invLen) * 0.55
+  );
+
+  if (mode < 1.5) {
+    // Hubble 4-point orthogonal spider vanes (0° & 90°)
+    let ax = abs(localPx.x);
+    let ay = abs(localPx.y);
+    let rayH = exp(-ay * 2.15) * exp(-ax * invLen * 1.65);
+    let rayV = exp(-ax * 2.15) * exp(-ay * invLen * 1.65);
+    return dispersion * (rayH + rayV) * 0.68;
+  }
+
+  // JWST 6-point hexagonal primary mirror spikes (90°, +30°, -30°) + fainter horizontal secondary strut (0°)
+  let ax = abs(localPx.x);
+  let ay = abs(localPx.y);
+  let rayV = exp(-ax * 2.35) * exp(-ay * invLen * 1.42);
+  let c30 = 0.8660254;
+  let s30 = 0.5;
+  let p1Along = abs(localPx.x * c30 + localPx.y * s30);
+  let p1Perp = abs(-localPx.x * s30 + localPx.y * c30);
+  let p2Along = abs(localPx.x * c30 - localPx.y * s30);
+  let p2Perp = abs(localPx.x * s30 + localPx.y * c30);
+  let rayD1 = exp(-p1Perp * 2.35) * exp(-p1Along * invLen * 1.48);
+  let rayD2 = exp(-p2Perp * 2.35) * exp(-p2Along * invLen * 1.48);
+  let rayHStrut = exp(-ay * 2.8) * exp(-ax * invLen * 2.6) * 0.34;
+  return dispersion * (rayV + rayD1 + rayD2 + rayHStrut) * 0.72;
 }
 
 fn worldToScreen(w: vec2<f32>) -> vec2<f32> {
@@ -574,8 +619,9 @@ fn vs_main(
 
   let center = wrapped * vec2<f32>(vw, vh);
   let rad = star0.z * (0.9 + 0.14 * clamp(zoomDelta, -0.5, 2.5) * depth);
-  let hasSparkle = select(0.0, 1.0, depth > 0.22 && star0.z > 1.75);
-  let quadHalf = max(2.8, rad * select(2.9, 4.2, hasSparkle > 0.5));
+  let hasSparkle = select(0.0, 1.0, cam.diffractionMode > 0.5 && depth > 0.22 && star0.z > 1.75);
+  let spikeMult = select(2.9, select(5.8, 7.6, cam.diffractionMode > 1.5), hasSparkle > 0.5);
+  let quadHalf = max(2.8, rad * spikeMult);
   let corner = QUAD[vid];
   let localPx = corner * quadHalf;
 
@@ -601,14 +647,14 @@ fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
   let r = max(0.45, in.radiusPx);
   let core = exp(-(d * d) / (r * r * 0.65));
   let halo = exp(-d / (r * 1.15)) * 0.32;
+  var rgb = mix(in.color, vec3<f32>(1.0), clamp(core * 0.6, 0.0, 0.6));
   var intensity = core + halo;
 
-  if (in.sparkle > 0.5) {
-    let ax = abs(in.localPx.x);
-    let ay = abs(in.localPx.y);
-    let spikeH = exp(-ay * 2.4) * exp(-ax / (r * 2.3));
-    let spikeV = exp(-ax * 2.4) * exp(-ay / (r * 2.3));
-    intensity = intensity + (spikeH + spikeV) * 0.42;
+  if (in.sparkle > 0.5 && cam.diffractionMode > 0.5) {
+    let spk = evalDiffractionSpikes(in.localPx, r * select(3.2, 4.5, cam.diffractionMode > 1.5), cam.diffractionMode);
+    let spkLum = max(spk.r, max(spk.g, spk.b));
+    intensity = intensity + spkLum * 0.85;
+    rgb = mix(rgb, mix(in.color, vec3<f32>(1.0), 0.45) * spk / max(0.001, spkLum), clamp(spkLum * 0.85, 0.0, 0.85));
   }
 
   let edgeFade = 1.0 - smoothstep(in.quadRad * 0.56, in.quadRad * 0.98, d);
@@ -616,7 +662,6 @@ fn fs_main(in: BgOut) -> @location(0) vec4<f32> {
   if (a < 0.008) {
     discard;
   }
-  let rgb = mix(in.color, vec3<f32>(1.0), clamp(core * 0.6, 0.0, 0.6));
   return vec4<f32>(rgb, a);
 }
 `;
@@ -820,10 +865,9 @@ fn fs_main(in: PNebOut) -> @location(0) vec4<f32> {
     let pxDist = rRaw * in.pxRad;
     let wdCore = exp(-(pxDist * pxDist) / 2.2) * 1.15;
     let wdHalo = exp(-pxDist / 3.8) * 0.32;
-    let ax = abs(in.uv.x) * in.pxRad;
-    let ay = abs(in.uv.y) * in.pxRad;
-    let spikes = (exp(-ay * 1.8) * exp(-ax / 7.5) + exp(-ax * 1.8) * exp(-ay / 7.5)) * 0.34 * smoothstep(14.0, 42.0, in.pxRad);
-    col = col + vec3<f32>(0.78, 0.92, 1.0) * (wdCore + wdHalo + spikes);
+    let spkVis = smoothstep(14.0, 42.0, in.pxRad);
+    let spkCol = evalDiffractionSpikes(in.uv * in.pxRad, max(8.0, in.pxRad * 0.34), cam.diffractionMode) * 0.65 * spkVis;
+    col = col + vec3<f32>(0.78, 0.92, 1.0) * (wdCore + wdHalo) + vec3<f32>(0.82, 0.94, 1.0) * spkCol;
   }
 
   // Soft controlled intensity so stars, fleets & scanner fields remain crystal clear
@@ -1294,6 +1338,7 @@ fn vs_main(
   var r: f32;
   var col: vec3<f32>;
   var aMul: f32 = 1.0;
+  var hasStarSpike = false;
 
   if (!isUnowned) {
     let lod = clamp((cam.zoom - 1.35) / 2.2, 0.0, 1.0);
@@ -1306,6 +1351,8 @@ fn vs_main(
     // Astronomical star population: power-law luminosity + warm bulge / cool blue spiral arm tints
     let sh = starHash(worldPos);
     let lum = pow(sh.x, 2.7);
+    let spikeThresh = select(0.92, 0.962, cam.planetCount >= 2000.0);
+    hasStarSpike = cam.diffractionMode > 0.5 && sh.x > spikeThresh;
     let invW = 1.0 / max(1.0, cam.worldW);
     let invH = 1.0 / max(1.0, cam.worldH);
     let relC = vec2<f32>(worldPos.x * invW - 0.5, worldPos.y * invH - 0.5);
@@ -1348,7 +1395,8 @@ fn vs_main(
   }
 
   let basePad = select(r * 1.9 + 2.4, r * 2.35 + 2.2, isUnowned);
-  let pad = max(basePad, select(select(0.0, 5.0, hasGarrison), 5.4, hasGate));
+  let spikePad = select(0.0, max(12.0, r * select(6.2, 8.6, cam.diffractionMode > 1.5)), hasStarSpike);
+  let pad = max(max(basePad, spikePad), select(select(0.0, 5.0, hasGarrison), 5.4, hasGate));
   let quadRad = r + pad;
   let corner = QUAD[vid];
   let center = worldToScreen(worldPos);
@@ -1360,7 +1408,7 @@ fn vs_main(
   out.coreRad = r;
   out.color = col;
   out.alphaMul = aMul;
-  out.flags = select(0.0, 1.0, hasGate) + select(0.0, 4.0, hasGarrison) + select(0.0, 8.0, isUnowned);
+  out.flags = select(0.0, 1.0, hasGate) + select(0.0, 4.0, hasGarrison) + select(0.0, 8.0, isUnowned) + select(0.0, 16.0, hasStarSpike);
   out.quadRad = quadRad;
   return out;
 }
@@ -1374,16 +1422,25 @@ fn fs_main(in: PlanetOut) -> @location(0) vec4<f32> {
   let fl = u32(round(in.flags));
   let edgeFade = 1.0 - smoothstep(in.quadRad * 0.56, in.quadRad * 0.98, dist);
 
-  // Unowned stars: soft astronomical starlight core + gentle exponential halo
+  // Unowned stars: soft astronomical starlight core + gentle exponential halo (+ optional telescope diffraction spikes)
   if ((fl & 8u) != 0u) {
     let r = max(0.55, in.coreRad);
     let core = exp(-(dist * dist) / (r * r * 0.82));
     let halo = exp(-dist / (r * 1.45)) * 0.34;
-    let alpha = clamp((core + halo) * edgeFade * in.alphaMul, 0.0, 1.0);
+    var intensity = core + halo;
+    var rgb = mix(in.color, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.62, 0.0, 0.62));
+    if ((fl & 16u) != 0u && cam.diffractionMode > 0.5) {
+      let spkLen = max(8.0, in.quadRad * 0.58);
+      let spk = evalDiffractionSpikes(in.localPx, spkLen, cam.diffractionMode);
+      let spkLum = max(spk.r, max(spk.g, spk.b));
+      intensity = intensity + spkLum * 0.92;
+      let spkTint = mix(in.color, vec3<f32>(1.0), 0.38) * spk / max(0.001, spkLum);
+      rgb = mix(rgb, spkTint, clamp(spkLum * 0.9, 0.0, 0.9));
+    }
+    let alpha = clamp(intensity * edgeFade * in.alphaMul, 0.0, 1.0);
     if (alpha < 0.008) {
       discard;
     }
-    let rgb = mix(in.color, vec3<f32>(1.0, 0.99, 0.98), clamp(core * 0.62, 0.0, 0.62));
     return vec4<f32>(rgb, alpha);
   }
 
@@ -1727,7 +1784,7 @@ export class WebGpuGalaxyBackend {
   private readonly paletteUniformBuf: GPUBuffer;
   private readonly rangesUniformBuf: GPUBuffer;
   private readonly fieldUniformBuf: GPUBuffer;
-  private readonly cameraData = new Float32Array(16);
+  private readonly cameraData = new Float32Array(20);
   private readonly paletteData = new Float32Array(17 * 4);
   private readonly rangesData = new Float32Array(17 * 4);
   private readonly fieldRawBuf = new ArrayBuffer(16);
@@ -1837,7 +1894,7 @@ export class WebGpuGalaxyBackend {
     this.format = format;
 
     this.cameraUniformBuf = device.createBuffer({
-      size: 64,
+      size: 80,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.paletteUniformBuf = device.createBuffer({
@@ -2449,6 +2506,10 @@ export class WebGpuGalaxyBackend {
     this.cameraData[13] = cam.panX;
     this.cameraData[14] = cam.panY;
     this.cameraData[15] = cam.galaxySeed;
+    this.cameraData[16] = cam.diffractionMode;
+    this.cameraData[17] = 0;
+    this.cameraData[18] = 0;
+    this.cameraData[19] = 0;
     this.device.queue.writeBuffer(this.cameraUniformBuf, 0, this.cameraData);
     this.ensurePalette(empireColors);
     this.ensureRanges(empireRanges);

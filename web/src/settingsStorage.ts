@@ -1,5 +1,5 @@
 import { VALID_SCENARIO_IDS, type ScenarioId } from './scenarios';
-import type { EquilibriumMode, GalaxyShape, GalaxySize, RangeContourMode } from './types';
+import type { DiffractionMode, EquilibriumMode, GalaxyShape, GalaxySize, RangeContourMode } from './types';
 
 const SETTINGS_STORAGE_KEY = 'sistars.settings.v1';
 
@@ -24,6 +24,7 @@ export type UiTheme = 'tactical' | 'atlas' | 'glass';
 const VALID_UI_THEMES = new Set<UiTheme>(['tactical', 'atlas', 'glass']);
 const VALID_EQ_MODES = new Set<EquilibriumMode>(['gap', 'none']);
 const VALID_CONTOUR_MODES = new Set<RangeContourMode>(['hidden', 'outer', 'subtle', 'full']);
+const VALID_DIFFRACTION_MODES = new Set<DiffractionMode>(['off', 'hubble', 'jwst']);
 const VALID_SPEEDS = new Set<number>([0, 0.1, 0.25, 0.5, 1, 5, 20]);
 
 export interface PersistedSettings {
@@ -31,6 +32,7 @@ export interface PersistedSettings {
   equilibriumMode: EquilibriumMode;
   contourMode: RangeContourMode;
   contourOpacity: number; // 0..80 (percentage)
+  diffractionMode: DiffractionMode;
 
   // World Rules & Galaxy Generator
   scenarioId: ScenarioId;
@@ -59,6 +61,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
   equilibriumMode: 'gap',
   contourMode: 'subtle',
   contourOpacity: 22,
+  diffractionMode: 'off',
 
   scenarioId: 'standard',
   ignoreRacialTraits: false,
@@ -99,6 +102,9 @@ export function loadPersistedSettings(): PersistedSettings {
     const cm = VALID_CONTOUR_MODES.has(parsed.contourMode as RangeContourMode)
       ? (parsed.contourMode as RangeContourMode)
       : DEFAULT_SETTINGS.contourMode;
+    const dm = VALID_DIFFRACTION_MODES.has(parsed.diffractionMode as DiffractionMode)
+      ? (parsed.diffractionMode as DiffractionMode)
+      : DEFAULT_SETTINGS.diffractionMode;
     const gs = VALID_GALAXY_SIZES.has(parsed.galaxySize as GalaxySize)
       ? (parsed.galaxySize as GalaxySize)
       : DEFAULT_SETTINGS.galaxySize;
@@ -122,6 +128,7 @@ export function loadPersistedSettings(): PersistedSettings {
       equilibriumMode: eq,
       contourMode: cm,
       contourOpacity: Math.round(clampNum(parsed.contourOpacity, DEFAULT_SETTINGS.contourOpacity, 0, 80)),
+      diffractionMode: dm,
 
       scenarioId: scen,
       ignoreRacialTraits:

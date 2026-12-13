@@ -33,6 +33,7 @@ import {
 } from './transport';
 import type {
   ArenaMatchSummary,
+  DiffractionMode,
   EquilibriumMode,
   FleetView,
   GalaxyShape,
@@ -208,6 +209,7 @@ async function bootstrap(): Promise<void> {
   let equilibriumMode: EquilibriumMode = persisted.equilibriumMode;
   let contourMode: RangeContourMode = persisted.contourMode;
   let contourOpacity = persisted.contourOpacity / 100;
+  let diffractionMode: DiffractionMode = persisted.diffractionMode;
   const hudLensEmpires = new Set<number>();
   let lastLensSig = '';
 
@@ -710,6 +712,12 @@ async function bootstrap(): Promise<void> {
     onContourOpacityChange: (opacity) => {
       contourOpacity = opacity;
       persisted.contourOpacity = Math.round(opacity * 100);
+      persistSettings();
+      scheduleRender();
+    },
+    onDiffractionModeChange: (mode) => {
+      diffractionMode = mode;
+      persisted.diffractionMode = mode;
       persistSettings();
       scheduleRender();
     },
@@ -1803,6 +1811,7 @@ async function bootstrap(): Promise<void> {
       contourMode,
       contourOpacity,
       empireMask,
+      diffractionMode,
     };
 
     const measurePerf = debugPerfEnabled || debugTelemetryEnabled;

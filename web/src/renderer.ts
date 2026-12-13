@@ -495,6 +495,12 @@ export class GalaxyRenderer {
             panX: this.panX,
             panY: this.panY,
             galaxySeed,
+            diffractionMode:
+              fieldSettings.diffractionMode === 'hubble'
+                ? 1
+                : fieldSettings.diffractionMode === 'jwst'
+                  ? 2
+                  : 0,
           },
           empColors,
           empRanges,

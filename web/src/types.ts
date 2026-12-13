@@ -351,11 +351,14 @@ export type MapSelection =
 export type EquilibriumMode = 'gap' | 'none';
 export type RangeContourMode = 'hidden' | 'outer' | 'subtle' | 'full';
 
+export type DiffractionMode = 'off' | 'hubble' | 'jwst';
+
 export interface ScannerFieldSettings {
   equilibriumMode: EquilibriumMode;
   contourMode: RangeContourMode;
   contourOpacity: number; // 0.0 .. 0.80
   empireMask: number;     // bitmask: bit i => empire (i + 1) visible
+  diffractionMode?: DiffractionMode;
 }
 
 export interface RenderFrame {

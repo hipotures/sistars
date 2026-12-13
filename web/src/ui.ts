@@ -24,6 +24,7 @@ import {
   CreateArenaMatchOptions,
   CreateArenaMatchResponse,
   DebrisFieldView,
+  type DiffractionMode,
   Doctrine,
   EngineMeta,
   EquilibriumMode,
@@ -76,6 +77,7 @@ export interface UiCallbacks {
   onEquilibriumModeChange: (mode: EquilibriumMode) => void;
   onContourModeChange: (mode: RangeContourMode) => void;
   onContourOpacityChange: (opacity: number) => void;
+  onDiffractionModeChange: (mode: DiffractionMode) => void;
   onThemeChange?: (theme: UiTheme) => void;
   onShowEventLogToggle: (enabled: boolean) => void;
   onDebugPerfToggle: (enabled: boolean) => void;
@@ -474,6 +476,9 @@ export class UiController {
     if (pct > 0) this.lastNonZeroContourOpacity = pct;
     getEl<HTMLInputElement>('p_contourOpacity').value = String(pct);
     getEl('v_contourOpacity').textContent = `${pct}%`;
+    document.querySelectorAll<HTMLButtonElement>('[data-diffraction-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.diffractionMode === s.diffractionMode);
+    });
 
     // World Rules & Galaxy Generator
     const scen = getScenarioById(s.scenarioId);
@@ -916,6 +921,16 @@ export class UiController {
         }
       }
       this.callbacks.onContourOpacityChange(pct / 100);
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-diffraction-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn.dataset.diffractionMode ?? 'off') as DiffractionMode;
+        document.querySelectorAll<HTMLButtonElement>('[data-diffraction-mode]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.diffractionMode === mode);
+        });
+        this.callbacks.onDiffractionModeChange(mode);
+      });
     });
 
     // Debug Performance HUD, Event Log, Telemetry & History Scrubber controls
