@@ -54,6 +54,7 @@ interface OrbitingPlanetEntry {
     speed: number;
     inclination: number;
     mesh: THREE.Mesh;
+    mat?: THREE.ShaderMaterial;
   }[];
   orbitLine?: THREE.Object3D;
   cometTailGroup?: THREE.Group;
@@ -196,11 +197,20 @@ const PLANET_3D_VERT = /* glsl */ `
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
   varying vec3 vViewDir;
+  varying vec3 vLocalDir;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
   void main() {
     vUv = uv;
+    vLocalDir = normalize(position);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    mat3 m3 = mat3(modelMatrix);
+    vRotX = normalize(m3[0]);
+    vRotY = normalize(m3[1]);
+    vRotZ = normalize(m3[2]);
+    vNormalW = normalize(m3 * normal);
     vViewDir = normalize(cameraPosition - wp.xyz);
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
@@ -214,10 +224,16 @@ const PLANET_3D_FRAG = /* glsl */ `
   uniform float uAtmoDensity;
   uniform float uPopNorm;
   uniform float uWaterPct;
+  uniform float uCraterStrength;
+  uniform float uSeed;
   varying vec2 vUv;
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
   varying vec3 vViewDir;
+  varying vec3 vLocalDir;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
 
   float hash2(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
@@ -225,33 +241,97 @@ const PLANET_3D_FRAG = /* glsl */ `
     return fract(p.x * p.y);
   }
 
+  vec3 hash33p(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+  }
+
+  // Fast 3D Voronoi crater height profile for real terminator shadows on airless worlds (Ceres/Moon/Mercury)
+  float planetCraterLayer(vec3 p, float density, float depth, float rimH) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    float h = 0.0;
+    for (int z = -1; z <= 1; z++) {
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+          vec3 nb = vec3(float(x), float(y), float(z));
+          vec3 rnd = hash33p(i + nb);
+          if (rnd.x > density) continue;
+          vec3 center = nb + 0.16 + 0.68 * rnd;
+          vec3 diff = center - f;
+          float rad = 0.22 + 0.24 * rnd.y;
+          float d2 = dot(diff, diff);
+          float maxR = rad * 1.28;
+          if (d2 >= maxR * maxR) continue;
+          float t = sqrt(d2) / rad;
+          float bowl = t < 0.80 ? -depth * (1.0 - (t / 0.80) * (t / 0.80)) : 0.0;
+          float rim = rimH * exp(-pow((t - 0.90) / 0.16, 2.0));
+          h += bowl + rim;
+        }
+      }
+    }
+    return h;
+  }
+
+  float planetCraterHeight(vec3 p) {
+    float c1 = planetCraterLayer(p * 4.4, 0.62, 0.42, 0.14);
+    float c2 = planetCraterLayer(p * 11.2 + vec3(5.3, -3.7, 8.1), 0.76, 0.22, 0.075);
+    return c1 + c2;
+  }
+
   void main() {
-    vec3 N = normalize(vNormalW);
+    vec3 Ngeom = normalize(vNormalW);
+    vec3 N = Ngeom;
     vec3 V = normalize(vViewDir);
     vec3 L = normalize(uStarPos - vWorldPos);
 
-    vec3 albedo = texture2D(uMap, vUv).rgb;
-    float ndl = dot(N, L);
-    float diff = smoothstep(-0.16, 0.88, ndl);
+    float craterAO = 1.0;
+    if (uCraterStrength > 0.01) {
+      vec3 seedOff = vec3(fract(uSeed * 0.0137) * 23.0, fract(uSeed * 0.0293) * 19.0, fract(uSeed * 0.0419) * 29.0);
+      vec3 cp = vLocalDir + seedOff * 0.05;
+      float h0 = planetCraterHeight(cp);
+      float eps = 0.0085;
+      vec3 gLocal = vec3(
+        planetCraterHeight(cp + vec3(eps, 0.0, 0.0)) - h0,
+        planetCraterHeight(cp + vec3(0.0, eps, 0.0)) - h0,
+        planetCraterHeight(cp + vec3(0.0, 0.0, eps)) - h0
+      ) / eps;
+      vec3 gW = vRotX * gLocal.x + vRotY * gLocal.y + vRotZ * gLocal.z;
+      gW -= Ngeom * dot(gW, Ngeom);
+      N = normalize(Ngeom - gW * 0.095 * uCraterStrength);
+      craterAO = clamp(1.0 + min(0.0, h0) * 0.55 * uCraterStrength, 0.52, 1.0);
+    }
 
-    // Subtle ocean/ice specular glint
+    vec3 albedo = texture2D(uMap, vUv).rgb * craterAO;
+    float ndl = dot(N, L);
+    float macroNdl = dot(Ngeom, L);
+    float diff = smoothstep(-0.16, 0.88, ndl);
+    if (uCraterStrength > 0.01) {
+      // Crisp airless terminator with deep shadowed crater bowls on the dusk limb
+      float airlessDiff = smoothstep(-0.06, 0.82, ndl) * smoothstep(-0.14, 0.14, macroNdl);
+      diff = mix(diff, airlessDiff, uCraterStrength);
+    }
+
+    // Subtle ocean/ice specular glint (suppressed on dry cratered regolith)
     vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 28.0) * (0.06 + uWaterPct * 0.34) * smoothstep(0.0, 0.25, ndl);
+    float spec = pow(max(dot(N, H), 0.0), 28.0) * (0.06 + uWaterPct * 0.34) * (1.0 - uCraterStrength * 0.85) * smoothstep(0.0, 0.25, ndl);
 
     // Atmospheric Fresnel rim glow on sunlit limb
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    float sunRim = smoothstep(-0.28, 0.55, ndl);
+    float fresnel = pow(1.0 - max(dot(Ngeom, V), 0.0), 3.0);
+    float sunRim = smoothstep(-0.28, 0.55, macroNdl);
     vec3 atmoGlow = uAtmoColor * fresnel * uAtmoDensity * (0.16 + 0.84 * sunRim);
 
     // Night-side golden colony city lights on inhabited worlds
-    float nightMask = smoothstep(0.08, -0.22, ndl);
+    float nightMask = smoothstep(0.08, -0.22, macroNdl);
     vec2 grid = floor(vUv * vec2(160.0, 80.0));
     float h = hash2(grid);
     float cluster = hash2(floor(vUv * vec2(28.0, 14.0)));
     float cityDot = step(0.84 - uPopNorm * 0.16, h) * step(0.45, cluster);
     vec3 cityCol = vec3(1.0, 0.78, 0.38) * cityDot * uPopNorm * nightMask * 0.95;
 
-    vec3 lit = albedo * (vec3(0.055, 0.068, 0.105) + uStarColor * diff * 1.18)
+    vec3 ambient = mix(vec3(0.055, 0.068, 0.105), vec3(0.018, 0.020, 0.026), uCraterStrength);
+    vec3 lit = albedo * (ambient + uStarColor * diff * 1.18)
              + uStarColor * spec
              + atmoGlow
              + cityCol;
@@ -630,6 +710,334 @@ function createSmoothDisplacedSphere(
   pos.needsUpdate = true;
   norm.needsUpdate = true;
   return geo;
+}
+
+const ASTEROID_ROCK_VERT = /* glsl */ `
+  uniform float uInvRadius;
+  varying vec3 vUnitPos;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
+  void main() {
+    vUnitPos = position * uInvRadius;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    mat3 m3 = mat3(modelMatrix);
+    vRotX = normalize(m3[0]);
+    vRotY = normalize(m3[1]);
+    vRotZ = normalize(m3[2]);
+    vNormalW = normalize(m3 * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+// Photorealistic 3-scale 3D Voronoi cratered regolith shader (Eros / Ida / Phobos grade, 0 MB VRAM)
+const ASTEROID_ROCK_FRAG = /* glsl */ `
+  uniform vec3 uStarPos;
+  uniform vec3 uStarColor;
+  uniform float uSeed;
+  uniform vec3 uColorDark;
+  uniform vec3 uColorLight;
+  uniform float uIsIcy;
+  varying vec3 vUnitPos;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
+
+  float hash31a(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  vec3 hash33a(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+  }
+
+  float vnoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31a(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31a(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31a(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31a(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31a(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31a(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31a(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31a(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+  }
+
+  // Returns (heightDelta, rimEjectaMask) for one 3D Voronoi crater scale
+  vec2 craterScale(vec3 p, float density, float depth, float rimH) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    float h = 0.0;
+    float ejecta = 0.0;
+    for (int z = -1; z <= 1; z++) {
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+          vec3 nb = vec3(float(x), float(y), float(z));
+          vec3 rnd = hash33a(i + nb);
+          if (rnd.x > density) continue;
+          vec3 center = nb + 0.14 + 0.72 * rnd;
+          vec3 diff = center - f;
+          float rad = 0.20 + 0.26 * rnd.y;
+          float d2 = dot(diff, diff);
+          float maxR = rad * 1.32;
+          if (d2 >= maxR * maxR) continue;
+          float t = sqrt(d2) / rad;
+          float bowl = t < 0.78 ? -depth * (1.0 - (t / 0.78) * (t / 0.78)) : 0.0;
+          float rim = rimH * exp(-pow((t - 0.90) / 0.15, 2.0));
+          h += bowl + rim;
+          // Subtle bright dusty ejecta around younger craters
+          if (rnd.z > 0.62) {
+            ejecta = max(ejecta, exp(-pow((t - 0.96) / 0.26, 2.0)) * 0.55);
+          }
+        }
+      }
+    }
+    return vec2(h, ejecta);
+  }
+
+  vec2 evalRegolith(vec3 p) {
+    // 3 scales of impact craters: large basins, medium Eros/Ida pockmarks, dense micro-pits
+    vec2 c1 = craterScale(p * 2.15, 0.44, 0.52, 0.14);
+    vec2 c2 = craterScale(p * 5.20 + vec3(6.1, -4.3, 9.7), 0.68, 0.28, 0.085);
+    vec2 c3 = craterScale(p * 12.6 + vec3(-8.4, 11.2, -3.5), 0.78, 0.13, 0.038);
+    // Fine dusty regolith grain & rocky striations
+    float grain = (vnoise3(p * 26.0) - 0.5) * 0.055 + (vnoise3(p * 58.0) - 0.5) * 0.025;
+    return vec2(c1.x + c2.x + c3.x + grain, max(c1.y, max(c2.y, c3.y)));
+  }
+
+  void main() {
+    vec3 seedOff = vec3(
+      fract(uSeed * 0.0137) * 19.0,
+      fract(uSeed * 0.0293) * 23.0,
+      fract(uSeed * 0.0419) * 17.0
+    );
+    vec3 p = vUnitPos + seedOff;
+
+    vec2 r0 = evalRegolith(p);
+    float h0 = r0.x;
+    float ejecta = r0.y;
+
+    float eps = 0.012;
+    vec3 gradLocal = vec3(
+      evalRegolith(p + vec3(eps, 0.0, 0.0)).x - h0,
+      evalRegolith(p + vec3(0.0, eps, 0.0)).x - h0,
+      evalRegolith(p + vec3(0.0, 0.0, eps)).x - h0
+    ) / eps;
+
+    vec3 nGeom = normalize(vNormalW);
+    vec3 gradW = vRotX * gradLocal.x + vRotY * gradLocal.y + vRotZ * gradLocal.z;
+    gradW -= nGeom * dot(gradW, nGeom);
+    vec3 n = normalize(nGeom - gradW * 0.135);
+
+    vec3 L = normalize(uStarPos - vWorldPos);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+
+    float ndl = dot(n, L);
+    float macroNdl = dot(nGeom, L);
+
+    // Matte powdery regolith scattering (Lommel-Seeliger / Oren-Nayar inspired, zero plastic sheen)
+    float ndv = max(0.08, dot(n, V));
+    float sunLit = max(0.0, ndl);
+    float dustyDiff = pow(sunLit, 0.86) * (0.72 + 0.34 / (sunLit + ndv + 0.25));
+    // Crisp dark terminator shadow so craters on the night limb plunge into deep black shadow
+    float termMask = smoothstep(-0.14, 0.22, macroNdl);
+    float cavityAO = clamp(1.0 + min(0.0, h0) * 1.15, 0.38, 1.0);
+
+    // Regional dust albedo variation + brighter crater rims & ejecta
+    float macroVar = vnoise3(p * 1.85);
+    float fineVar = vnoise3(p * 14.0);
+    vec3 albedo = mix(uColorDark, uColorLight, clamp(macroVar * 0.65 + fineVar * 0.35 + h0 * 0.32, 0.0, 1.0));
+    albedo = mix(albedo, uColorLight * 1.24, ejecta * 0.55);
+
+    // Subtle icy frost patches only on outer icy centaurs/moons
+    float frostSpec = 0.0;
+    if (uIsIcy > 0.5) {
+      float frost = smoothstep(0.56, 0.80, vnoise3(p * 4.5 - seedOff * 0.4) + ejecta * 0.35);
+      albedo = mix(albedo, vec3(0.80, 0.90, 0.98), frost * 0.52);
+      vec3 H = normalize(L + V);
+      frostSpec = pow(max(0.0, dot(n, H)), 24.0) * frost * 0.18 * termMask;
+    }
+
+    vec3 col = albedo * cavityAO * (vec3(0.016, 0.018, 0.024) + uStarColor * dustyDiff * termMask * 1.12)
+             + uStarColor * frostSpec;
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+/**
+ * Natural elongated, gently curved Eros/Ida/Phobos-style asteroid geometry with broad impact basins
+ * and exact seamless analytical normals (zero faceted seams).
+ */
+function createNaturalAsteroidGeometry(
+  radius: number,
+  widthSegs: number,
+  heightSegs: number,
+  seed: number,
+): THREE.SphereGeometry {
+  const rand = seededRand(seed * 97 + 13);
+  const sx = 1.44 + rand() * 0.40;
+  const sy = 0.72 + rand() * 0.20;
+  const sz = 0.66 + rand() * 0.22;
+  const bendY = (rand() - 0.5) * 0.34;
+  const bendZ = (rand() - 0.5) * 0.26;
+  const taper = (rand() - 0.5) * 0.22;
+  const phase = rand() * Math.PI * 2;
+
+  // 3 broad macro impact saddle basins (like Psyche on Eros / Stickney on Phobos)
+  const basins: { dx: number; dy: number; dz: number; depth: number; invW2: number }[] = [];
+  for (let b = 0; b < 3; b++) {
+    const th = rand() * Math.PI * 2;
+    const ph = (rand() - 0.5) * Math.PI * 0.85;
+    basins.push({
+      dx: Math.cos(ph) * Math.cos(th),
+      dy: Math.sin(ph),
+      dz: Math.cos(ph) * Math.sin(th),
+      depth: 0.14 + rand() * 0.12,
+      invW2: 2.2 + rand() * 2.4,
+    });
+  }
+
+  const geo = new THREE.SphereGeometry(radius, widthSegs, heightSegs);
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+
+  const evalPos = (nx: number, ny: number, nz: number): [number, number, number] => {
+    // Broad geological facets (low frequency, natural rocky planes instead of blobby sine waves)
+    let disp =
+      0.94 +
+      0.085 * Math.sin(nx * 2.1 + ny * 1.8 + phase) * Math.cos(nz * 2.3 - nx * 1.4 + phase * 0.6) +
+      0.042 * Math.sin(ny * 3.9 - nz * 3.5 + phase * 1.3);
+
+    // Carve broad smooth macro impact basins
+    for (let b = 0; b < basins.length; b++) {
+      const ba = basins[b];
+      const dot = nx * ba.dx + ny * ba.dy + nz * ba.dz;
+      if (dot > 0.2) {
+        const d2 = 2.0 - 2.0 * dot;
+        disp -= ba.depth * Math.exp(-d2 * ba.invW2);
+      }
+    }
+
+    const taperFactor = 1.0 + taper * nx;
+    const px = nx * radius * disp * sx;
+    const py = ny * radius * disp * sy * taperFactor + bendY * (nx * nx - 0.33) * radius;
+    const pz = nz * radius * disp * sz * taperFactor + bendZ * (nx * nx - 0.33) * radius;
+    return [px, py, pz];
+  };
+
+  const eps = 0.015;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vy = pos.getY(i);
+    const vz = pos.getZ(i);
+    const len = Math.max(1e-5, Math.hypot(vx, vy, vz));
+    const nx = vx / len;
+    const ny = vy / len;
+    const nz = vz / len;
+
+    const [px, py, pz] = evalPos(nx, ny, nz);
+    pos.setXYZ(i, px, py, pz);
+
+    let tx: number, ty: number, tz: number;
+    if (Math.abs(ny) < 0.95) {
+      const tl = Math.hypot(nz, nx);
+      tx = -nz / tl;
+      ty = 0;
+      tz = nx / tl;
+    } else {
+      tx = 1;
+      ty = 0;
+      tz = 0;
+    }
+    const bx = ny * tz - nz * ty;
+    const by = nz * tx - nx * tz;
+    const bz = nx * ty - ny * tx;
+
+    const d1x = nx + tx * eps, d1y = ny + ty * eps, d1z = nz + tz * eps;
+    const l1 = Math.hypot(d1x, d1y, d1z);
+    const [p1x, p1y, p1z] = evalPos(d1x / l1, d1y / l1, d1z / l1);
+
+    const d2x = nx + bx * eps, d2y = ny + by * eps, d2z = nz + bz * eps;
+    const l2 = Math.hypot(d2x, d2y, d2z);
+    const [p2x, p2y, p2z] = evalPos(d2x / l2, d2y / l2, d2z / l2);
+
+    const u1x = p1x - px, u1y = p1y - py, u1z = p1z - pz;
+    const u2x = p2x - px, u2y = p2y - py, u2z = p2z - pz;
+    let fnx = u2y * u1z - u2z * u1y;
+    let fny = u2z * u1x - u2x * u1z;
+    let fnz = u2x * u1y - u2y * u1x;
+    const fl = Math.max(1e-6, Math.hypot(fnx, fny, fnz));
+    fnx /= fl;
+    fny /= fl;
+    fnz /= fl;
+    if (fnx * nx + fny * ny + fnz * nz < 0) {
+      fnx = -fnx;
+      fny = -fny;
+      fnz = -fnz;
+    }
+    norm.setXYZ(i, fnx, fny, fnz);
+  }
+  pos.needsUpdate = true;
+  norm.needsUpdate = true;
+  return geo;
+}
+
+function createAsteroidRockMaterial(
+  radius: number,
+  seed: number,
+  isIcy: boolean,
+  starPos: THREE.Vector3,
+  starColor: THREE.Vector3,
+): THREE.ShaderMaterial {
+  const paletteRoll = (seed * 31) % 3;
+  let darkCol: THREE.Color;
+  let lightCol: THREE.Color;
+  if (isIcy) {
+    darkCol = new THREE.Color(0x465463);
+    lightCol = new THREE.Color(0x9bb2c7);
+  } else if (paletteRoll === 0) {
+    // S-type silicate (Eros / Ida warm dusty tan-grey)
+    darkCol = new THREE.Color(0x4a423a);
+    lightCol = new THREE.Color(0xa69888);
+  } else if (paletteRoll === 1) {
+    // C-type carbonaceous (Phobos / Bennu cool charcoal-taupe)
+    darkCol = new THREE.Color(0x363433);
+    lightCol = new THREE.Color(0x7c7772);
+  } else {
+    // M-type metallic-silicate (Psyche / Vesta silvery-ochre)
+    darkCol = new THREE.Color(0x4c4b49);
+    lightCol = new THREE.Color(0x9f9b93);
+  }
+  return new THREE.ShaderMaterial({
+    vertexShader: ASTEROID_ROCK_VERT,
+    fragmentShader: ASTEROID_ROCK_FRAG,
+    uniforms: {
+      uInvRadius: { value: 1.0 / Math.max(0.01, radius) },
+      uStarPos: { value: starPos.clone() },
+      uStarColor: { value: starColor.clone() },
+      uSeed: { value: seed },
+      uColorDark: { value: darkCol },
+      uColorLight: { value: lightCol },
+      uIsIcy: { value: isIcy ? 1.0 : 0.0 },
+    },
+  });
 }
 
 function createRadialGlowTexture(rgb: [number, number, number], sharp = false): THREE.CanvasTexture {
@@ -1959,44 +2367,16 @@ export class SystemOrreryRenderer {
       let planetMat: THREE.ShaderMaterial | undefined;
 
       if (isMinorAst) {
-        const seedA = (body.seed % 1000) * 0.05;
         const isIcy = body.icePct > 0.2;
-        const aGeo = this.trackGeo(
-          createSmoothDisplacedSphere(visualRadius, 24, 18, 1.24, 0.80, 0.96, (nx, ny, nz) => {
-            return (
-              0.88 +
-              0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
-              0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4)
-            );
-          }),
-        );
-        const posAttr = aGeo.attributes.position;
-        const colors = new Float32Array(posAttr.count * 3);
-        for (let vi = 0; vi < posAttr.count; vi++) {
-          const vx = posAttr.getX(vi);
-          const vy = posAttr.getY(vi);
-          const vz = posAttr.getZ(vi);
-          const len = Math.max(0.001, Math.hypot(vx, vy, vz));
-          const nx = vx / len;
-          const ny = vy / len;
-          const shade = 0.70 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
-          if (isIcy) {
-            colors[vi * 3] = 0.58 * shade;
-            colors[vi * 3 + 1] = 0.72 * shade;
-            colors[vi * 3 + 2] = 0.86 * shade;
-          } else {
-            colors[vi * 3] = 0.56 * shade;
-            colors[vi * 3 + 1] = 0.50 * shade;
-            colors[vi * 3 + 2] = 0.44 * shade;
-          }
-        }
-        aGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const aGeo = this.trackGeo(createNaturalAsteroidGeometry(visualRadius, 48, 36, body.seed));
         const aMat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            vertexColors: true,
-            roughness: isIcy ? 0.72 : 0.88,
-            metalness: isIcy ? 0.06 : 0.16,
-          }),
+          createAsteroidRockMaterial(
+            visualRadius,
+            body.seed,
+            isIcy,
+            new THREE.Vector3(0, 0, 0),
+            starColorVec,
+          ),
         );
         mesh = new THREE.Mesh(aGeo, aMat);
         pivot.add(mesh);
@@ -2026,6 +2406,7 @@ export class SystemOrreryRenderer {
           pivot,
           mesh,
           hitMesh,
+          planetMat: aMat,
           orbitLine: pLine,
           moons: [],
         });
@@ -2211,6 +2592,17 @@ export class SystemOrreryRenderer {
               uAtmoDensity: { value: body.atmoDensity },
               uPopNorm: { value: body.liveState?.popNorm ?? 0 },
               uWaterPct: { value: body.waterPct },
+              uCraterStrength: {
+                value:
+                  body.bodyType === 'Dwarf' || body.bodyType === 'Rock'
+                    ? 1.0
+                    : body.atmoDensity < 0.08 &&
+                        body.bodyType !== 'GasGiant' &&
+                        body.bodyType !== 'IceGiant'
+                      ? 0.65
+                      : 0.0,
+              },
+              uSeed: { value: body.seed },
             },
           }),
         );
@@ -2271,24 +2663,19 @@ export class SystemOrreryRenderer {
           ? Math.max(0.045, Math.min(0.075, visualRadius * 0.11))
           : Math.max(0.08, Math.min(0.18, visualRadius * 0.22));
         let mMesh: THREE.Mesh;
+        let mShaderMat: THREE.ShaderMaterial | undefined;
         if (m.isIrregular) {
-          const mSeed = (m.seed % 1000) * 0.07;
-          const mGeo = this.trackGeo(
-            createSmoothDisplacedSphere(mRad, 18, 14, 1.32, 0.78, 0.94, (nx, ny, nz) => {
-              return (
-                0.88 +
-                0.18 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0)
-              );
-            }),
+          const mGeo = this.trackGeo(createNaturalAsteroidGeometry(mRad, 32, 24, m.seed));
+          mShaderMat = this.trackMat(
+            createAsteroidRockMaterial(
+              mRad,
+              m.seed,
+              m.icePct > 0.2,
+              new THREE.Vector3(0, 0, 0),
+              starColorVec,
+            ),
           );
-          const mMat = this.trackMat(
-            new THREE.MeshStandardMaterial({
-              color: m.icePct > 0.2 ? 0x9ab4cc : 0x857c72,
-              roughness: 0.90,
-              metalness: 0.12,
-            }),
-          );
-          mMesh = new THREE.Mesh(mGeo, mMat);
+          mMesh = new THREE.Mesh(mGeo, mShaderMat);
         } else {
           const mTexCanvas = renderPlanetEquirectCanvas(m, sys.star, 128, 64);
           const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
@@ -2337,6 +2724,7 @@ export class SystemOrreryRenderer {
           speed: 0.45 + mi * 0.18,
           inclination: 0.14 + mi * 0.08,
           mesh: mMesh,
+          mat: mShaderMat,
         });
       });
 
@@ -2490,6 +2878,9 @@ export class SystemOrreryRenderer {
           Math.sin(ma) * m.orbitR * Math.cos(m.inclination),
         );
         m.mesh.rotation.y = t * 0.5;
+        if (m.mat) {
+          m.mat.uniforms.uStarPos.value.copy(primaryStarPos);
+        }
       }
     }
 
@@ -2932,22 +3323,9 @@ export class IsolatedObject3DRenderer {
       const m = target.moon;
       let mesh: THREE.Mesh;
       if (m.isIrregular) {
-        const mSeed = (m.seed % 1000) * 0.07;
-        const geo = this.trackGeo(
-          createSmoothDisplacedSphere(1.05, 48, 36, 1.32, 0.78, 0.94, (nx, ny, nz) => {
-            return (
-              0.88 +
-              0.16 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0) +
-              0.06 * Math.sin(nx * 7.8 - nz * 6.5)
-            );
-          }),
-        );
+        const geo = this.trackGeo(createNaturalAsteroidGeometry(1.02, 64, 48, m.seed));
         const mat = this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: m.icePct > 0.2 ? 0x9ab4cc : 0x857c72,
-            roughness: 0.88,
-            metalness: 0.12,
-          }),
+          createAsteroidRockMaterial(1.02, m.seed, m.icePct > 0.2, keyStarPos, starColVec),
         );
         mesh = new THREE.Mesh(geo, mat);
       } else {
@@ -2971,6 +3349,8 @@ export class IsolatedObject3DRenderer {
                 uAtmoDensity: { value: m.atmoDensity },
                 uPopNorm: { value: 0 },
                 uWaterPct: { value: m.waterPct },
+                uCraterStrength: { value: m.atmoDensity < 0.08 ? 0.95 : 0.0 },
+                uSeed: { value: m.seed },
               },
             }),
           );
@@ -3275,47 +3655,12 @@ export class IsolatedObject3DRenderer {
       return;
     }
 
-    // 3. Individual Minor Asteroid / Centaur: smooth displaced craggy 3D space rock
+    // 3. Individual Minor Asteroid / Centaur: Eros/Ida-grade cratered 3D space rock
     if (body.bodyType === 'MinorAsteroid') {
-      const seedA = (body.seed % 1000) * 0.05;
       const isIcy = body.icePct > 0.2;
-      const aGeo = this.trackGeo(
-        createSmoothDisplacedSphere(1.02, 56, 42, 1.26, 0.80, 0.96, (nx, ny, nz) => {
-          return (
-            0.88 +
-            0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
-            0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4) +
-            0.024 * Math.cos(ny * 13.0 + nx * 11.5)
-          );
-        }),
-      );
-      const posAttr = aGeo.attributes.position;
-      const colors = new Float32Array(posAttr.count * 3);
-      for (let vi = 0; vi < posAttr.count; vi++) {
-        const vx = posAttr.getX(vi);
-        const vy = posAttr.getY(vi);
-        const vz = posAttr.getZ(vi);
-        const len = Math.max(0.001, Math.hypot(vx, vy, vz));
-        const nx = vx / len;
-        const ny = vy / len;
-        const shade = 0.70 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
-        if (isIcy) {
-          colors[vi * 3] = 0.58 * shade;
-          colors[vi * 3 + 1] = 0.72 * shade;
-          colors[vi * 3 + 2] = 0.86 * shade;
-        } else {
-          colors[vi * 3] = 0.56 * shade;
-          colors[vi * 3 + 1] = 0.50 * shade;
-          colors[vi * 3 + 2] = 0.44 * shade;
-        }
-      }
-      aGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const aGeo = this.trackGeo(createNaturalAsteroidGeometry(1.02, 64, 48, body.seed));
       const aMat = this.trackMat(
-        new THREE.MeshStandardMaterial({
-          vertexColors: true,
-          roughness: isIcy ? 0.72 : 0.88,
-          metalness: isIcy ? 0.06 : 0.16,
-        }),
+        createAsteroidRockMaterial(1.02, body.seed, isIcy, keyStarPos, starColVec),
       );
       const aMesh = new THREE.Mesh(aGeo, aMat);
       this.root.add(aMesh);
@@ -3348,6 +3693,17 @@ export class IsolatedObject3DRenderer {
             uAtmoDensity: { value: body.atmoDensity },
             uPopNorm: { value: body.liveState?.popNorm ?? 0 },
             uWaterPct: { value: body.waterPct },
+            uCraterStrength: {
+              value:
+                body.bodyType === 'Dwarf' || body.bodyType === 'Rock'
+                  ? 1.0
+                  : body.atmoDensity < 0.08 &&
+                      body.bodyType !== 'GasGiant' &&
+                      body.bodyType !== 'IceGiant'
+                    ? 0.65
+                    : 0.0,
+            },
+            uSeed: { value: body.seed },
           },
         }),
       );
@@ -3403,16 +3759,11 @@ export class IsolatedObject3DRenderer {
       const mRad = m.isIrregular ? 0.08 : 0.16;
       let mMesh: THREE.Mesh;
       if (m.isIrregular) {
-        const mSeed = (m.seed % 1000) * 0.07;
-        const mGeo = this.trackGeo(
-          createSmoothDisplacedSphere(mRad, 18, 14, 1.32, 0.78, 0.94, (nx, ny, nz) => {
-            return 0.88 + 0.18 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0);
-          }),
+        const mGeo = this.trackGeo(createNaturalAsteroidGeometry(mRad, 32, 24, m.seed));
+        const mMat = this.trackMat(
+          createAsteroidRockMaterial(mRad, m.seed, m.icePct > 0.2, keyStarPos, starColVec),
         );
-        mMesh = new THREE.Mesh(
-          mGeo,
-          this.trackMat(new THREE.MeshStandardMaterial({ color: 0x857c72, roughness: 0.9 })),
-        );
+        mMesh = new THREE.Mesh(mGeo, mMat);
       } else {
         const mTexCanvas = renderPlanetEquirectCanvas(m, target.star, 256, 128);
         const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 24, 18));

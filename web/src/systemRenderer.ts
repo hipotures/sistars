@@ -85,33 +85,47 @@ vec3 hash33(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 
-// 3D Worley / Voronoi impact craters: returns (darkFloor, brightRim)
-vec2 worleyCraterLayer(vec3 p) {
+// 3D Worley / Voronoi impact craters: returns (darkFloor, brightRim, brightSaltSpot)
+vec3 worleyCraterLayer(vec3 p, float density, float saltProb) {
   vec3 i = floor(p);
   vec3 f = fract(p);
-  float minD = 1.0;
+  float floorDark = 0.0;
+  float rimBright = 0.0;
+  float saltSpot = 0.0;
   for (int z = -1; z <= 1; z++) {
     for (int y = -1; y <= 1; y++) {
       for (int x = -1; x <= 1; x++) {
         vec3 nb = vec3(float(x), float(y), float(z));
         vec3 rnd = hash33(i + nb);
-        vec3 diff = nb + rnd - f;
-        minD = min(minD, dot(diff, diff));
+        if (rnd.x > density) continue;
+        vec3 diff = nb + 0.14 + 0.72 * rnd - f;
+        float rad = 0.22 + 0.24 * rnd.y;
+        float d2 = dot(diff, diff);
+        float maxR = rad * 1.35;
+        if (d2 >= maxR * maxR) continue;
+        float t = sqrt(d2) / rad;
+        floorDark = max(floorDark, smoothstep(0.84, 0.20, t));
+        rimBright = max(rimBright, exp(-pow((t - 0.90) / 0.16, 2.0)));
+        if (saltProb > 0.0 && rnd.z > (1.0 - saltProb)) {
+          // Rare bright Occator-style salt/cryovolcanic ice deposit in fresh crater floor + faint rays
+          float core = exp(-pow(t / 0.26, 2.0));
+          float halo = exp(-pow(t / 1.15, 2.0)) * 0.28;
+          saltSpot = max(saltSpot, core + halo);
+        }
       }
     }
   }
-  float d = sqrt(minD);
-  float floorDark = smoothstep(0.34, 0.12, d);
-  float rimBright = smoothstep(0.46, 0.35, d) * smoothstep(0.24, 0.35, d);
-  return vec2(floorDark, rimBright);
+  return vec3(floorDark, rimBright, saltSpot);
 }
 
-vec2 worleyCraters(vec3 p) {
-  vec2 c1 = worleyCraterLayer(p * 4.8);
-  vec2 c2 = worleyCraterLayer(p * 10.5 + vec3(7.1, -3.4, 5.2));
-  return vec2(
-    clamp(c1.x * 0.72 + c2.x * 0.48, 0.0, 1.0),
-    clamp(c1.y * 0.80 + c2.y * 0.55, 0.0, 1.0)
+vec3 worleyCraters(vec3 p, bool allowSalt) {
+  vec3 c1 = worleyCraterLayer(p * 4.2, 0.62, allowSalt ? 0.035 : 0.0);
+  vec3 c2 = worleyCraterLayer(p * 10.2 + vec3(7.1, -3.4, 5.2), 0.74, allowSalt ? 0.018 : 0.0);
+  vec3 c3 = worleyCraterLayer(p * 22.5 + vec3(-4.3, 9.1, -6.8), 0.82, 0.0);
+  return vec3(
+    clamp(c1.x * 0.65 + c2.x * 0.45 + c3.x * 0.28, 0.0, 1.0),
+    clamp(c1.y * 0.72 + c2.y * 0.52 + c3.y * 0.30, 0.0, 1.0),
+    clamp(max(c1.z, c2.z), 0.0, 1.2)
   );
 }
 `;
@@ -202,10 +216,18 @@ SurfaceSample evalPlanetSurface(
   vec3 col = mix(landLow, landMid, smoothstep(0.38, 0.66, elev));
   col = mix(col, landHigh, smoothstep(0.68, 0.90, elev));
 
-  // Crisp 3D Worley impact craters (dark bowls + bright rims) on airless bodies
+  // Crisp 3-scale 3D Worley impact craters (dark bowls + bright ejecta rims + Ceres Occator salt spots)
   if (atmoDensity < 0.08) {
-    vec2 cr = worleyCraters(n + seedOff * 0.25);
-    col = col * (1.0 - cr.x * 0.34) + vec3(0.16, 0.16, 0.17) * cr.y;
+    bool isDwarf = bodyType == 8;
+    bool isRock = bodyType == 5;
+    vec3 cr = worleyCraters(n + seedOff * 0.25, isDwarf);
+    float microGrain = fbm(n * 24.0 + seedOff * 1.1) * 0.09;
+    float craterDepth = (isDwarf || isRock) ? 0.40 : 0.32;
+    float rimBoost = (isDwarf || isRock) ? 0.20 : 0.15;
+    col = col * (1.0 + microGrain - cr.x * craterDepth) + vec3(rimBoost, rimBoost * 0.98, rimBoost * 0.95) * cr.y;
+    if (isDwarf && cr.z > 0.01) {
+      col = mix(col, vec3(0.95, 0.97, 1.0), clamp(cr.z, 0.0, 0.92));
+    }
   }
 
   // Ocean level & specular
