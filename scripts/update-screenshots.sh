@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Optimize and commit the curated 14-shot README gallery.
+# Optimize, commit, and push the curated 14-shot README gallery.
 # Usage:
-#   ./scripts/update-screenshots.sh            # optimize PNG->WebP & git commit docs/screenshots/
-#   ./scripts/update-screenshots.sh --push     # optimize, commit, and git push
+#   ./scripts/update-screenshots.sh             # optimize PNG->WebP, git commit & git push
+#   ./scripts/update-screenshots.sh --no-push   # optimize & git commit only (skip push)
 #   ./scripts/update-screenshots.sh --no-commit # optimize PNG->WebP only
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SHOT_DIR="$ROOT_DIR/docs/screenshots"
 
 DO_COMMIT=1
-DO_PUSH=0
+DO_PUSH=1
 for arg in "$@"; do
   case "$arg" in
-    --no-commit) DO_COMMIT=0 ;;
+    --no-commit) DO_COMMIT=0; DO_PUSH=0 ;;
+    --no-push) DO_PUSH=0 ;;
     --push) DO_PUSH=1 ;;
     -h|--help)
-      echo "Usage: $0 [--no-commit] [--push]"
+      echo "Usage: $0 [--no-push] [--no-commit]"
       exit 0
       ;;
     *)
