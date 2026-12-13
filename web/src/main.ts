@@ -849,6 +849,8 @@ async function bootstrap(): Promise<void> {
     },
     getPlanetDetail: (index) => transport.getPlanetDetail(index),
     getStarSystem: (index) => transport.getStarSystem(index),
+    getAstrographyCatalog: (filter, sortBy, limit) =>
+      transport.getAstrographyCatalog(filter, sortBy, limit),
     getFleetById: (id) => transport.getFleetById(id),
     getDebrisDetail: (index) => transport.getDebrisDetail(index),
     getPlanetFleets: (index) => transport.getPlanetFleets(index),

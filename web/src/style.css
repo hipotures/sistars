@@ -4069,3 +4069,223 @@ html[data-theme='atlas'] .sys-scale-wrap {
   min-width: 28px;
   text-align: right;
 }
+
+/* ===== GALACTIC ASTROGRAPHY DRAWER ===== */
+.astro-meta-badge {
+  font-size: 0.64rem;
+  font-family: monospace;
+  color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 4px);
+  padding: 2px 6px;
+}
+
+.astro-census {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.astro-census-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 4px);
+  background: var(--bg-soft, rgba(13, 19, 31, 0.72));
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.astro-census-tile:hover,
+.astro-census-tile.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.astro-census-val {
+  font-size: 0.86rem;
+  font-weight: 700;
+  font-family: monospace;
+  color: var(--text);
+}
+
+.astro-census-lbl {
+  font-size: 0.58rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.astro-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 6px 0 5px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.astro-hint {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.62rem;
+  opacity: 0.8;
+}
+
+.astro-records {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.astro-record-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 4px);
+  background: var(--bg-soft, rgba(13, 19, 31, 0.72));
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.astro-record-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.astro-rec-title {
+  font-size: 0.58rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.astro-rec-sys {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent);
+  font-family: monospace;
+}
+
+.astro-rec-detail {
+  font-size: 0.64rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.astro-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.astro-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.astro-filter-bar .hud-btn {
+  padding: 3px 7px;
+  font-size: 0.64rem;
+}
+
+.astro-sort-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.astro-match-label {
+  font-size: 0.66rem;
+  font-family: monospace;
+  color: var(--muted);
+}
+
+.astro-sort-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+.astro-sort-select {
+  padding: 3px 6px;
+  font-size: 0.66rem;
+  min-width: 145px;
+}
+
+.astro-table-wrap {
+  max-height: calc(100vh - 360px);
+  overflow-y: auto;
+}
+
+.astro-badge {
+  display: inline-block;
+  padding: 1px 4px;
+  margin-right: 3px;
+  border-radius: 3px;
+  font-size: 0.58rem;
+  font-family: monospace;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text);
+}
+
+.astro-badge.exotic {
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+}
+
+.astro-badge.comet {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+}
+
+.astro-badge.ring {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.astro-action-btn {
+  padding: 2px 6px;
+  font-size: 0.62rem;
+}
+
+html[data-theme='glass'] .astro-census-tile,
+html[data-theme='glass'] .astro-record-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+}
+
+html[data-theme='atlas'] .astro-census-tile,
+html[data-theme='atlas'] .astro-record-card {
+  background: rgba(18, 22, 34, 0.78);
+  border-color: rgba(226, 185, 111, 0.24);
+  border-radius: 6px;
+}

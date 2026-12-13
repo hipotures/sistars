@@ -1639,6 +1639,91 @@ pub struct StarSystemView {
 }
 
 // ---------------------------------------------------------------------------
+// Galactic Astrography Catalog (God Mode on-demand index, 0 RAM until opened)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AstrographyRecord {
+    pub system_idx: usize,
+    pub system_label: String,
+    pub detail: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AstrographyStats {
+    pub total_systems: usize,
+    pub total_bodies: usize,
+    pub total_moons: usize,
+    pub black_holes: usize,
+    pub pulsars: usize,
+    pub white_dwarfs: usize,
+    pub brown_dwarfs: usize,
+    pub main_sequence: usize,
+    pub binary_systems: usize,
+    pub ringed_planets: usize,
+    pub total_comets: usize,
+    pub asteroid_belts: usize,
+    pub kuiper_belts: usize,
+    pub tno_count: usize,
+    pub minor_asteroids: usize,
+    pub habitable_worlds: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AstrographyRecords {
+    pub most_massive_star: Option<AstrographyRecord>,
+    pub largest_planet: Option<AstrographyRecord>,
+    pub most_massive_planet: Option<AstrographyRecord>,
+    pub most_bodies_system: Option<AstrographyRecord>,
+    pub most_comets_system: Option<AstrographyRecord>,
+    pub richest_iron: Option<AstrographyRecord>,
+    pub richest_boranium: Option<AstrographyRecord>,
+    pub richest_germanium: Option<AstrographyRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AstrographyRow {
+    pub system_idx: usize,
+    pub spectral_class: String,
+    pub star_kind: StarKind,
+    pub is_binary: bool,
+    pub companion_class: String,
+    pub star_mass_solar: f32,
+    pub body_count: u16,
+    pub planet_count: u16,
+    pub moon_count: u16,
+    pub ring_count: u16,
+    pub comet_count: u16,
+    pub has_asteroid_belt: bool,
+    pub has_kuiper_belt: bool,
+    pub tno_count: u16,
+    pub minor_asteroid_count: u16,
+    pub max_planet_radius_earth: f32,
+    pub max_planet_mass_earth: f64,
+    pub primary_hab: f32,
+    pub iron: f32,
+    pub boranium: f32,
+    pub germanium: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AstrographyCatalogView {
+    pub stats: AstrographyStats,
+    pub records: AstrographyRecords,
+    pub matching_count: usize,
+    pub scanned_systems: usize,
+    pub rows: Vec<AstrographyRow>,
+}
+
+// ---------------------------------------------------------------------------
 // Compressed Fog-of-War Intelligence Observation for External AI / LLM Agents
 // ---------------------------------------------------------------------------
 

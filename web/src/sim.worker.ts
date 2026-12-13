@@ -1,5 +1,6 @@
 import initWasm, { WasmEngine, type InitOutput } from './wasm/sistars_engine';
 import type {
+  AstrographyCatalogView,
   CoEvolutionResult,
   DebrisFieldView,
   EngineMeta,
@@ -409,6 +410,16 @@ self.onmessage = async (event: MessageEvent<MainToWorkerMsg>): Promise<void> => 
     case 'getStarSystem': {
       const data = engine.get_star_system(msg.index) as StarSystemView | null;
       post({ type: 'starSystem', reqId: msg.reqId, data });
+      break;
+    }
+
+    case 'getAstrographyCatalog': {
+      const data = engine.get_astrography_catalog(
+        msg.filter,
+        msg.sortBy,
+        msg.limit,
+      ) as AstrographyCatalogView | null;
+      post({ type: 'astrographyCatalog', reqId: msg.reqId, data });
       break;
     }
 

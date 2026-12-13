@@ -1,4 +1,7 @@
 import type {
+  AstrographyCatalogView,
+  AstrographyFilter,
+  AstrographySort,
   CoEvolutionResult,
   DebrisFieldView,
   EngineMeta,
@@ -64,6 +67,13 @@ export type MainToWorkerMsg =
     }
   | { type: 'getPlanetDetail'; reqId: number; index: number }
   | { type: 'getStarSystem'; reqId: number; index: number }
+  | {
+      type: 'getAstrographyCatalog';
+      reqId: number;
+      filter: AstrographyFilter;
+      sortBy: AstrographySort;
+      limit: number;
+    }
   | { type: 'getFleetById'; reqId: number; id: number }
   | { type: 'getFleetByIndex'; reqId: number; index: number }
   | { type: 'getDebrisDetail'; reqId: number; index: number }
@@ -100,6 +110,7 @@ export type WorkerToMainMsg =
     }
   | { type: 'planetDetail'; reqId: number; data: PlanetView | null }
   | { type: 'starSystem'; reqId: number; data: StarSystemView | null }
+  | { type: 'astrographyCatalog'; reqId: number; data: AstrographyCatalogView | null }
   | { type: 'fleetDetail'; reqId: number; data: FleetView | null }
   | { type: 'debrisDetail'; reqId: number; data: DebrisFieldView | null }
   | { type: 'planetFleets'; reqId: number; data: FleetView[] }

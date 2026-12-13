@@ -18,6 +18,9 @@ import {
   formatAstrophysicalRadius,
   type ArenaFeedEvent,
   ArenaMatchSummary,
+  type AstrographyCatalogView,
+  type AstrographyFilter,
+  type AstrographySort,
   CreateArenaMatchOptions,
   CreateArenaMatchResponse,
   DebrisFieldView,
@@ -85,6 +88,11 @@ export interface UiCallbacks {
   onHistoryLive: () => void;
   getPlanetDetail: (index: number) => Promise<PlanetView | null>;
   getStarSystem: (index: number) => Promise<StarSystemView | null>;
+  getAstrographyCatalog: (
+    filter: AstrographyFilter,
+    sortBy: AstrographySort,
+    limit?: number,
+  ) => Promise<AstrographyCatalogView | null>;
   getFleetById: (id: number) => Promise<FleetView | null>;
   getDebrisDetail: (index: number) => Promise<DebrisFieldView | null>;
   getPlanetFleets: (index: number) => Promise<FleetView[]>;
@@ -120,6 +128,7 @@ const DRAWER_IDS = [
   'drawerTech',
   'drawerStats',
   'drawerReports',
+  'drawerAstrography',
   'drawerSettings',
   'drawerArenaNew',
   'drawerReplay',
@@ -129,6 +138,7 @@ const DRAWER_TAB_MAP: Partial<Record<(typeof DRAWER_IDS)[number], string>> = {
   drawerTech: 'tabTech',
   drawerStats: 'tabStats',
   drawerReports: 'tabReports',
+  drawerAstrography: 'tabAstrography',
   drawerSettings: 'tabSettings',
   drawerReplay: 'tabReplays',
 };
@@ -239,6 +249,10 @@ export class UiController {
   private inspectorReqSeq = 0;
   private reportsInFlight = false;
   private powerHistoryInFlight = false;
+  private astrographyFilter: AstrographyFilter = 'all';
+  private astrographySort: AstrographySort = 'id';
+  private astrographyReqSeq = 0;
+  private astrographyLastKey = '';
   private showEventLog = true;
   private currentSpeed = 1;
   private lastNonZeroSpeed = 1;
@@ -691,6 +705,12 @@ export class UiController {
       this.renderDNATable(hud);
       void this.renderPowerChart(hud);
     }
+    if (getEl('drawerAstrography').classList.contains('open')) {
+      const key = `${hud.planetCount}:${this.astrographyFilter}:${this.astrographySort}`;
+      if (this.astrographyLastKey !== key) {
+        void this.refreshAstrography();
+      }
+    }
     if (getEl('drawerReports').classList.contains('open') && !this.reportsInFlight) {
       this.reportsInFlight = true;
       void this.callbacks
@@ -941,6 +961,19 @@ export class UiController {
       btn.addEventListener('click', () => {
         this.toggleDrawer(btn.dataset.closeDrawer as (typeof DRAWER_IDS)[number]);
       });
+    });
+
+    // Galactic Astrography filter chips & sort dropdown
+    getEl('astroFilterBar').addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-astro-filter]');
+      if (!btn) return;
+      const next = btn.dataset.astroFilter as AstrographyFilter;
+      if (!next) return;
+      this.setAstrographyFilter(next);
+    });
+    getEl<HTMLSelectElement>('astroSortSelect').addEventListener('change', (e) => {
+      this.astrographySort = (e.target as HTMLSelectElement).value as AstrographySort;
+      void this.refreshAstrography(true);
     });
 
     getEl('btnReset').addEventListener('click', () => this.callbacks.onReset());
@@ -1539,7 +1572,182 @@ export class UiController {
         getEl(tabId).classList.toggle('active', el.classList.contains('open'));
       }
     }
+    if (targetId === 'drawerAstrography' && getEl('drawerAstrography').classList.contains('open')) {
+      void this.refreshAstrography(true);
+    }
     if (this.lastHud) this.renderOpenDrawers(this.lastHud);
+  }
+
+  private setAstrographyFilter(filter: AstrographyFilter): void {
+    this.astrographyFilter = filter;
+    getEl('astroFilterBar')
+      .querySelectorAll<HTMLButtonElement>('[data-astro-filter]')
+      .forEach((b) => b.classList.toggle('active', b.dataset.astroFilter === filter));
+    void this.refreshAstrography(true);
+  }
+
+  private async refreshAstrography(force = false): Promise<void> {
+    const key = `${this.lastHud?.planetCount ?? 0}:${this.astrographyFilter}:${this.astrographySort}`;
+    if (!force && this.astrographyLastKey === key) return;
+    const seq = ++this.astrographyReqSeq;
+    const tbody = getEl('astroTableBody');
+    if (tbody.children.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:16px;">Scanning galaxy star systems…</td></tr>`;
+    }
+    const cat = await this.callbacks.getAstrographyCatalog(
+      this.astrographyFilter,
+      this.astrographySort,
+      150,
+    );
+    if (seq !== this.astrographyReqSeq) return;
+    if (!cat) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:16px;">Astrography catalog is available in Local WASM mode.</td></tr>`;
+      return;
+    }
+    this.astrographyLastKey = key;
+    this.renderAstrographyCatalog(cat);
+  }
+
+  private renderAstrographyCatalog(cat: AstrographyCatalogView): void {
+    const s = cat.stats;
+    getEl('astroScannedBadge').textContent = `${s.totalSystems.toLocaleString()} systems • ${s.totalBodies.toLocaleString()} bodies`;
+
+    // 1. Galaxy Census clickable summary tiles
+    const censusItems: { label: string; value: string; filter: AstrographyFilter }[] = [
+      { label: 'Black Holes', value: String(s.blackHoles), filter: 'blackhole' },
+      { label: 'Pulsars', value: String(s.pulsars), filter: 'pulsar' },
+      { label: 'White Dwarfs', value: String(s.whiteDwarfs), filter: 'whitedwarf' },
+      { label: 'Binaries', value: String(s.binarySystems), filter: 'binary' },
+      { label: 'Ringed Worlds', value: String(s.ringedPlanets), filter: 'rings' },
+      { label: 'Comets', value: String(s.totalComets), filter: 'comets' },
+      { label: 'Main Belts', value: String(s.asteroidBelts), filter: 'asteroidbelt' },
+      { label: 'Kuiper Belts', value: String(s.kuiperBelts), filter: 'kuiperbelt' },
+      { label: 'TNO Dwarfs', value: String(s.tnoCount), filter: 'tno' },
+      { label: 'Habitable', value: String(s.habitableWorlds), filter: 'habitable' },
+    ];
+    const censusGrid = getEl('astroCensusGrid');
+    censusGrid.innerHTML = censusItems
+      .map(
+        (item) => `<button type="button" class="astro-census-tile${this.astrographyFilter === item.filter ? ' active' : ''}" data-census-filter="${item.filter}">
+          <span class="astro-census-val">${item.value}</span>
+          <span class="astro-census-lbl">${item.label}</span>
+        </button>`,
+      )
+      .join('');
+    censusGrid.querySelectorAll<HTMLButtonElement>('[data-census-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const f = btn.dataset.censusFilter as AstrographyFilter;
+        this.setAstrographyFilter(this.astrographyFilter === f ? 'all' : f);
+      });
+    });
+
+    // 2. Galactic Records clickable cards
+    const r = cat.records;
+    const recordCards: { title: string; rec: typeof r.mostMassiveStar }[] = [
+      { title: 'Most Massive Star', rec: r.mostMassiveStar },
+      { title: 'Largest Planet', rec: r.largestPlanet },
+      { title: 'Heaviest Planet', rec: r.mostMassivePlanet },
+      { title: 'Most Bodies', rec: r.mostBodiesSystem },
+      { title: 'Comet Hub', rec: r.mostCometsSystem },
+      { title: 'Richest Iron', rec: r.richestIron },
+      { title: 'Richest Boranium', rec: r.richestBoranium },
+      { title: 'Richest Germanium', rec: r.richestGermanium },
+    ];
+    const recGrid = getEl('astroRecordsGrid');
+    recGrid.innerHTML = recordCards
+      .filter((c) => c.rec !== null)
+      .map(
+        (c) => `<button type="button" class="astro-record-card" data-rec-sys="${c.rec!.systemIdx}">
+          <span class="astro-rec-title">${c.title}</span>
+          <span class="astro-rec-sys">${c.rec!.systemLabel}</span>
+          <span class="astro-rec-detail">${c.rec!.detail}</span>
+        </button>`,
+      )
+      .join('');
+    recGrid.querySelectorAll<HTMLButtonElement>('[data-rec-sys]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sysIdx = Number(btn.dataset.recSys);
+        if (!Number.isFinite(sysIdx)) return;
+        this.callbacks.onSelectObject({ kind: 'planet', index: sysIdx });
+        void this.openSystemView(sysIdx, undefined, undefined, 'orrery');
+      });
+    });
+
+    // 3. Filtered & Sorted Systems Catalog Table
+    getEl('astroMatchLabel').textContent =
+      `Showing ${cat.rows.length} of ${cat.matchingCount.toLocaleString()} matching systems`;
+    const tbody = getEl('astroTableBody');
+    if (cat.rows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:16px;">No systems match this filter.</td></tr>`;
+      return;
+    }
+
+    const drawer = getEl('drawerAstrography');
+    const rightInset =
+      drawer.classList.contains('open') && window.innerWidth > 768
+        ? drawer.getBoundingClientRect().width
+        : 0;
+
+    tbody.innerHTML = cat.rows
+      .map((row) => {
+        const starBadge =
+          row.starKind === 'BlackHole'
+            ? '<span class="astro-badge exotic">BH</span>'
+            : row.starKind === 'Pulsar'
+              ? '<span class="astro-badge exotic">PSR</span>'
+              : row.starKind === 'WhiteDwarf'
+                ? '<span class="astro-badge">WD</span>'
+                : row.starKind === 'BrownDwarf'
+                  ? '<span class="astro-badge">BD</span>'
+                  : '';
+        const binTag = row.isBinary ? ` + ${row.companionClass}` : '';
+        const feats: string[] = [];
+        if (row.ringCount > 0) feats.push(`<span class="astro-badge ring">🪐 ${row.ringCount}</span>`);
+        if (row.cometCount > 0) feats.push(`<span class="astro-badge comet">☄ ${row.cometCount}</span>`);
+        if (row.hasAsteroidBelt) feats.push('<span class="astro-badge">Belt</span>');
+        if (row.hasKuiperBelt) feats.push('<span class="astro-badge">Kuiper</span>');
+        if (row.tnoCount > 0) feats.push(`<span class="astro-badge">TNO ${row.tnoCount}</span>`);
+        if (row.minorAsteroidCount > 0) feats.push(`<span class="astro-badge">Rocks ${row.minorAsteroidCount}</span>`);
+        const maxInfo =
+          row.maxPlanetRadiusEarth > 0
+            ? `${formatAstrophysicalRadius(row.maxPlanetRadiusEarth)} • ${formatAstrophysicalMass(row.maxPlanetMassEarth)}`
+            : '—';
+        const minStr = `<span class="c-iron">${Math.round(row.iron * 100)}</span>/<span class="c-bora">${Math.round(row.boranium * 100)}</span>/<span class="c-germ">${Math.round(row.germanium * 100)}</span>`;
+        return `<tr data-astro-sys="${row.systemIdx}" data-astro-x="${row.x}" data-astro-y="${row.y}" style="cursor:pointer;">
+          <td><strong>#${row.systemIdx + 1}</strong></td>
+          <td>${starBadge}${row.spectralClass}${binTag} <span style="color:var(--muted);font-size:0.62rem;">(${row.starMassSolar.toFixed(1)} M☉)</span></td>
+          <td>${row.bodyCount} <span style="color:var(--muted);font-size:0.62rem;">(${row.moonCount}m)</span></td>
+          <td>${feats.join('') || '<span style="color:var(--muted);">—</span>'}</td>
+          <td>${maxInfo}</td>
+          <td>${minStr}</td>
+          <td><button type="button" class="hud-btn astro-action-btn" data-astro-open="${row.systemIdx}" title="Open 3D System View">3D</button></td>
+        </tr>`;
+      })
+      .join('');
+
+    tbody.querySelectorAll<HTMLTableRowElement>('tr[data-astro-sys]').forEach((tr) => {
+      const sysIdx = Number(tr.dataset.astroSys);
+      const x = Number(tr.dataset.astroX);
+      const y = Number(tr.dataset.astroY);
+      tr.addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-astro-open]')) return;
+        this.callbacks.onSelectObject({ kind: 'planet', index: sysIdx });
+        this.callbacks.onFocusWorldRegion(x - 55, y - 55, x + 55, y + 55, rightInset);
+      });
+      tr.addEventListener('dblclick', () => {
+        this.callbacks.onSelectObject({ kind: 'planet', index: sysIdx });
+        void this.openSystemView(sysIdx, undefined, undefined, 'orrery');
+      });
+    });
+
+    tbody.querySelectorAll<HTMLButtonElement>('[data-astro-open]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const sysIdx = Number(btn.dataset.astroOpen);
+        this.callbacks.onSelectObject({ kind: 'planet', index: sysIdx });
+        void this.openSystemView(sysIdx, undefined, undefined, 'orrery');
+      });
+    });
   }
 
   public closeAllDrawers(): void {

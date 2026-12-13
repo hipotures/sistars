@@ -54,6 +54,9 @@
     <button class="hud-btn nav-icon" id="tabReports" data-drawer="drawerReports" title="Reports">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="1.5"/><path d="M8 8h8"/><path d="M8 12h8"/><path d="M8 16h5"/></svg>
     </button>
+    <button class="hud-btn nav-icon" id="tabAstrography" data-drawer="drawerAstrography" title="Galactic Astrography &amp; Star Catalog (God Mode)">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+    </button>
     <button class="hud-btn nav-icon" id="tabReplays" data-drawer="drawerReplay" title="Replays &amp; Video Recording">
       <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="15" height="14" rx="1.5"/><polygon points="17 10 22 7 22 17 17 14"/></svg>
     </button>
@@ -662,6 +665,79 @@
     <button class="hud-btn" data-action="copyjson">📋 Copy JSON</button>
   </div>
   <div id="statusMsgStats" style="font-size:0.72rem; color:var(--purple); min-height:18px;"></div>
+</div>
+
+<!-- DRAWER 2B: GALACTIC ASTROGRAPHY (GOD MODE CATALOG) -->
+<div class="drawer wide" id="drawerAstrography">
+  <div class="drawer-head">
+    <div style="display:flex; align-items:center; gap:8px;">
+      <div class="drawer-title">🧭 Galactic Astrography</div>
+      <span class="astro-meta-badge" id="astroScannedBadge">0 systems</span>
+    </div>
+    <button class="insp-close" data-close-drawer="drawerAstrography">✕</button>
+  </div>
+
+  <div class="astro-census" id="astroCensusGrid"></div>
+
+  <div class="astro-section-head">
+    <span>Galactic Records</span>
+    <span class="astro-hint">Click any record to locate &amp; open 3D System View</span>
+  </div>
+  <div class="astro-records" id="astroRecordsGrid"></div>
+
+  <div class="astro-controls">
+    <div class="astro-filter-bar" id="astroFilterBar">
+      <button class="hud-btn active" data-astro-filter="all">All</button>
+      <button class="hud-btn" data-astro-filter="blackhole">⚫ Black Holes</button>
+      <button class="hud-btn" data-astro-filter="pulsar">⚡ Pulsars</button>
+      <button class="hud-btn" data-astro-filter="whitedwarf">✦ White Dwarfs</button>
+      <button class="hud-btn" data-astro-filter="browndwarf">🟤 Brown Dwarfs</button>
+      <button class="hud-btn" data-astro-filter="binary">♊ Binaries</button>
+      <button class="hud-btn" data-astro-filter="rings">🪐 Rings</button>
+      <button class="hud-btn" data-astro-filter="comets">☄ Comets</button>
+      <button class="hud-btn" data-astro-filter="asteroidbelt">🪨 Main Belts</button>
+      <button class="hud-btn" data-astro-filter="kuiperbelt">❄ Kuiper Belts</button>
+      <button class="hud-btn" data-astro-filter="tno">🌑 TNOs</button>
+      <button class="hud-btn" data-astro-filter="minor">☄ Minor Rocks</button>
+      <button class="hud-btn" data-astro-filter="habitable">🌍 Habitable</button>
+    </div>
+    <div class="astro-sort-row">
+      <span class="astro-match-label" id="astroMatchLabel">Showing 0 of 0</span>
+      <label class="astro-sort-wrap">
+        <span>Sort:</span>
+        <select id="astroSortSelect" class="select-input astro-sort-select">
+          <option value="id">System #</option>
+          <option value="starMass">Star Mass (M☉)</option>
+          <option value="mass">Heaviest Planet</option>
+          <option value="radius">Largest Planet</option>
+          <option value="bodies">Most Bodies</option>
+          <option value="comets">Most Comets</option>
+          <option value="rings">Most Ringed Worlds</option>
+          <option value="hab">Habitability</option>
+          <option value="iron">Iron (Fe)</option>
+          <option value="boranium">Boranium (Bo)</option>
+          <option value="germanium">Germanium (Ge)</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="table-wrap astro-table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>System</th>
+          <th>Host Star</th>
+          <th>Bodies</th>
+          <th>Features</th>
+          <th>Largest / Heaviest</th>
+          <th>Minerals (Fe/Bo/Ge)</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="astroTableBody"></tbody>
+    </table>
+  </div>
 </div>
 
 <!-- DRAWER 2: REPORTS -->

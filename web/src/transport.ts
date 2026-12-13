@@ -2,6 +2,9 @@ import type {
   ArenaFeedEvent,
   ArenaMatchStatus,
   ArenaMatchSummary,
+  AstrographyCatalogView,
+  AstrographyFilter,
+  AstrographySort,
   ReplayFileInfo,
   CoEvolutionResult,
   CreateArenaMatchResponse,
@@ -87,6 +90,11 @@ export interface SimTransport {
   // On-demand queries (implemented in both Local WASM and Remote Arena)
   getPlanetDetail(index: number): Promise<PlanetView | null>;
   getStarSystem(index: number): Promise<StarSystemView | null>;
+  getAstrographyCatalog(
+    filter: AstrographyFilter,
+    sortBy: AstrographySort,
+    limit?: number,
+  ): Promise<AstrographyCatalogView | null>;
   getFleetById(id: number): Promise<FleetView | null>;
   getFleetByIndex(index: number): Promise<FleetView | null>;
   getDebrisDetail(index: number): Promise<DebrisFieldView | null>;
@@ -163,6 +171,7 @@ export class LocalWasmTransport implements SimTransport {
           break;
         case 'planetDetail':
         case 'starSystem':
+        case 'astrographyCatalog':
         case 'fleetDetail':
         case 'debrisDetail':
         case 'planetFleets':
@@ -240,6 +249,20 @@ export class LocalWasmTransport implements SimTransport {
 
   public getStarSystem(index: number): Promise<StarSystemView | null> {
     return this.request((reqId) => ({ type: 'getStarSystem', reqId, index }));
+  }
+
+  public getAstrographyCatalog(
+    filter: AstrographyFilter,
+    sortBy: AstrographySort,
+    limit = 120,
+  ): Promise<AstrographyCatalogView | null> {
+    return this.request((reqId) => ({
+      type: 'getAstrographyCatalog',
+      reqId,
+      filter,
+      sortBy,
+      limit,
+    }));
   }
 
   public getFleetById(id: number): Promise<FleetView | null> {
@@ -895,6 +918,14 @@ export class RemoteArenaTransport implements SimTransport {
 
   public getStarSystem(index: number): Promise<StarSystemView | null> {
     return this.getJson<StarSystemView | null>(`/system/${index}`, null);
+  }
+
+  public async getAstrographyCatalog(
+    _filter: AstrographyFilter,
+    _sortBy: AstrographySort,
+    _limit = 120,
+  ): Promise<AstrographyCatalogView | null> {
+    return null;
   }
 
   public getFleetById(id: number): Promise<FleetView | null> {

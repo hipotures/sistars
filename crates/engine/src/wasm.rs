@@ -165,6 +165,17 @@ impl WasmEngine {
         }
     }
 
+    /// On-demand God-Mode Galactic Astrography catalog (cached lazily per galaxy seed).
+    pub fn get_astrography_catalog(
+        &mut self,
+        filter: &str,
+        sort_by: &str,
+        limit: usize,
+    ) -> JsValue {
+        let cat = self.sim.get_astrography_catalog(filter, sort_by, limit);
+        serde_wasm_bindgen::to_value(&cat).unwrap_or(JsValue::NULL)
+    }
+
     /// On-demand detail for a clicked in-flight fleet by render buffer index or stable fleet ID.
     pub fn get_fleet_by_index(&self, idx: usize) -> JsValue {
         match self.sim.fleets.iter().filter(|fl| !fl.orbiting).nth(idx) {

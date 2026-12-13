@@ -534,6 +534,105 @@ export interface StarSystemView {
   bodies: SystemBodyView[];
 }
 
+export type AstrographyFilter =
+  | 'all'
+  | 'blackhole'
+  | 'pulsar'
+  | 'whitedwarf'
+  | 'browndwarf'
+  | 'binary'
+  | 'rings'
+  | 'comets'
+  | 'asteroidbelt'
+  | 'kuiperbelt'
+  | 'tno'
+  | 'minor'
+  | 'habitable';
+
+export type AstrographySort =
+  | 'id'
+  | 'starMass'
+  | 'mass'
+  | 'radius'
+  | 'bodies'
+  | 'comets'
+  | 'rings'
+  | 'hab'
+  | 'iron'
+  | 'boranium'
+  | 'germanium';
+
+export interface AstrographyRecord {
+  systemIdx: number;
+  systemLabel: string;
+  detail: string;
+  value: number;
+}
+
+export interface AstrographyStats {
+  totalSystems: number;
+  totalBodies: number;
+  totalMoons: number;
+  blackHoles: number;
+  pulsars: number;
+  whiteDwarfs: number;
+  brownDwarfs: number;
+  mainSequence: number;
+  binarySystems: number;
+  ringedPlanets: number;
+  totalComets: number;
+  asteroidBelts: number;
+  kuiperBelts: number;
+  tnoCount: number;
+  minorAsteroids: number;
+  habitableWorlds: number;
+}
+
+export interface AstrographyRecords {
+  mostMassiveStar: AstrographyRecord | null;
+  largestPlanet: AstrographyRecord | null;
+  mostMassivePlanet: AstrographyRecord | null;
+  mostBodiesSystem: AstrographyRecord | null;
+  mostCometsSystem: AstrographyRecord | null;
+  richestIron: AstrographyRecord | null;
+  richestBoranium: AstrographyRecord | null;
+  richestGermanium: AstrographyRecord | null;
+}
+
+export interface AstrographyRow {
+  systemIdx: number;
+  spectralClass: string;
+  starKind: StarKind;
+  isBinary: boolean;
+  companionClass: string;
+  starMassSolar: number;
+  bodyCount: number;
+  planetCount: number;
+  moonCount: number;
+  ringCount: number;
+  cometCount: number;
+  hasAsteroidBelt: boolean;
+  hasKuiperBelt: boolean;
+  tnoCount: number;
+  minorAsteroidCount: number;
+  maxPlanetRadiusEarth: number;
+  maxPlanetMassEarth: number;
+  primaryHab: number;
+  iron: number;
+  boranium: number;
+  germanium: number;
+  x: number;
+  y: number;
+}
+
+export interface AstrographyCatalogView {
+  stats: AstrographyStats;
+  records: AstrographyRecords;
+  matchingCount: number;
+  scannedSystems: number;
+  rows: AstrographyRow[];
+}
+
 export type TransportMode = 'local' | 'remote';
 export type ArenaMatchStatus = 'WaitingForAgents' | 'Running' | 'Finished' | 'Aborted';
 

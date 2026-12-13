@@ -14,7 +14,9 @@ use crate::tech::{
 };
 use crate::types::{
     round1, round2, AgentDebrisBrief, AgentEmpireSummary, AgentEnemyFleetBrief, AgentObservation,
-    AgentPolicyView, AgentStargateBrief, AgentWormholeBrief, CombatFx, CommandFeedback,
+    AgentPolicyView, AgentStargateBrief, AgentWormholeBrief, AstrographyCatalogView,
+    AstrographyRecord, AstrographyRecords, AstrographyRow, AstrographyStats, BodyType, CombatFx,
+    CommandFeedback,
     DebrisDetailView, DebrisField, DetectedEnemyFleet, DipMessage, DiplomaticStance, EmpireStats,
     EmpireSummaryView, EnemyPlanetBrief, ExplorationOrder, Fleet, GalaxyOverview, HubKind,
     HudEvent, HudSnapshot, InboundSalvageFleetView, JumpFx, KnownEmpireSummary, LiveAuditor,
@@ -505,6 +507,9 @@ pub struct Simulation {
     // Optional per-phase micro-profiler
     pub profile_enabled: bool,
     pub last_profile: StepProfile,
+
+    // Lazy God-Mode Galactic Astrography cache (0 bytes until user opens Astrography)
+    astrography_cache: Option<(u32, usize, Vec<AstrographyRow>, AstrographyStats, AstrographyRecords)>,
 }
 
 impl Default for Simulation {
@@ -612,6 +617,7 @@ impl Simulation {
             orbit_count: Vec::new(),
             profile_enabled: false,
             last_profile: StepProfile::default(),
+            astrography_cache: None,
         }
     }
 
@@ -1088,6 +1094,7 @@ impl Simulation {
     pub fn init(&mut self, seed: u32, silent: bool) {
         self.current_map_seed = seed;
         self.rng_seed = seed;
+        self.astrography_cache = None;
         let num_emp = self.empires.len();
 
         let generated = generate_galaxy(
@@ -6542,6 +6549,366 @@ impl Simulation {
             has_jammer: self.planet_has_ecm_jammer(i),
         };
         Some(generate_star_system(&input))
+    }
+
+    /// Lazily builds and queries the God-Mode Galactic Astrography Catalog.
+    /// Uses 0 bytes of RAM until first opened; caches compact per-system summaries per `(seed, n)`.
+    pub fn get_astrography_catalog(
+        &mut self,
+        filter: &str,
+        sort_by: &str,
+        limit: usize,
+    ) -> AstrographyCatalogView {
+        let total = self.owner.len();
+        let scan_cap = total.min(25_000);
+        let cache_valid = matches!(
+            &self.astrography_cache,
+            Some((seed, len, _, _, _)) if *seed == self.current_map_seed && *len == scan_cap
+        );
+
+        if !cache_valid {
+            let mut rows = Vec::with_capacity(scan_cap);
+            let mut stats = AstrographyStats {
+                total_systems: scan_cap,
+                ..Default::default()
+            };
+            let mut records = AstrographyRecords::default();
+
+            for i in 0..scan_cap {
+                let b = i * 3;
+                let iron = self.min_crust[b];
+                let boranium = self.min_crust[b + 1];
+                let germanium = self.min_crust[b + 2];
+                let input = PrimaryWorldInput {
+                    map_seed: self.current_map_seed,
+                    planet_id: i + 1,
+                    base_hab: self.hab[i],
+                    terra_bonus: 0.0,
+                    iron_crust: iron,
+                    bora_crust: boranium,
+                    germ_crust: germanium,
+                    owner: 0,
+                    owner_color: String::new(),
+                    pop_norm: 0.0,
+                    has_starbase: false,
+                    has_stargate: false,
+                    has_jammer: false,
+                };
+                let sys = generate_star_system(&input);
+                let sys_label = format!("System #{}", i + 1);
+
+                match sys.star.star_kind {
+                    StarKind::BlackHole => stats.black_holes += 1,
+                    StarKind::Pulsar => stats.pulsars += 1,
+                    StarKind::WhiteDwarf => stats.white_dwarfs += 1,
+                    StarKind::BrownDwarf => stats.brown_dwarfs += 1,
+                    StarKind::MainSequence => stats.main_sequence += 1,
+                }
+                let is_binary = sys.companion_star.is_some();
+                if is_binary {
+                    stats.binary_systems += 1;
+                }
+                let companion_class = sys
+                    .companion_star
+                    .as_ref()
+                    .map(|c| c.spectral_class.clone())
+                    .unwrap_or_default();
+
+                let mut planet_count: u16 = 0;
+                let mut moon_count: u16 = 0;
+                let mut ring_count: u16 = 0;
+                let mut comet_count: u16 = 0;
+                let mut has_asteroid_belt = false;
+                let mut has_kuiper_belt = false;
+                let mut tno_count: u16 = 0;
+                let mut minor_asteroid_count: u16 = 0;
+                let mut max_planet_radius: f32 = 0.0;
+                let mut max_planet_radius_name = String::new();
+                let mut max_planet_mass: f64 = 0.0;
+                let mut max_planet_mass_name = String::new();
+
+                for body in &sys.bodies {
+                    let m_len = body.moons.len() as u16;
+                    moon_count += m_len;
+                    stats.total_moons += m_len as usize;
+                    if body.has_rings {
+                        ring_count += 1;
+                        stats.ringed_planets += 1;
+                    }
+                    match body.body_type {
+                        BodyType::Comet => {
+                            comet_count += 1;
+                            stats.total_comets += 1;
+                        }
+                        BodyType::AsteroidBelt => {
+                            has_asteroid_belt = true;
+                            stats.asteroid_belts += 1;
+                        }
+                        BodyType::KuiperBelt => {
+                            has_kuiper_belt = true;
+                            stats.kuiper_belts += 1;
+                        }
+                        BodyType::MinorAsteroid => {
+                            minor_asteroid_count += 1;
+                            stats.minor_asteroids += 1;
+                        }
+                        BodyType::Dwarf => {
+                            planet_count += 1;
+                            if body.orbit_au > 22.0 {
+                                tno_count += 1;
+                                stats.tno_count += 1;
+                            }
+                            if body.radius_earth > max_planet_radius {
+                                max_planet_radius = body.radius_earth;
+                                max_planet_radius_name = body.name.clone();
+                            }
+                            if body.mass_earth > max_planet_mass {
+                                max_planet_mass = body.mass_earth;
+                                max_planet_mass_name = body.name.clone();
+                            }
+                        }
+                        _ => {
+                            planet_count += 1;
+                            if body.radius_earth > max_planet_radius {
+                                max_planet_radius = body.radius_earth;
+                                max_planet_radius_name = body.name.clone();
+                            }
+                            if body.mass_earth > max_planet_mass {
+                                max_planet_mass = body.mass_earth;
+                                max_planet_mass_name = body.name.clone();
+                            }
+                        }
+                    }
+                }
+
+                let body_count = sys.bodies.len() as u16;
+                stats.total_bodies += body_count as usize;
+                let primary_hab = self.hab[i];
+                if primary_hab >= 0.55 {
+                    stats.habitable_worlds += 1;
+                }
+
+                // Update galaxy-wide records
+                let star_mass = sys.star.mass_solar as f64;
+                if records
+                    .most_massive_star
+                    .as_ref()
+                    .map_or(true, |r| star_mass > r.value)
+                {
+                    records.most_massive_star = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("{} ({:.1} M☉)", sys.star.spectral_class, star_mass),
+                        value: star_mass,
+                    });
+                }
+                if max_planet_radius > 0.0
+                    && records
+                        .largest_planet
+                        .as_ref()
+                        .map_or(true, |r| (max_planet_radius as f64) > r.value)
+                {
+                    records.largest_planet = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("{} ({:.2} R⊕)", max_planet_radius_name, max_planet_radius),
+                        value: max_planet_radius as f64,
+                    });
+                }
+                if max_planet_mass > 0.0
+                    && records
+                        .most_massive_planet
+                        .as_ref()
+                        .map_or(true, |r| max_planet_mass > r.value)
+                {
+                    records.most_massive_planet = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!(
+                            "{} ({:.1} M♃)",
+                            max_planet_mass_name,
+                            max_planet_mass / 317.8
+                        ),
+                        value: max_planet_mass,
+                    });
+                }
+                if records
+                    .most_bodies_system
+                    .as_ref()
+                    .map_or(true, |r| (body_count as f64) > r.value)
+                {
+                    records.most_bodies_system = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("{} bodies • {} moons", body_count, moon_count),
+                        value: body_count as f64,
+                    });
+                }
+                if comet_count > 0
+                    && records
+                        .most_comets_system
+                        .as_ref()
+                        .map_or(true, |r| (comet_count as f64) > r.value)
+                {
+                    records.most_comets_system = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("{} comets ({})", comet_count, sys.star.spectral_class),
+                        value: comet_count as f64,
+                    });
+                }
+                if records
+                    .richest_iron
+                    .as_ref()
+                    .map_or(true, |r| (iron as f64) > r.value)
+                {
+                    records.richest_iron = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("Fe {:.0}%", iron * 100.0),
+                        value: iron as f64,
+                    });
+                }
+                if records
+                    .richest_boranium
+                    .as_ref()
+                    .map_or(true, |r| (boranium as f64) > r.value)
+                {
+                    records.richest_boranium = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("Bo {:.0}%", boranium * 100.0),
+                        value: boranium as f64,
+                    });
+                }
+                if records
+                    .richest_germanium
+                    .as_ref()
+                    .map_or(true, |r| (germanium as f64) > r.value)
+                {
+                    records.richest_germanium = Some(AstrographyRecord {
+                        system_idx: i,
+                        system_label: sys_label.clone(),
+                        detail: format!("Ge {:.0}%", germanium * 100.0),
+                        value: germanium as f64,
+                    });
+                }
+
+                rows.push(AstrographyRow {
+                    system_idx: i,
+                    spectral_class: sys.star.spectral_class,
+                    star_kind: sys.star.star_kind,
+                    is_binary,
+                    companion_class,
+                    star_mass_solar: sys.star.mass_solar,
+                    body_count,
+                    planet_count,
+                    moon_count,
+                    ring_count,
+                    comet_count,
+                    has_asteroid_belt,
+                    has_kuiper_belt,
+                    tno_count,
+                    minor_asteroid_count,
+                    max_planet_radius_earth: max_planet_radius,
+                    max_planet_mass_earth: max_planet_mass,
+                    primary_hab,
+                    iron,
+                    boranium,
+                    germanium,
+                    x: self.pos_x[i],
+                    y: self.pos_y[i],
+                });
+            }
+
+            self.astrography_cache = Some((self.current_map_seed, scan_cap, rows, stats, records));
+        }
+
+        let (_, scanned_systems, all_rows, stats, records) = self
+            .astrography_cache
+            .as_ref()
+            .expect("astrography cache populated");
+
+        let mut filtered: Vec<AstrographyRow> = all_rows
+            .iter()
+            .filter(|r| match filter {
+                "blackhole" => r.star_kind == StarKind::BlackHole,
+                "pulsar" => r.star_kind == StarKind::Pulsar,
+                "whitedwarf" => r.star_kind == StarKind::WhiteDwarf,
+                "browndwarf" => r.star_kind == StarKind::BrownDwarf,
+                "binary" => r.is_binary,
+                "rings" => r.ring_count > 0,
+                "comets" => r.comet_count > 0,
+                "asteroidbelt" => r.has_asteroid_belt,
+                "kuiperbelt" => r.has_kuiper_belt,
+                "tno" => r.tno_count > 0,
+                "minor" => r.minor_asteroid_count > 0,
+                "habitable" => r.primary_hab >= 0.55,
+                _ => true,
+            })
+            .cloned()
+            .collect();
+
+        match sort_by {
+            "starMass" => filtered.sort_by(|a, b| {
+                b.star_mass_solar
+                    .partial_cmp(&a.star_mass_solar)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "mass" => filtered.sort_by(|a, b| {
+                b.max_planet_mass_earth
+                    .partial_cmp(&a.max_planet_mass_earth)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "radius" => filtered.sort_by(|a, b| {
+                b.max_planet_radius_earth
+                    .partial_cmp(&a.max_planet_radius_earth)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "bodies" => filtered.sort_by(|a, b| b.body_count.cmp(&a.body_count)),
+            "comets" => filtered.sort_by(|a, b| {
+                b.comet_count
+                    .cmp(&a.comet_count)
+                    .then_with(|| b.body_count.cmp(&a.body_count))
+            }),
+            "rings" => filtered.sort_by(|a, b| {
+                b.ring_count
+                    .cmp(&a.ring_count)
+                    .then_with(|| b.body_count.cmp(&a.body_count))
+            }),
+            "hab" => filtered.sort_by(|a, b| {
+                b.primary_hab
+                    .partial_cmp(&a.primary_hab)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "iron" => filtered.sort_by(|a, b| {
+                b.iron
+                    .partial_cmp(&a.iron)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "boranium" => filtered.sort_by(|a, b| {
+                b.boranium
+                    .partial_cmp(&a.boranium)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            "germanium" => filtered.sort_by(|a, b| {
+                b.germanium
+                    .partial_cmp(&a.germanium)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            _ => filtered.sort_by_key(|r| r.system_idx),
+        }
+
+        let matching_count = filtered.len();
+        filtered.truncate(limit.clamp(10, 500));
+
+        AstrographyCatalogView {
+            stats: stats.clone(),
+            records: records.clone(),
+            matching_count,
+            scanned_systems: *scanned_systems,
+            rows: filtered,
+        }
     }
 
     /// Returns the N x N diplomacy matrix indexed by 0-based `empireIdx`
