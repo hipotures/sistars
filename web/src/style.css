@@ -878,7 +878,7 @@ body.capturing-shot * {
   flex: 1 1 0;
   min-height: 0;
   height: auto;
-  cursor: zoom-in;
+  cursor: grab;
 }
 
 .sys-modal-card.has-expanded-preview {
@@ -908,7 +908,7 @@ body.capturing-shot * {
   flex: 1 1 0;
   min-height: 0;
   height: auto;
-  cursor: zoom-out;
+  cursor: grab;
 }
 
 .sys-preview-canvas {

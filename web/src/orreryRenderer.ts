@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { loadShipAsset } from './shipRenderer';
-import { renderPlanetEquirectCanvas } from './systemRenderer';
+import { renderPlanetEquirectCanvas, type ProceduralTarget } from './systemRenderer';
 import type {
   BodyType,
   FleetClass,
@@ -2573,4 +2573,948 @@ export class SystemOrreryRenderer {
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(this.focusPos);
   }
+}
+
+/**
+ * Unified Interactive 3D Three.js Object Preview for the System View Bodies tab & Expand view.
+ * Shares 100% of the shaders, meshes, lighting, and textures with SystemOrreryRenderer so every
+ * star, planet (with 2048x1024 surface, Saturn-grade rings & moons), comet, minor asteroid,
+ * irregular moon, and 3D instanced Asteroid/Kuiper Belt matches the 3D Orrery identically —
+ * with full drag-to-orbit and scroll-to-zoom controls.
+ */
+export class IsolatedObject3DRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(40, 1.4, 0.05, 200);
+  private readonly root = new THREE.Group();
+
+  private rafId: number | null = null;
+  private lastFrameMs = 0;
+  private simTime = 0;
+  private active = false;
+  private currentTarget: ProceduralTarget | null = null;
+
+  private animatedMats: THREE.ShaderMaterial[] = [];
+  private spinMesh: THREE.Object3D | null = null;
+  private beltGroup: THREE.Group | null = null;
+  private beltSpeed = 0.025;
+  private pulsarJets: THREE.Group | null = null;
+  private orbitingMoons: {
+    pivot: THREE.Group;
+    mesh: THREE.Mesh;
+    orbitR: number;
+    angle: number;
+    speed: number;
+    inclination: number;
+  }[] = [];
+
+  private disposableGeos: THREE.BufferGeometry[] = [];
+  private disposableMats: THREE.Material[] = [];
+  private disposableTextures: THREE.Texture[] = [];
+
+  // Smooth orbital camera
+  private yaw = 0.35;
+  private pitch = 0.24;
+  private dist = 4.2;
+  private targetYaw = 0.35;
+  private targetPitch = 0.24;
+  private targetDist = 4.2;
+  private minDist = 1.6;
+  private maxDist = 24;
+  private dragging = false;
+  private lastX = 0;
+  private lastY = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.scene.background = new THREE.Color(0x050811);
+    this.scene.add(this.root);
+    this.scene.add(new THREE.AmbientLight(0x3a4d75, 0.26));
+    this.scene.add(new THREE.HemisphereLight(0x88b4ff, 0x101828, 0.14));
+    this.addBackdropStars();
+    this.bindPointerEvents();
+  }
+
+  private ensureRenderer(): THREE.WebGLRenderer | null {
+    if (this.renderer) return this.renderer;
+    try {
+      const r = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: false,
+        preserveDrawingBuffer: true,
+        powerPreference: 'high-performance',
+      });
+      r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      r.toneMapping = THREE.ACESFilmicToneMapping;
+      r.toneMappingExposure = 1.12;
+      this.renderer = r;
+      return r;
+    } catch {
+      return null;
+    }
+  }
+
+  private trackGeo<T extends THREE.BufferGeometry>(g: T): T {
+    this.disposableGeos.push(g);
+    return g;
+  }
+
+  private trackMat<T extends THREE.Material>(m: T): T {
+    this.disposableMats.push(m);
+    return m;
+  }
+
+  private trackTex<T extends THREE.Texture>(t: T): T {
+    this.disposableTextures.push(t);
+    return t;
+  }
+
+  private addBackdropStars(): void {
+    const count = 420;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const rand = seededRand(90210);
+    for (let i = 0; i < count; i++) {
+      const u = rand() * 2 - 1;
+      const theta = rand() * Math.PI * 2;
+      const rad = 60 + rand() * 45;
+      const s = Math.sqrt(Math.max(0, 1 - u * u));
+      pos[i * 3] = rad * s * Math.cos(theta);
+      pos[i * 3 + 1] = rad * u;
+      pos[i * 3 + 2] = rad * s * Math.sin(theta);
+      const b = 0.45 + rand() * 0.55;
+      col[i * 3] = b * (0.85 + rand() * 0.15);
+      col[i * 3 + 1] = b * (0.88 + rand() * 0.12);
+      col[i * 3 + 2] = b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.32,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Points(geo, mat));
+  }
+
+  private bindPointerEvents(): void {
+    this.canvas.style.cursor = 'grab';
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      this.dragging = true;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.canvas.style.cursor = 'grabbing';
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      this.targetYaw -= dx * 0.0075;
+      this.targetPitch = Math.max(-1.35, Math.min(1.35, this.targetPitch + dy * 0.0065));
+    });
+    const endDrag = (e: PointerEvent) => {
+      if (!this.dragging) return;
+      this.dragging = false;
+      this.canvas.style.cursor = 'grab';
+      try {
+        this.canvas.releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    };
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.12 : 1 / 1.12;
+        this.targetDist = Math.max(this.minDist, Math.min(this.maxDist, this.targetDist * factor));
+      },
+      { passive: false },
+    );
+  }
+
+  private clearScene(): void {
+    while (this.root.children.length > 0) {
+      this.root.remove(this.root.children[0]);
+    }
+    for (const t of this.disposableTextures) t.dispose();
+    for (const g of this.disposableGeos) g.dispose();
+    for (const m of this.disposableMats) m.dispose();
+    this.disposableTextures = [];
+    this.disposableGeos = [];
+    this.disposableMats = [];
+    this.animatedMats = [];
+    this.spinMesh = null;
+    this.beltGroup = null;
+    this.pulsarJets = null;
+    this.orbitingMoons = [];
+  }
+
+  public setTarget(target: ProceduralTarget | null, animate = true): void {
+    this.currentTarget = target;
+    this.clearScene();
+
+    if (!target) {
+      this.stop();
+      return;
+    }
+    if (!this.ensureRenderer()) return;
+    this.buildTargetScene(target);
+
+    this.active = animate;
+    this.lastFrameMs = performance.now();
+    this.resizeIfNeeded();
+    this.updateScene(this.simTime, 0.016);
+    this.renderer?.render(this.scene, this.camera);
+
+    if (animate && this.rafId === null) {
+      this.rafId = requestAnimationFrame(this.tick);
+    } else if (!animate) {
+      this.stop();
+    }
+  }
+
+  public stop(): void {
+    this.active = false;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
+  public capturePngBlob(): Promise<Blob | null> {
+    if (!this.renderer || !this.currentTarget) return Promise.resolve(null);
+    this.resizeIfNeeded();
+    this.updateScene(this.simTime, 0.016);
+    this.renderer.render(this.scene, this.camera);
+    return new Promise((resolve) => {
+      this.canvas.toBlob((blob) => resolve(blob), 'image/png');
+    });
+  }
+
+  private buildStarObject(star: StarView, radius: number): THREE.Group {
+    const group = new THREE.Group();
+    if (star.starKind === 'BlackHole') {
+      const ehGeo = this.trackGeo(new THREE.SphereGeometry(radius * 0.65, 36, 36));
+      group.add(new THREE.Mesh(ehGeo, this.trackMat(new THREE.MeshBasicMaterial({ color: 0x000000 }))));
+
+      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.72, 0.32], true));
+      const photonSprite = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: photonTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.85,
+          }),
+        ),
+      );
+      photonSprite.scale.set(radius * 3.8, radius * 3.8, 1);
+      group.add(photonSprite);
+
+      const diskGeo = this.trackGeo(new THREE.RingGeometry(1.15, 3.8, 128, 1));
+      const diskMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: ACCRETION_VERT,
+          fragmentShader: ACCRETION_FRAG,
+          uniforms: { uTime: { value: 0 } },
+          transparent: true,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      this.animatedMats.push(diskMat);
+      const diskMesh = new THREE.Mesh(diskGeo, diskMat);
+      diskMesh.rotation.x = Math.PI * 0.5 - 0.22;
+      diskMesh.scale.setScalar(radius * 0.75);
+      group.add(diskMesh);
+    } else {
+      const geo = this.trackGeo(new THREE.SphereGeometry(radius, 48, 36));
+      const mat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: STAR_VERT,
+          fragmentShader: STAR_FRAG,
+          uniforms: {
+            uColor: { value: new THREE.Color(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]) },
+            uTime: { value: 0 },
+            uSeed: { value: (star.seed % 1000) * 0.01 },
+          },
+        }),
+      );
+      this.animatedMats.push(mat);
+      group.add(new THREE.Mesh(geo, mat));
+
+      const haloTex = this.trackTex(createRadialGlowTexture(star.colorRgb, true));
+      const haloSprite = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: haloTex,
+            blending: THREE.NormalBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: star.starKind === 'BrownDwarf' ? 0.28 : 0.52,
+          }),
+        ),
+      );
+      haloSprite.scale.set(radius * 3.6, radius * 3.6, 1);
+      group.add(haloSprite);
+
+      if (star.starKind === 'Pulsar') {
+        const jets = new THREE.Group();
+        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.45, radius * 6.5, 24, 1, true));
+        const jetMat = this.trackMat(
+          new THREE.MeshBasicMaterial({
+            color: 0x7dd3fc,
+            transparent: true,
+            opacity: 0.42,
+            blending: THREE.AdditiveBlending,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        const topJet = new THREE.Mesh(coneGeo, jetMat);
+        topJet.position.y = radius * 3.25;
+        topJet.rotation.x = Math.PI;
+        const botJet = new THREE.Mesh(coneGeo, jetMat);
+        botJet.position.y = -radius * 3.25;
+        jets.add(topJet, botJet);
+        jets.rotation.z = 0.42;
+        group.add(jets);
+        this.pulsarJets = jets;
+      }
+    }
+    return group;
+  }
+
+  private buildTargetScene(target: ProceduralTarget): void {
+    const keyStarPos = new THREE.Vector3(-16, 6.5, 13);
+
+    if (target.kind === 'star') {
+      const sObj = this.buildStarObject(target.star, 1.35);
+      this.root.add(sObj);
+      this.setCameraPreset(0.32, 0.24, target.star.starKind === 'BlackHole' ? 6.6 : 4.8, 2.2, 16);
+      return;
+    }
+
+    const starCol = new THREE.Color(
+      target.star.colorRgb[0],
+      target.star.colorRgb[1],
+      target.star.colorRgb[2],
+    );
+    const starColVec = new THREE.Vector3(
+      target.star.colorRgb[0],
+      target.star.colorRgb[1],
+      target.star.colorRgb[2],
+    );
+
+    if (target.kind === 'moon') {
+      const light = new THREE.PointLight(starCol, 4.4, 120, 0.15);
+      light.position.copy(keyStarPos);
+      this.root.add(light);
+
+      const m = target.moon;
+      let mesh: THREE.Mesh;
+      if (m.isIrregular) {
+        const mSeed = (m.seed % 1000) * 0.07;
+        const geo = this.trackGeo(
+          createSmoothDisplacedSphere(1.05, 48, 36, 1.32, 0.78, 0.94, (nx, ny, nz) => {
+            return (
+              0.88 +
+              0.16 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0) +
+              0.06 * Math.sin(nx * 7.8 - nz * 6.5)
+            );
+          }),
+        );
+        const mat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: m.icePct > 0.2 ? 0x9ab4cc : 0x857c72,
+            roughness: 0.88,
+            metalness: 0.12,
+          }),
+        );
+        mesh = new THREE.Mesh(geo, mat);
+      } else {
+        const texCanvas = renderPlanetEquirectCanvas(m, target.star, 1024, 512);
+        const geo = this.trackGeo(new THREE.SphereGeometry(1.15, 64, 48));
+        if (texCanvas) {
+          const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.wrapS = THREE.RepeatWrapping;
+          const mat = this.trackMat(
+            new THREE.ShaderMaterial({
+              vertexShader: PLANET_3D_VERT,
+              fragmentShader: PLANET_3D_FRAG,
+              uniforms: {
+                uMap: { value: tex },
+                uStarPos: { value: keyStarPos.clone() },
+                uStarColor: { value: starColVec.clone() },
+                uAtmoColor: {
+                  value: new THREE.Color(m.atmoColorRgb[0], m.atmoColorRgb[1], m.atmoColorRgb[2]),
+                },
+                uAtmoDensity: { value: m.atmoDensity },
+                uPopNorm: { value: 0 },
+                uWaterPct: { value: m.waterPct },
+              },
+            }),
+          );
+          mesh = new THREE.Mesh(geo, mat);
+        } else {
+          mesh = new THREE.Mesh(
+            geo,
+            this.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })),
+          );
+        }
+      }
+      this.root.add(mesh);
+      this.spinMesh = mesh;
+      this.setCameraPreset(0.35, 0.20, 3.8, 1.8, 12);
+      return;
+    }
+
+    const body = target.body;
+
+    // 1. Asteroid Belt & Kuiper Belt: exact same 3D instanced rocks + hero dwarf planetoids + subtle dust ring!
+    if (body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt') {
+      const isKuiper = body.bodyType === 'KuiperBelt';
+      const orbitRadius = isKuiper ? 6.2 : 5.4;
+      const halfWidth = isKuiper ? 1.85 : 1.18;
+      const maxY = isKuiper ? 0.50 : 0.28;
+      const count = isKuiper ? 1600 : 1250;
+      const rand = seededRand(body.seed);
+
+      // Central host star light + subtle star core in center of the belt
+      const centerLight = new THREE.PointLight(starCol, 4.6, 120, 0.18);
+      this.root.add(centerLight);
+      const starCore = this.buildStarObject(target.star, 0.58);
+      this.root.add(starCore);
+
+      const beltGroup = new THREE.Group();
+      const geo = this.trackGeo(new THREE.IcosahedronGeometry(1, 1));
+      const gPos = geo.attributes.position;
+      for (let vi = 0; vi < gPos.count; vi++) {
+        const vx = gPos.getX(vi);
+        const vy = gPos.getY(vi);
+        const vz = gPos.getZ(vi);
+        const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+        const nx = vx / len;
+        const ny = vy / len;
+        const nz = vz / len;
+        const lump =
+          0.86 +
+          0.22 * Math.sin(nx * 3.1 + ny * 2.4 + body.seed * 0.1) * Math.cos(nz * 2.9 - nx * 1.7) +
+          0.10 * Math.cos(ny * 5.3 + nz * 4.7);
+        gPos.setXYZ(vi, vx * lump * 1.15, vy * lump * 0.82, vz * lump * 0.96);
+      }
+      geo.computeVertexNormals();
+
+      const mat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          roughness: isKuiper ? 0.72 : 0.90,
+          metalness: isKuiper ? 0.08 : 0.16,
+        }),
+      );
+      const inst = new THREE.InstancedMesh(geo, mat, count);
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+
+      for (let i = 0; i < count; i++) {
+        const ang = rand() * Math.PI * 2;
+        let tNorm = (rand() + rand()) * 0.5;
+        if (Math.abs(tNorm - 0.38) < 0.032) {
+          tNorm += tNorm < 0.38 ? -0.045 : 0.045;
+        } else if (Math.abs(tNorm - 0.68) < 0.025) {
+          tNorm += tNorm < 0.68 ? -0.035 : 0.035;
+        }
+        const r = orbitRadius + (tNorm * 2.0 - 1.0) * halfWidth;
+        const y = (rand() + rand() - 1.0) * maxY;
+        dummy.position.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
+        dummy.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+        const s = (isKuiper ? 0.042 : 0.038) + Math.pow(rand(), 3.2) * (isKuiper ? 0.16 : 0.14);
+        dummy.scale.set(
+          s * (0.68 + rand() * 0.65),
+          s * (0.55 + rand() * 0.55),
+          s * (0.68 + rand() * 0.65),
+        );
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+
+        const shade = 0.55 + rand() * 0.55;
+        const kindRoll = rand();
+        if (isKuiper) {
+          if (kindRoll > 0.80) col.setRGB(0.76 * shade, 0.56 * shade, 0.48 * shade);
+          else col.setRGB(0.68 * shade, 0.82 * shade, 0.96 * shade);
+        } else {
+          if (kindRoll > 0.82) col.setRGB(0.80 * shade, 0.78 * shade, 0.74 * shade);
+          else if (kindRoll > 0.38) col.setRGB(0.74 * shade, 0.63 * shade, 0.51 * shade);
+          else col.setRGB(0.42 * shade, 0.40 * shade, 0.39 * shade);
+        }
+        inst.setColorAt(i, col);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      beltGroup.add(inst);
+
+      // 6 smooth hero dwarf planetoids inside the belt
+      const heroGeo = this.trackGeo(
+        createSmoothDisplacedSphere(1, 24, 18, 1.12, 0.88, 0.96, (nx, ny, nz) => {
+          return (
+            0.90 +
+            0.14 * Math.sin(nx * 2.8 + ny * 3.2 + body.seed) * Math.cos(nz * 3.1 - ny * 2.0) +
+            0.055 * Math.sin(nx * 6.2 - nz * 5.6)
+          );
+        }),
+      );
+      for (let hi = 0; hi < 6; hi++) {
+        const hAng = (hi / 6) * Math.PI * 2 + rand() * 0.5;
+        const hR = orbitRadius + (rand() - 0.5) * halfWidth * 1.1;
+        const hY = (rand() - 0.5) * maxY * 0.55;
+        const hScale = (isKuiper ? 0.22 : 0.18) + rand() * 0.12;
+        const hMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: isKuiper
+              ? hi % 3 === 0
+                ? 0xc4957e
+                : 0xbcd8ee
+              : hi % 2 === 0
+                ? 0x9b8977
+                : 0x76726e,
+            roughness: isKuiper ? 0.68 : 0.88,
+            metalness: isKuiper ? 0.06 : 0.14,
+          }),
+        );
+        const hMesh = new THREE.Mesh(heroGeo, hMat);
+        hMesh.position.set(Math.cos(hAng) * hR, hY, Math.sin(hAng) * hR);
+        hMesh.rotation.set(rand() * Math.PI, rand() * Math.PI, rand() * Math.PI);
+        hMesh.scale.setScalar(hScale);
+        beltGroup.add(hMesh);
+      }
+
+      // Delicate zodiacal dust veil with Kirkwood/Kuiper gaps
+      const dustGeo = this.trackGeo(
+        new THREE.RingGeometry(
+          Math.max(0.5, orbitRadius - halfWidth * 1.05),
+          orbitRadius + halfWidth * 1.05,
+          128,
+          1,
+        ),
+      );
+      const dustMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: RING_3D_VERT,
+          fragmentShader: BELT_DUST_FRAG,
+          uniforms: {
+            uInner: { value: Math.max(0.5, orbitRadius - halfWidth * 1.05) },
+            uOuter: { value: orbitRadius + halfWidth * 1.05 },
+            uColor: { value: new THREE.Color(isKuiper ? 0x6ba6d8 : 0xb39a7d) },
+            uSeed: { value: body.seed },
+            uOpacity: { value: isKuiper ? 0.10 : 0.085 },
+          },
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const dustRing = new THREE.Mesh(dustGeo, dustMat);
+      dustRing.rotation.x = Math.PI * 0.5;
+      beltGroup.add(dustRing);
+
+      beltGroup.rotation.z = body.inclinationRad ?? 0;
+      this.root.add(beltGroup);
+      this.beltGroup = beltGroup;
+      this.beltSpeed = isKuiper ? 0.018 : 0.032;
+      this.setCameraPreset(0.42, 0.48, isKuiper ? 15.8 : 13.4, 2.2, 34);
+      return;
+    }
+
+    // Standard directional key starlight for isolated single bodies
+    const light = new THREE.PointLight(starCol, 4.4, 120, 0.15);
+    light.position.copy(keyStarPos);
+    this.root.add(light);
+
+    // 2. Comet: exact same smooth bilobed 67P nucleus + procedural bump shader + coma + dual curved tails
+    if (body.bodyType === 'Comet') {
+      const cometSeed = body.seed;
+      const nucGeo = this.trackGeo(
+        createSmoothDisplacedSphere(0.52, 64, 48, 1.38, 0.88, 0.94, (nx, ny, nz) => {
+          const neckPinch = 1.0 - 0.24 * Math.exp(-Math.pow((nx - 0.14) / 0.34, 2.0));
+          const lobeBlend = 1.0 / (1.0 + Math.exp(-(nx - 0.14) * 5.5));
+          const lobeScale = 1.06 * (1.0 - lobeBlend) + 0.84 * lobeBlend;
+          const crag =
+            1.0 +
+            0.085 * Math.sin(nx * 3.8 + ny * 2.9 + cometSeed) * Math.cos(nz * 4.1 - ny * 2.4) +
+            0.042 * Math.sin(nx * 7.6 - nz * 6.8 + cometSeed * 0.3) +
+            0.018 * Math.cos(ny * 12.0 + nx * 11.0);
+          return neckPinch * lobeScale * crag;
+        }),
+      );
+      const nucMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: COMET_NUCLEUS_VERT,
+          fragmentShader: COMET_NUCLEUS_FRAG,
+          uniforms: {
+            uStarPos: { value: keyStarPos.clone() },
+            uStarColor: { value: starColVec.clone() },
+            uSeed: { value: cometSeed },
+          },
+        }),
+      );
+      const nucMesh = new THREE.Mesh(nucGeo, nucMat);
+      this.root.add(nucMesh);
+      this.spinMesh = nucMesh;
+
+      const innerComaTex = this.trackTex(createRadialGlowTexture([0.72, 0.94, 1.0], true));
+      const innerComa = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: innerComaTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.56,
+          }),
+        ),
+      );
+      innerComa.scale.set(2.1, 2.1, 1);
+      this.root.add(innerComa);
+
+      const outerComaTex = this.trackTex(createRadialGlowTexture([0.32, 0.76, 1.0], false));
+      const outerComa = new THREE.Sprite(
+        this.trackMat(
+          new THREE.SpriteMaterial({
+            map: outerComaTex,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false,
+            opacity: 0.26,
+          }),
+        ),
+      );
+      outerComa.scale.set(4.1, 4.1, 1);
+      this.root.add(outerComa);
+
+      // Dual tails pointing away from keyStarPos
+      const tailGroup = new THREE.Group();
+      const ionLen = 9.2;
+      const ionGeo = this.trackGeo(new THREE.CylinderGeometry(0.82, 0.22, ionLen, 32, 16, true));
+      ionGeo.rotateX(Math.PI * 0.5);
+      ionGeo.translate(0, 0, ionLen * 0.5 + 0.1);
+      const ionMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: COMET_TAIL_VERT,
+          fragmentShader: COMET_TAIL_FRAG,
+          uniforms: {
+            uColor: { value: new THREE.Color(0x38bdf8) },
+            uTime: { value: 0 },
+            uOpacity: { value: 0.65 },
+            uSpeed: { value: 4.5 },
+            uIsIon: { value: 1.0 },
+          },
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.animatedMats.push(ionMat);
+      tailGroup.add(new THREE.Mesh(ionGeo, ionMat));
+
+      const dustLen = 7.6;
+      const dustGeo = this.trackGeo(new THREE.CylinderGeometry(1.75, 0.28, dustLen, 32, 20, true));
+      dustGeo.rotateX(Math.PI * 0.5);
+      dustGeo.translate(0, 0, dustLen * 0.5 + 0.12);
+      const dPos = dustGeo.attributes.position;
+      for (let vi = 0; vi < dPos.count; vi++) {
+        const dz = dPos.getZ(vi);
+        const frac = Math.max(0, dz / dustLen);
+        dPos.setX(vi, dPos.getX(vi) + frac * frac * 2.2 + frac * 0.35);
+      }
+      dustGeo.computeVertexNormals();
+      const dustMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: COMET_TAIL_VERT,
+          fragmentShader: COMET_TAIL_FRAG,
+          uniforms: {
+            uColor: { value: new THREE.Color(0xf6d598) },
+            uTime: { value: 0 },
+            uOpacity: { value: 0.36 },
+            uSpeed: { value: 1.9 },
+            uIsIon: { value: 0.0 },
+          },
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      this.animatedMats.push(dustMat);
+      tailGroup.add(new THREE.Mesh(dustGeo, dustMat));
+
+      const awayDir = keyStarPos.clone().negate().normalize();
+      tailGroup.lookAt(awayDir);
+      this.root.add(tailGroup);
+
+      this.setCameraPreset(0.18, 0.18, 4.4, 1.5, 16);
+      return;
+    }
+
+    // 3. Individual Minor Asteroid / Centaur: smooth displaced craggy 3D space rock
+    if (body.bodyType === 'MinorAsteroid') {
+      const seedA = (body.seed % 1000) * 0.05;
+      const isIcy = body.icePct > 0.2;
+      const aGeo = this.trackGeo(
+        createSmoothDisplacedSphere(1.02, 56, 42, 1.26, 0.80, 0.96, (nx, ny, nz) => {
+          return (
+            0.88 +
+            0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
+            0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4) +
+            0.024 * Math.cos(ny * 13.0 + nx * 11.5)
+          );
+        }),
+      );
+      const posAttr = aGeo.attributes.position;
+      const colors = new Float32Array(posAttr.count * 3);
+      for (let vi = 0; vi < posAttr.count; vi++) {
+        const vx = posAttr.getX(vi);
+        const vy = posAttr.getY(vi);
+        const vz = posAttr.getZ(vi);
+        const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+        const nx = vx / len;
+        const ny = vy / len;
+        const shade = 0.70 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
+        if (isIcy) {
+          colors[vi * 3] = 0.58 * shade;
+          colors[vi * 3 + 1] = 0.72 * shade;
+          colors[vi * 3 + 2] = 0.86 * shade;
+        } else {
+          colors[vi * 3] = 0.56 * shade;
+          colors[vi * 3 + 1] = 0.50 * shade;
+          colors[vi * 3 + 2] = 0.44 * shade;
+        }
+      }
+      aGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const aMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: isIcy ? 0.72 : 0.88,
+          metalness: isIcy ? 0.06 : 0.16,
+        }),
+      );
+      const aMesh = new THREE.Mesh(aGeo, aMat);
+      this.root.add(aMesh);
+      this.spinMesh = aMesh;
+      this.setCameraPreset(0.32, 0.22, 3.8, 1.7, 12);
+      return;
+    }
+
+    // 4. Planets & Dwarfs / TNOs: crisp 2048x1024 procedural equirectangular texture + Saturn-grade rings + 3D moons
+    const pRad = 1.18;
+    const texCanvas = renderPlanetEquirectCanvas(body, target.star, 2048, 1024);
+    const pGeo = this.trackGeo(new THREE.SphereGeometry(pRad, 64, 48));
+    let pMesh: THREE.Mesh;
+    if (texCanvas) {
+      const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+      const pMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: PLANET_3D_VERT,
+          fragmentShader: PLANET_3D_FRAG,
+          uniforms: {
+            uMap: { value: tex },
+            uStarPos: { value: keyStarPos.clone() },
+            uStarColor: { value: starColVec.clone() },
+            uAtmoColor: {
+              value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
+            },
+            uAtmoDensity: { value: body.atmoDensity },
+            uPopNorm: { value: body.liveState?.popNorm ?? 0 },
+            uWaterPct: { value: body.waterPct },
+          },
+        }),
+      );
+      pMesh = new THREE.Mesh(pGeo, pMat);
+    } else {
+      pMesh = new THREE.Mesh(
+        pGeo,
+        this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: bodyFallbackColor(body.bodyType, body.atmoColorRgb),
+            roughness: 0.72,
+          }),
+        ),
+      );
+    }
+    this.root.add(pMesh);
+    this.spinMesh = pMesh;
+
+    if (body.hasRings) {
+      const inner = pRad * Math.max(1.28, body.ringInner);
+      const outer = pRad * Math.min(2.65, Math.max(body.ringOuter, 1.9));
+      const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 144, 1));
+      const ringMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: RING_3D_VERT,
+          fragmentShader: RING_3D_FRAG,
+          uniforms: {
+            uInner: { value: inner },
+            uOuter: { value: outer },
+            uColor: {
+              value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
+            },
+            uStarPos: { value: keyStarPos.clone() },
+            uPlanetPos: { value: new THREE.Vector3(0, 0, 0) },
+            uPlanetRad: { value: pRad },
+            uSeed: { value: body.seed },
+          },
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = Math.PI * 0.5 + 0.32;
+      ringMesh.rotation.y = 0.20;
+      this.root.add(ringMesh);
+    }
+
+    // Orbiting 3D moons around the isolated planet
+    (body.moons ?? []).slice(0, 6).forEach((m, mi) => {
+      const mPivot = new THREE.Group();
+      const mOrbitR = pRad * (body.hasRings ? 2.75 : 1.85) + mi * 0.62;
+      const mRad = m.isIrregular ? 0.08 : 0.16;
+      let mMesh: THREE.Mesh;
+      if (m.isIrregular) {
+        const mSeed = (m.seed % 1000) * 0.07;
+        const mGeo = this.trackGeo(
+          createSmoothDisplacedSphere(mRad, 18, 14, 1.32, 0.78, 0.94, (nx, ny, nz) => {
+            return 0.88 + 0.18 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0);
+          }),
+        );
+        mMesh = new THREE.Mesh(
+          mGeo,
+          this.trackMat(new THREE.MeshStandardMaterial({ color: 0x857c72, roughness: 0.9 })),
+        );
+      } else {
+        const mTexCanvas = renderPlanetEquirectCanvas(m, target.star, 256, 128);
+        const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 24, 18));
+        mMesh = new THREE.Mesh(
+          mGeo,
+          this.trackMat(
+            mTexCanvas
+              ? new THREE.MeshStandardMaterial({
+                  map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
+                  roughness: 0.85,
+                })
+              : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
+          ),
+        );
+      }
+      mPivot.add(mMesh);
+      this.root.add(mPivot);
+      this.orbitingMoons.push({
+        pivot: mPivot,
+        mesh: mMesh,
+        orbitR: mOrbitR,
+        angle: m.orbitAngleRad,
+        speed: 0.35 + mi * 0.12,
+        inclination: 0.14 + mi * 0.07,
+      });
+    });
+
+    const baseDist = body.hasRings ? 6.4 : (body.moons?.length ?? 0) > 0 ? 5.2 : 4.1;
+    this.setCameraPreset(0.32, 0.24, baseDist, 2.0, 18);
+  }
+
+  private setCameraPreset(yaw: number, pitch: number, dist: number, minD: number, maxD: number): void {
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.dist = dist;
+    this.targetYaw = yaw;
+    this.targetPitch = pitch;
+    this.targetDist = dist;
+    this.minDist = minD;
+    this.maxDist = maxD;
+  }
+
+  private resizeIfNeeded(): void {
+    if (!this.renderer) return;
+    const w = this.canvas.clientWidth || 320;
+    const h = this.canvas.clientHeight || 240;
+    const pr = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.canvas.width !== Math.round(w * pr) || this.canvas.height !== Math.round(h * pr)) {
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / Math.max(1, h);
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private updateScene(t: number, dt: number): void {
+    for (const m of this.animatedMats) {
+      m.uniforms.uTime.value = t;
+    }
+    if (this.spinMesh) {
+      this.spinMesh.rotation.y = t * 0.26;
+    }
+    if (this.beltGroup) {
+      this.beltGroup.rotation.y = -t * this.beltSpeed;
+    }
+    if (this.pulsarJets) {
+      this.pulsarJets.rotation.y = t * 3.8;
+    }
+    for (const m of this.orbitingMoons) {
+      const a = m.angle + t * m.speed;
+      m.pivot.position.set(
+        Math.cos(a) * m.orbitR,
+        Math.sin(a) * m.orbitR * Math.sin(m.inclination),
+        Math.sin(a) * m.orbitR * Math.cos(m.inclination),
+      );
+      m.mesh.rotation.y = t * 0.45;
+    }
+
+    const lerpK = 1 - Math.exp(-Math.max(0.016, dt) * 8.0);
+    this.yaw += (this.targetYaw - this.yaw) * lerpK;
+    this.pitch += (this.targetPitch - this.pitch) * lerpK;
+    this.dist += (this.targetDist - this.dist) * lerpK;
+
+    const cp = Math.cos(this.pitch);
+    const sp = Math.sin(this.pitch);
+    this.camera.position.set(
+      Math.sin(this.yaw) * cp * this.dist,
+      sp * this.dist,
+      Math.cos(this.yaw) * cp * this.dist,
+    );
+    this.camera.lookAt(0, 0, 0);
+  }
+
+  private readonly tick = (now: number): void => {
+    this.rafId = null;
+    if (!this.active || !this.currentTarget || !this.renderer) return;
+    const dt = Math.min(0.05, Math.max(0, (now - this.lastFrameMs) * 0.001));
+    this.lastFrameMs = now;
+    this.simTime += dt;
+
+    this.resizeIfNeeded();
+    this.updateScene(this.simTime, dt);
+    this.renderer.render(this.scene, this.camera);
+    this.rafId = requestAnimationFrame(this.tick);
+  };
 }

@@ -1,5 +1,5 @@
 import { drawPowerChart } from './renderer';
-import { SystemOrreryRenderer } from './orreryRenderer';
+import { IsolatedObject3DRenderer, SystemOrreryRenderer } from './orreryRenderer';
 import {
   galaxySizeRank,
   getScenarioById,
@@ -254,7 +254,7 @@ export class UiController {
 
   // Procedural 3D globe (Inspector) & Star System View modal state
   private readonly inspGlobeRenderer: ProceduralBodyRenderer;
-  private readonly sysPreviewRenderer: ProceduralBodyRenderer;
+  private readonly sysPreviewRenderer: IsolatedObject3DRenderer;
   private readonly sysOrreryRenderer: SystemOrreryRenderer;
   private activeModalSystem: StarSystemView | null = null;
   private activeModalOrbitFleets: FleetView[] = [];
@@ -289,7 +289,7 @@ export class UiController {
     this.inspGlobeRenderer = new ProceduralBodyRenderer(
       getEl<HTMLCanvasElement>('inspPlanetCanvas'),
     );
-    this.sysPreviewRenderer = new ProceduralBodyRenderer(
+    this.sysPreviewRenderer = new IsolatedObject3DRenderer(
       getEl<HTMLCanvasElement>('sysPreviewCanvas'),
     );
     this.sysOrreryRenderer = new SystemOrreryRenderer(
