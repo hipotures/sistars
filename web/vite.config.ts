@@ -23,10 +23,14 @@ function devScreenshotSaverPlugin(): Plugin {
           const files: Record<string, { mtimeMs: number; bytes: number }> = {};
           if (fs.existsSync(screenshotsOutDir)) {
             for (const entry of fs.readdirSync(screenshotsOutDir)) {
-              if (!entry.toLowerCase().endsWith('.png')) continue;
+              const lower = entry.toLowerCase();
+              if (!lower.endsWith('.png') && !lower.endsWith('.webp')) continue;
               const st = fs.statSync(path.join(screenshotsOutDir, entry));
-              if (st.isFile()) {
-                files[entry] = { mtimeMs: Math.round(st.mtimeMs), bytes: st.size };
+              if (!st.isFile()) continue;
+              const pngKey = lower.endsWith('.webp') ? `${entry.slice(0, -5)}.png` : entry;
+              const prev = files[pngKey];
+              if (!prev || st.mtimeMs > prev.mtimeMs) {
+                files[pngKey] = { mtimeMs: Math.round(st.mtimeMs), bytes: st.size };
               }
             }
           }

@@ -7,71 +7,71 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-01-spiral-10k-hubble.png"><img src="docs/screenshots/shot-01-spiral-10k-hubble.png" alt="Spiral 10k Hubble Showcase" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-01-spiral-10k-hubble.webp"><img src="docs/screenshots/shot-01-spiral-10k-hubble.webp" alt="Spiral 10k Hubble Showcase" width="100%"/></a><br/>
       <sub><b>Colossal Spiral Galaxy (10,000 Stars)</b> — WebGPU logarithmic arms, H-II nurseries, rusty dust lanes &amp; globular clusters</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-02-elliptical-nucleus.png"><img src="docs/screenshots/shot-02-elliptical-nucleus.png" alt="Elliptical Galaxy Nucleus" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-02-elliptical-nucleus.webp"><img src="docs/screenshots/shot-02-elliptical-nucleus.webp" alt="Elliptical Galaxy Nucleus" width="100%"/></a><br/>
       <sub><b>Elliptical Galaxy</b> — de Vaucouleurs luminous nucleus, tilted stellar halo &amp; orbiting globular clusters</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-03-irregular-starburst.png"><img src="docs/screenshots/shot-03-irregular-starburst.png" alt="Irregular Starburst Galaxy" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-03-irregular-starburst.webp"><img src="docs/screenshots/shot-03-irregular-starburst.webp" alt="Irregular Starburst Galaxy" width="100%"/></a><br/>
       <sub><b>Irregular Starburst Galaxy</b> — Asymmetric tidal lobes, young sapphire clusters &amp; crimson H-II clouds</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-06-spiral-lategame-huge.png"><img src="docs/screenshots/shot-06-spiral-lategame-huge.png" alt="Late-Game Galactic War" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-06-spiral-lategame-huge.webp"><img src="docs/screenshots/shot-06-spiral-lategame-huge.webp" alt="Late-Game Galactic War" width="100%"/></a><br/>
       <sub><b>Late-Game Galactic War</b> — Sprawling multi-empire territories, Stargate networks, fleets &amp; contested fronts</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-07-empire-lens.png"><img src="docs/screenshots/shot-07-empire-lens.png" alt="Empire Lens Isolation" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-07-empire-lens.webp"><img src="docs/screenshots/shot-07-empire-lens.webp" alt="Empire Lens Isolation" width="100%"/></a><br/>
       <sub><b>Interactive Empire Lens</b> — Click any empire pill to isolate its scanner fields, stars &amp; fleet logistics</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-08-tactical-closeup.png"><img src="docs/screenshots/shot-08-tactical-closeup.png" alt="Tactical Close-Up" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-08-tactical-closeup.webp"><img src="docs/screenshots/shot-08-tactical-closeup.webp" alt="Tactical Close-Up" width="100%"/></a><br/>
       <sub><b>Tactical Frontier Close-Up</b> — Zoom-LOD ownership rings, Stargate hubs, garrison pips &amp; system IDs</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-09-theme-tactical.png"><img src="docs/screenshots/shot-09-theme-tactical.png" alt="Tactical CIC Theme" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-09-theme-tactical.webp"><img src="docs/screenshots/shot-09-theme-tactical.webp" alt="Tactical CIC Theme" width="100%"/></a><br/>
       <sub><b>UI Theme: Tactical CIC</b> — High-contrast command center HUD with live empire pills &amp; System Inspector</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-10-theme-atlas.png"><img src="docs/screenshots/shot-10-theme-atlas.png" alt="Celestial Atlas Theme" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-10-theme-atlas.webp"><img src="docs/screenshots/shot-10-theme-atlas.webp" alt="Celestial Atlas Theme" width="100%"/></a><br/>
       <sub><b>UI Theme: Celestial Atlas</b> — Warm gold-and-ivory astronomical observatory layout</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-11-theme-glass.png"><img src="docs/screenshots/shot-11-theme-glass.png" alt="Astro Glass Theme" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-11-theme-glass.webp"><img src="docs/screenshots/shot-11-theme-glass.webp" alt="Astro Glass Theme" width="100%"/></a><br/>
       <sub><b>UI Theme: Astro Glass</b> — Translucent sapphire frosted-glass HUD over deep-space nebula</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-12-orrery-3d-overview.png"><img src="docs/screenshots/shot-12-orrery-3d-overview.png" alt="3D Star System Orrery" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-12-orrery-3d-overview.webp"><img src="docs/screenshots/shot-12-orrery-3d-overview.webp" alt="3D Star System Orrery" width="100%"/></a><br/>
       <sub><b>3D Star System Orrery</b> — Interactive Three.js binary system with procedural planets, moons &amp; 3D asteroid/Kuiper belts</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-13-orrery-3d-orbit.png"><img src="docs/screenshots/shot-13-orrery-3d-orbit.png" alt="3D Orrery Primary World Orbit" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-13-orrery-3d-orbit.webp"><img src="docs/screenshots/shot-13-orrery-3d-orbit.webp" alt="3D Orrery Primary World Orbit" width="100%"/></a><br/>
       <sub><b>Low-Orbit 3D View</b> — Colonized primary world with night-side city lights, Starbase, moons &amp; asteroid belt</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-14-planet-3d-globe.png"><img src="docs/screenshots/shot-14-planet-3d-globe.png" alt="Procedural 3D Planet Globe" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-14-planet-3d-globe.webp"><img src="docs/screenshots/shot-14-planet-3d-globe.webp" alt="Procedural 3D Planet Globe" width="100%"/></a><br/>
       <sub><b>Procedural 3D Planet</b> — WebGL2 raymarched globe with atmospheric scattering, dynamic clouds &amp; orbiting moon</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-04-spiral-small-early.png"><img src="docs/screenshots/shot-04-spiral-small-early.png" alt="Small Spiral Galaxy Early" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-04-spiral-small-early.webp"><img src="docs/screenshots/shot-04-spiral-small-early.webp" alt="Small Spiral Galaxy Early" width="100%"/></a><br/>
       <sub><b>Small Spiral Galaxy (Early)</b> — Fast-paced 120-star arena with initial homeworld scanner spheres</sub>
     </td>
     <td align="center" width="50%">
-      <a href="docs/screenshots/shot-05-spiral-midgame-war.png"><img src="docs/screenshots/shot-05-spiral-midgame-war.png" alt="Mid-Game Expansion" width="100%"/></a><br/>
+      <a href="docs/screenshots/shot-05-spiral-midgame-war.webp"><img src="docs/screenshots/shot-05-spiral-midgame-war.webp" alt="Mid-Game Expansion" width="100%"/></a><br/>
       <sub><b>Mid-Game Expansion</b> — Colonization waves, wormhole links &amp; early border skirmishes</sub>
     </td>
   </tr>
