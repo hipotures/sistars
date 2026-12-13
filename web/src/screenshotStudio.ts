@@ -489,7 +489,6 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
   const btnNone = document.getElementById('btnShotSelectNone') as HTMLButtonElement | null;
   const btnRun = document.getElementById('btnShotRun') as HTMLButtonElement | null;
   const btnCustom = document.getElementById('btnShotCustom') as HTMLButtonElement | null;
-  const btnOrrerySnap = document.getElementById('btnOrrerySnap') as HTMLButtonElement | null;
   const customNameInput = document.getElementById('shotCustomName') as HTMLInputElement | null;
   const hudEl = document.getElementById('shotStudioHud');
   const hudTextEl = document.getElementById('shotStudioHudText');
@@ -649,9 +648,34 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     void captureCustomCurrentView(true);
   });
 
-  btnOrrerySnap?.addEventListener('click', () => {
-    void captureCustomCurrentView(false);
-  });
+  // Inject a uniform minimal line-art camera icon right before every window/drawer/modal close (✕) button
+  const CAMERA_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path fill="none" d="M6.5 6.5V5a.5.5 0 0 1 .5-.5h2.5a.5.5 0 0 1 .5.5v1.5" /><rect fill="none" x="3" y="6.5" width="18" height="13" rx="2" /><circle fill="none" cx="12" cy="13" r="3.5" /></svg>`;
+  const closeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button.insp-close')).filter(
+    (btn) => btn.id !== 'btnBackInspector' && !btn.dataset.deleteRace,
+  );
+  for (const closeBtn of closeButtons) {
+    const parent = closeBtn.parentElement;
+    if (!parent || parent.querySelector('.win-snap-btn')) continue;
+    const snapBtn = document.createElement('button');
+    snapBtn.type = 'button';
+    snapBtn.className = 'win-snap-btn';
+    snapBtn.title = 'Save PNG snapshot (Shift+P)';
+    snapBtn.setAttribute('aria-label', 'Save PNG snapshot');
+    snapBtn.innerHTML = CAMERA_SVG;
+    snapBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void captureCustomCurrentView(false);
+    });
+    if (parent.classList.contains('drawer-head')) {
+      const grp = document.createElement('div');
+      grp.className = 'win-head-actions';
+      parent.insertBefore(grp, closeBtn);
+      grp.appendChild(snapBtn);
+      grp.appendChild(closeBtn);
+    } else {
+      parent.insertBefore(snapBtn, closeBtn);
+    }
+  }
 
   window.addEventListener('keydown', (e) => {
     if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;

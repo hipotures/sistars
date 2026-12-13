@@ -552,6 +552,39 @@ header.hud-top {
   color: #fff;
 }
 
+.win-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.win-snap-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+  transition: color 0.14s ease, transform 0.12s ease;
+}
+
+.win-snap-btn:hover {
+  color: #fff;
+}
+
+.win-snap-btn:active {
+  transform: scale(0.92);
+}
+
+.win-snap-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
 /* Procedural Planet Globe inside Inspector */
 .insp-globe-wrap {
   position: relative;
