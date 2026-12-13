@@ -124,7 +124,7 @@ class TabCaptureSession {
     if (!navigator.mediaDevices?.getDisplayMedia) return false;
     try {
       const constraints: DisplayMediaStreamOptions & { preferCurrentTab?: boolean } = {
-        video: { frameRate: 15 },
+        video: { frameRate: 15, cursor: 'never' } as MediaTrackConstraints & { cursor?: string },
         audio: false,
         preferCurrentTab: true,
       };
@@ -157,56 +157,60 @@ class TabCaptureSession {
 
   public async grabPng(cropSelector?: string): Promise<Blob | null> {
     if (!this.video || this.video.videoWidth === 0 || this.video.videoHeight === 0) return null;
-    await nextFrame();
-    await nextFrame();
-    const vidW = this.video.videoWidth;
-    const vidH = this.video.videoHeight;
+    document.body.classList.add('capturing-shot');
+    try {
+      await nextFrame();
+      await nextFrame();
+      const vidW = this.video.videoWidth;
+      const vidH = this.video.videoHeight;
 
-    let sx = 0;
-    let sy = 0;
-    let sw = vidW;
-    let sh = vidH;
-
-    let cropped = false;
-    if (cropSelector) {
-      const el = document.querySelector<HTMLElement>(cropSelector);
-      if (el) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 40 && rect.height > 40 && window.innerWidth > 0 && window.innerHeight > 0) {
-          const rx = vidW / window.innerWidth;
-          const ry = vidH / window.innerHeight;
-          // Crop pixel-exact to panel bounds so zero underlying HUD/menu bleeds into the edges
-          sx = Math.max(0, Math.round(rect.left * rx));
-          sy = Math.max(0, Math.round(rect.top * ry));
-          const ex = Math.min(vidW, Math.round(rect.right * rx));
-          const ey = Math.min(vidH, Math.round(rect.bottom * ry));
-          if (ex - sx > 60 && ey - sy > 60) {
-            sw = ex - sx;
-            sh = ey - sy;
-            cropped = true;
+      let sx = 0;
+      let sy = 0;
+      let sw = vidW;
+      let sh = vidH;
+      let cropped = false;
+      if (cropSelector) {
+        const el = document.querySelector<HTMLElement>(cropSelector);
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 40 && rect.height > 40 && window.innerWidth > 0 && window.innerHeight > 0) {
+            const rx = vidW / window.innerWidth;
+            const ry = vidH / window.innerHeight;
+            // Crop pixel-exact to panel bounds so zero underlying HUD/menu bleeds into the edges
+            sx = Math.max(0, Math.round(rect.left * rx));
+            sy = Math.max(0, Math.round(rect.top * ry));
+            const ex = Math.min(vidW, Math.round(rect.right * rx));
+            const ey = Math.min(vidH, Math.round(rect.bottom * ry));
+            if (ex - sx > 60 && ey - sy > 60) {
+              sw = ex - sx;
+              sh = ey - sy;
+              cropped = true;
+            }
           }
         }
       }
-    }
 
-    const border = cropped ? 12 : 0;
-    const maxInner = 1920 - border * 2;
-    const scale = sw > maxInner ? maxInner / sw : 1;
-    const w = Math.max(1, Math.round(sw * scale));
-    const h = Math.max(1, Math.round(sh * scale));
-    const off = document.createElement('canvas');
-    off.width = w + border * 2;
-    off.height = h + border * 2;
-    const ctx = off.getContext('2d');
-    if (!ctx) return null;
-    if (border > 0) {
-      ctx.fillStyle = '#060910';
-      ctx.fillRect(0, 0, off.width, off.height);
+      const border = cropped ? 12 : 0;
+      const maxInner = 1920 - border * 2;
+      const scale = sw > maxInner ? maxInner / sw : 1;
+      const w = Math.max(1, Math.round(sw * scale));
+      const h = Math.max(1, Math.round(sh * scale));
+      const off = document.createElement('canvas');
+      off.width = w + border * 2;
+      off.height = h + border * 2;
+      const ctx = off.getContext('2d');
+      if (!ctx) return null;
+      if (border > 0) {
+        ctx.fillStyle = '#060910';
+        ctx.fillRect(0, 0, off.width, off.height);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(this.video, sx, sy, sw, sh, border, border, w, h);
+      return await new Promise((resolve) => off.toBlob((blob) => resolve(blob), 'image/png'));
+    } finally {
+      document.body.classList.remove('capturing-shot');
     }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.video, sx, sy, sw, sh, border, border, w, h);
-    return new Promise((resolve) => off.toBlob((blob) => resolve(blob), 'image/png'));
   }
 
   public stop(): void {

@@ -585,6 +585,11 @@ header.hud-top {
   display: block;
 }
 
+body.capturing-shot,
+body.capturing-shot * {
+  cursor: none !important;
+}
+
 /* Procedural Planet Globe inside Inspector */
 .insp-globe-wrap {
   position: relative;
