@@ -397,11 +397,18 @@ const COMET_NUCLEUS_VERT = /* glsl */ `
   varying vec3 vLocalPos;
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
   void main() {
     vLocalPos = position;
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
-    vNormalW = normalize(mat3(modelMatrix) * normal);
+    mat3 m3 = mat3(modelMatrix);
+    vRotX = normalize(m3[0]);
+    vRotY = normalize(m3[1]);
+    vRotZ = normalize(m3[2]);
+    vNormalW = normalize(m3 * normal);
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -413,6 +420,9 @@ const COMET_NUCLEUS_FRAG = /* glsl */ `
   varying vec3 vLocalPos;
   varying vec3 vNormalW;
   varying vec3 vWorldPos;
+  varying vec3 vRotX;
+  varying vec3 vRotY;
+  varying vec3 vRotZ;
 
   float hash31(vec3 p) {
     p = fract(p * 0.1031);
@@ -457,26 +467,31 @@ const COMET_NUCLEUS_FRAG = /* glsl */ `
     vec3 p = vLocalPos * 16.0 + seedOff;
     float h0 = rockFbm(p);
     float e = 0.14;
-    vec3 grad = vec3(
+    vec3 gradLocal = vec3(
       rockFbm(p + vec3(e, 0.0, 0.0)) - h0,
       rockFbm(p + vec3(0.0, e, 0.0)) - h0,
       rockFbm(p + vec3(0.0, 0.0, e)) - h0
     ) / e;
+    // Transform local bump gradient into world space so micro-shadows align accurately with the host star
+    vec3 gradW = vRotX * gradLocal.x + vRotY * gradLocal.y + vRotZ * gradLocal.z;
 
-    vec3 n = normalize(vNormalW - grad * 0.42);
+    vec3 nGeom = normalize(vNormalW);
+    vec3 n = normalize(nGeom - gradW * 0.36);
     vec3 lightDir = normalize(uStarPos - vWorldPos);
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float ndl = smoothstep(-0.18, 0.88, dot(n, lightDir));
+    float ndl = smoothstep(-0.12, 0.85, dot(n, lightDir));
+    float macroSun = smoothstep(-0.20, 0.65, dot(nGeom, lightDir));
 
-    float frost = smoothstep(0.56, 0.78, rockFbm(vLocalPos * 9.5 - seedOff * 0.6));
-    vec3 crust = mix(vec3(0.08, 0.09, 0.12), vec3(0.28, 0.30, 0.35), h0);
-    vec3 albedo = mix(crust, vec3(0.66, 0.82, 0.94), frost * 0.52);
+    float frost = smoothstep(0.54, 0.76, rockFbm(vLocalPos * 9.5 - seedOff * 0.6));
+    vec3 crust = mix(vec3(0.11, 0.12, 0.15), vec3(0.36, 0.38, 0.42), h0);
+    vec3 albedo = mix(crust, vec3(0.74, 0.88, 0.98), frost * 0.58);
 
-    vec3 col = albedo * uStarColor * (0.09 + 1.05 * ndl);
+    // Crisp day/night terminator driven directly by the host star
+    vec3 col = albedo * uStarColor * (0.045 + 1.38 * ndl);
 
-    // Soft cyan-white coma rim scattering around smooth silhouette
-    float fresnel = pow(1.0 - max(0.0, dot(n, viewDir)), 2.6);
-    col += vec3(0.45, 0.85, 1.0) * fresnel * (0.30 + 0.55 * ndl);
+    // Coma Fresnel rim glow strictly on the sunlit hemisphere (no fake bright rim on the dark back side)
+    float fresnel = pow(1.0 - max(0.0, dot(n, viewDir)), 2.8);
+    col += vec3(0.48, 0.86, 1.0) * fresnel * (0.03 + 0.68 * macroSun);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -759,9 +774,9 @@ export class SystemOrreryRenderer {
     this.scene.background = new THREE.Color(0x040710);
     this.scene.add(this.systemRoot);
 
-    // Subtle ambient + hemisphere fill so shadowed planet rims remain legible
-    this.scene.add(new THREE.AmbientLight(0x3a4d75, 0.55));
-    this.scene.add(new THREE.HemisphereLight(0x88b4ff, 0x101828, 0.35));
+    // Subtle ambient + hemisphere fill so shadowed planet/asteroid rims stay legible without washing out starlight
+    this.scene.add(new THREE.AmbientLight(0x3a4d75, 0.24));
+    this.scene.add(new THREE.HemisphereLight(0x88b4ff, 0x101828, 0.14));
     this.addBackdropStarfield();
     this.bindPointerEvents();
   }
@@ -1745,7 +1760,7 @@ export class SystemOrreryRenderer {
     this.starGroup.add(this.star1Pivot);
 
     const star1Col = new THREE.Color(sys.star.colorRgb[0], sys.star.colorRgb[1], sys.star.colorRgb[2]);
-    this.starLight1 = new THREE.PointLight(star1Col, 3.2, 160, 0.55);
+    this.starLight1 = new THREE.PointLight(star1Col, 4.2, 240, 0.22);
     this.star1Pivot.add(this.starLight1);
 
     if (sys.companionStar) {
@@ -1761,7 +1776,7 @@ export class SystemOrreryRenderer {
         sys.companionStar.colorRgb[1],
         sys.companionStar.colorRgb[2],
       );
-      this.starLight2 = new THREE.PointLight(star2Col, 1.8, 120, 0.65);
+      this.starLight2 = new THREE.PointLight(star2Col, 2.2, 180, 0.28);
       this.star2Pivot.add(this.starLight2);
     }
 
