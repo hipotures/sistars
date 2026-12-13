@@ -634,6 +634,110 @@ fn classify_and_style_body(
     )
 }
 
+/// Compute realistic astrophysical mass in Earth masses (M⊕) from body type and radius.
+/// Uses mean bulk densities relative to Earth (5.51 g/cm³): rocky ~0.85..1.18, icy ~0.35..0.52,
+/// porous comet ~0.11, gas giant ~0.24 (scaled for compression), belts as realistic aggregate mass.
+fn compute_body_mass_earth(body_type: BodyType, radius_earth: f32, rng: &mut SysRng) -> f64 {
+    let r = (radius_earth.max(0.0001)) as f64;
+    let r3 = r * r * r;
+    match body_type {
+        BodyType::GasGiant => {
+            // Jupiter: R=11.2 R⊕ -> 317.8 M⊕; Saturn: R=9.45 R⊕ -> 95.2 M⊕
+            let density_rel = rng.range(0.14, 0.34) as f64;
+            (r3 * density_rel).clamp(35.0, 2600.0)
+        }
+        BodyType::IceGiant => {
+            // Uranus/Neptune: R~3.9..4.0 R⊕ -> 14.5..17.1 M⊕
+            let density_rel = rng.range(0.22, 0.34) as f64;
+            (r3 * density_rel).clamp(7.0, 48.0)
+        }
+        BodyType::Terrestrial | BodyType::Oceanic => r3 * (rng.range(0.90, 1.12) as f64),
+        BodyType::Desert | BodyType::Volcanic | BodyType::Rock => {
+            r3 * (rng.range(0.82, 1.24) as f64)
+        }
+        BodyType::Ice => r3 * (rng.range(0.36, 0.56) as f64),
+        BodyType::Dwarf => r3 * (rng.range(0.34, 0.54) as f64),
+        BodyType::MinorAsteroid => r3 * (rng.range(0.38, 0.88) as f64),
+        BodyType::Comet => r3 * (rng.range(0.09, 0.14) as f64),
+        BodyType::AsteroidBelt => rng.range(0.00025, 0.0019) as f64,
+        BodyType::KuiperBelt => rng.range(0.014, 0.085) as f64,
+    }
+}
+
+/// Map a body's astrophysical mass & category to the 4-level Mass-Scale detail tier:
+/// 1 = Major Planets & Aggregate Belts (≥ 0.05 M⊕ or Belt)
+/// 2 = Dwarf Planets / TNOs & Large Moons (≥ 0.0004 M⊕)
+/// 3 = Large Individual Minor Asteroids (≥ 1e-8 M⊕ ≈ 60 Tt) & Comets
+/// 4 = Small Individual Asteroids & Captured Irregular Moons (All)
+fn compute_detail_tier(body_type: BodyType, mass_earth: f64) -> u8 {
+    match body_type {
+        BodyType::AsteroidBelt | BodyType::KuiperBelt | BodyType::GasGiant | BodyType::IceGiant => 1,
+        BodyType::Terrestrial
+        | BodyType::Oceanic
+        | BodyType::Desert
+        | BodyType::Volcanic
+        | BodyType::Ice
+        | BodyType::Rock => {
+            if mass_earth >= 0.05 {
+                1
+            } else {
+                2
+            }
+        }
+        BodyType::Dwarf => 2,
+        BodyType::Comet => 3,
+        BodyType::MinorAsteroid => {
+            if mass_earth >= 1.0e-8 {
+                3
+            } else {
+                4
+            }
+        }
+    }
+}
+
+/// Deterministic astrophysical mineral profile `[Ironium, Boranium, Germanium]` (0..=100)
+/// for future body-level exploration and mining.
+fn compute_mineral_richness(
+    body_type: BodyType,
+    star_kind: StarKind,
+    rng: &mut SysRng,
+) -> [f32; 3] {
+    let rem_boost = match star_kind {
+        StarKind::Pulsar | StarKind::BlackHole => 24.0,
+        StarKind::WhiteDwarf => 10.0,
+        _ => 0.0,
+    };
+    let (fe, bo, ge) = match body_type {
+        BodyType::Volcanic | BodyType::Rock => (
+            rng.range(42.0, 88.0) + rem_boost,
+            rng.range(36.0, 82.0) + rem_boost * 0.8,
+            rng.range(18.0, 56.0),
+        ),
+        BodyType::MinorAsteroid | BodyType::AsteroidBelt => (
+            rng.range(48.0, 96.0) + rem_boost,
+            rng.range(30.0, 78.0) + rem_boost * 0.7,
+            rng.range(15.0, 62.0),
+        ),
+        BodyType::KuiperBelt | BodyType::Comet | BodyType::Ice | BodyType::Dwarf => (
+            rng.range(14.0, 48.0),
+            rng.range(24.0, 64.0),
+            rng.range(52.0, 96.0),
+        ),
+        BodyType::GasGiant | BodyType::IceGiant => (
+            rng.range(8.0, 26.0),
+            rng.range(18.0, 48.0),
+            rng.range(45.0, 90.0),
+        ),
+        _ => (
+            rng.range(28.0, 78.0),
+            rng.range(28.0, 76.0),
+            rng.range(28.0, 78.0),
+        ),
+    };
+    [fe.clamp(5.0, 100.0), bo.clamp(5.0, 100.0), ge.clamp(5.0, 100.0)]
+}
+
 fn generate_moons(
     star_kind: StarKind,
     parent_name: &str,
@@ -736,12 +840,16 @@ fn generate_moons(
                 )
             };
 
+        let moon_mass = compute_body_mass_earth(body_type, radius_earth, rng);
         moons.push(MoonView {
             name,
             orbit_radius_planet: cur_r,
             orbit_angle_rad,
             orbit_speed,
             radius_earth,
+            mass_earth: moon_mass,
+            is_irregular: false,
+            detail_tier: 2,
             body_type,
             temp_k,
             water_pct,
@@ -751,6 +859,51 @@ fn generate_moons(
             cloud_pct,
             seed,
         });
+    }
+
+    // Occasional captured irregular small moons (Phobos/Deimos style) on rocky/terrestrial/desert planets -> Tier 4
+    let can_capture_small = matches!(
+        parent_type,
+        BodyType::Terrestrial
+            | BodyType::Oceanic
+            | BodyType::Desert
+            | BodyType::Rock
+            | BodyType::Ice
+            | BodyType::GasGiant
+            | BodyType::IceGiant
+    );
+    if can_capture_small && moons.len() < 6 && rng.next_f32() < 0.36 {
+        let cap_n = if rng.next_f32() < 0.45 { 2 } else { 1 };
+        for _ in 0..cap_n {
+            if moons.len() >= 6 {
+                break;
+            }
+            let idx_m = moons.len();
+            cur_r += rng.range(0.55, 1.05);
+            let letter = MOON_LETTERS.get(idx_m).copied().unwrap_or("x");
+            let name = format!("{parent_name}-{letter}");
+            let seed = rng.next_u32();
+            let radius_earth = rng.range(0.0018, 0.0095); // ~11 km .. 60 km radius (Phobos/Deimos scale)
+            let moon_mass = compute_body_mass_earth(BodyType::MinorAsteroid, radius_earth, rng);
+            moons.push(MoonView {
+                name,
+                orbit_radius_planet: cur_r,
+                orbit_angle_rad: rng.range(0.0, TAU),
+                orbit_speed: (0.72 / cur_r.powf(1.25)).clamp(0.10, 0.48),
+                radius_earth,
+                mass_earth: moon_mass,
+                is_irregular: true,
+                detail_tier: 4,
+                body_type: BodyType::MinorAsteroid,
+                temp_k: parent_temp_k.clamp(60.0, 520.0),
+                water_pct: 0.0,
+                ice_pct: if parent_temp_k < 180.0 { 0.45 } else { 0.0 },
+                atmo_density: 0.0,
+                atmo_color_rgb: [0.68, 0.66, 0.64],
+                cloud_pct: 0.0,
+                seed,
+            });
+        }
     }
     moons
 }
@@ -800,7 +953,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         inner_orbits.push(cur_in);
     }
     inner_orbits.reverse();
-    let mut primary_index = inner_orbits.len();
+    let primary_index = inner_orbits.len();
     orbits.extend_from_slice(&inner_orbits);
     orbits.push(primary_orbit_au);
 
@@ -879,12 +1032,23 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 &mut rng,
             );
             let actual_moons_count = moons.len() as u8;
+            let primary_mass = (grav_g as f64) * (radius_earth as f64) * (radius_earth as f64);
+            let primary_richness = [
+                (input.iron_crust / 12.0).clamp(5.0, 100.0),
+                (input.bora_crust / 12.0).clamp(5.0, 100.0),
+                (input.germ_crust / 12.0).clamp(5.0, 100.0),
+            ];
 
             bodies.push(SystemBodyView {
                 name,
                 orbit_au,
                 orbit_angle_rad: angle,
+                inclination_rad: rng.range(-0.04, 0.04),
+                eccentricity: rng.range(0.01, 0.04),
                 radius_earth,
+                mass_earth: primary_mass,
+                detail_tier: 1,
+                mineral_richness: primary_richness,
                 body_type,
                 temp_k: primary_temp_k,
                 water_pct,
@@ -946,11 +1110,19 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     &mut rng,
                 );
                 let actual_moons_count = moons.len() as u8;
+                let dwarf_mass = compute_body_mass_earth(BodyType::Dwarf, radius_earth, &mut rng);
+                let dwarf_richness =
+                    compute_mineral_richness(BodyType::Dwarf, star.star_kind, &mut rng);
                 bodies.push(SystemBodyView {
                     name,
                     orbit_au,
                     orbit_angle_rad: angle,
+                    inclination_rad: rng.range(-0.18, 0.18),
+                    eccentricity: rng.range(0.04, 0.16),
                     radius_earth,
+                    mass_earth: dwarf_mass,
+                    detail_tier: 2,
+                    mineral_richness: dwarf_richness,
                     body_type: BodyType::Dwarf,
                     temp_k: eq_temp,
                     water_pct: 0.0,
@@ -1025,12 +1197,20 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 &mut rng,
             );
             let actual_moons_count = moons.len() as u8;
+            let body_mass = compute_body_mass_earth(body_type, radius_earth, &mut rng);
+            let body_tier = compute_detail_tier(body_type, body_mass);
+            let body_richness = compute_mineral_richness(body_type, star.star_kind, &mut rng);
 
             bodies.push(SystemBodyView {
                 name,
                 orbit_au,
                 orbit_angle_rad: angle,
+                inclination_rad: rng.range(-0.05, 0.05),
+                eccentricity: rng.range(0.012, 0.045),
                 radius_earth,
+                mass_earth: body_mass,
+                detail_tier: body_tier,
+                mineral_richness: body_richness,
                 body_type,
                 temp_k: eq_temp,
                 water_pct,
@@ -1089,13 +1269,21 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             } else {
                 "Main Belt"
             };
+            let belt_mass = compute_body_mass_earth(BodyType::AsteroidBelt, 0.0, &mut rng);
+            let belt_richness =
+                compute_mineral_richness(BodyType::AsteroidBelt, star.star_kind, &mut rng);
             bodies.insert(
                 pos,
                 SystemBodyView {
                     name: belt_name.to_string(),
                     orbit_au: belt_au,
                     orbit_angle_rad: rng.range(0.0, TAU),
+                    inclination_rad: rng.range(-0.09, 0.09),
+                    eccentricity: 0.0,
                     radius_earth: 0.0,
+                    mass_earth: belt_mass,
+                    detail_tier: 1,
+                    mineral_richness: belt_richness,
                     body_type: BodyType::AsteroidBelt,
                     temp_k: eq_temp,
                     water_pct: 0.0,
@@ -1113,9 +1301,6 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     live_state: None,
                 },
             );
-            if pos <= primary_index {
-                primary_index += 1;
-            }
         }
     }
 
@@ -1123,11 +1308,19 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
     if !is_cataclysmic && bodies.len() >= 5 && rng.next_f32() < 0.72 {
         let outer_au = bodies.last().map(|b| b.orbit_au).unwrap_or(5.0) * rng.range(1.38, 1.65);
         let eq_temp = (278.0 * lum_quarter / outer_au.sqrt()).clamp(28.0, 95.0);
+        let kb_mass = compute_body_mass_earth(BodyType::KuiperBelt, 0.0, &mut rng);
+        let kb_richness =
+            compute_mineral_richness(BodyType::KuiperBelt, star.star_kind, &mut rng);
         bodies.push(SystemBodyView {
             name: "Kuiper Belt".to_string(),
             orbit_au: outer_au,
             orbit_angle_rad: rng.range(0.0, TAU),
+            inclination_rad: rng.range(-0.12, 0.12),
+            eccentricity: 0.0,
             radius_earth: 0.0,
+            mass_earth: kb_mass,
+            detail_tier: 1,
+            mineral_richness: kb_richness,
             body_type: BodyType::KuiperBelt,
             temp_k: eq_temp,
             water_pct: 0.0,
@@ -1183,11 +1376,21 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             let idx_num = ((system_seed.wrapping_add((ci as u32) * 7)) % 26) + 1;
             let prefix = if ci == 0 { "C" } else { "P" };
             let code = format!("{prefix}/{yr}-{}{idx_num}", COMET_LETTERS[ci]);
+            let comet_rad = rng.range(0.0005, 0.0024); // ~3..15 km radius
+            let comet_mass = compute_body_mass_earth(BodyType::Comet, comet_rad, &mut rng);
+            let comet_richness =
+                compute_mineral_richness(BodyType::Comet, star.star_kind, &mut rng);
             bodies.push(SystemBodyView {
                 name: format!("Comet {code}"),
                 orbit_au: comet_au,
                 orbit_angle_rad: rng.range(0.0, TAU),
-                radius_earth: rng.range(0.01, 0.03),
+                inclination_rad: (if rng.next_f32() < 0.5 { -1.0 } else { 1.0 })
+                    * rng.range(0.18, 0.58),
+                eccentricity: rng.range(0.44, 0.70),
+                radius_earth: comet_rad,
+                mass_earth: comet_mass,
+                detail_tier: 3,
+                mineral_richness: comet_richness,
                 body_type: BodyType::Comet,
                 temp_k: eq_temp,
                 water_pct: 0.0,
@@ -1206,6 +1409,127 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             });
         }
     }
+
+    // 4d. Individual Minor Asteroids outside main belts (3..=5 per system: Inner/Trojan/Centaur; Tier 3 & Tier 4)
+    let max_body_au = bodies.last().map(|b| b.orbit_au).unwrap_or(6.0);
+    let minor_count = (3 + (rng.next_u32() % 3)) as usize;
+    const MINOR_LETTERS: [char; 5] = ['A', 'B', 'C', 'D', 'E'];
+    for mi in 0..minor_count {
+        let minor_au = rng.range((0.35 * lum_quarter).max(0.18), (max_body_au * 0.96).max(1.8));
+        let eq_temp = (278.0 * lum_quarter / minor_au.sqrt()).clamp(32.0, 950.0);
+        // Mix of larger Vesta/Pallas-scale asteroids (Tier 3) and smaller rocks (Tier 4)
+        let is_large = mi < 2;
+        let radius_earth = if is_large {
+            rng.range(0.016, 0.052) // ~100..330 km radius
+        } else {
+            rng.range(0.0012, 0.0095) // ~8..60 km radius
+        };
+        let mass_earth = compute_body_mass_earth(BodyType::MinorAsteroid, radius_earth, &mut rng);
+        let tier = compute_detail_tier(BodyType::MinorAsteroid, mass_earth);
+        let richness = compute_mineral_richness(BodyType::MinorAsteroid, star.star_kind, &mut rng);
+        let is_icy = !is_cataclysmic && eq_temp < 165.0;
+        let code = 100 + ((system_seed.wrapping_add((mi as u32) * 137)) % 890);
+        let label = if is_icy {
+            format!("Centaur {code}-{}", MINOR_LETTERS[mi])
+        } else {
+            format!("Asteroid {code}-{}", MINOR_LETTERS[mi])
+        };
+        bodies.push(SystemBodyView {
+            name: label,
+            orbit_au: minor_au,
+            orbit_angle_rad: rng.range(0.0, TAU),
+            inclination_rad: (if rng.next_f32() < 0.5 { -1.0 } else { 1.0 })
+                * rng.range(0.10, 0.34),
+            eccentricity: rng.range(0.06, 0.28),
+            radius_earth,
+            mass_earth,
+            detail_tier: tier,
+            mineral_richness: richness,
+            body_type: BodyType::MinorAsteroid,
+            temp_k: eq_temp,
+            water_pct: 0.0,
+            ice_pct: if is_icy { rng.range(0.35, 0.75) } else { 0.0 },
+            atmo_density: 0.0,
+            atmo_color_rgb: if is_icy {
+                [0.64, 0.80, 0.94]
+            } else {
+                [0.68, 0.62, 0.54]
+            },
+            cloud_pct: 0.0,
+            has_rings: false,
+            ring_inner: 0.0,
+            ring_outer: 0.0,
+            ring_color_rgb: [0.68, 0.64, 0.60],
+            moons_count: 0,
+            moons: Vec::new(),
+            seed: rng.next_u32(),
+            live_state: None,
+        });
+    }
+
+    // 4e. Trans-Neptunian Objects (TNOs / Plutoids) beyond Kuiper Belt in non-cataclysmic systems (1..=2, Tier 2)
+    let has_kuiper_belt = bodies
+        .iter()
+        .any(|b| matches!(b.body_type, BodyType::KuiperBelt));
+    if !is_cataclysmic && has_kuiper_belt {
+        let tno_count = if rng.next_f32() < 0.48 { 2 } else { 1 };
+        let mut tno_au = bodies
+            .iter()
+            .filter(|b| matches!(b.body_type, BodyType::KuiperBelt))
+            .map(|b| b.orbit_au)
+            .next()
+            .unwrap_or(max_body_au)
+            * rng.range(1.12, 1.28);
+        for ti in 0..tno_count {
+            if ti > 0 {
+                tno_au *= rng.range(1.16, 1.34);
+            }
+            let eq_temp = (278.0 * lum_quarter / tno_au.sqrt()).clamp(24.0, 75.0);
+            let radius_earth = rng.range(0.11, 0.24); // Pluto/Eris/Makemake scale
+            let mass_earth = compute_body_mass_earth(BodyType::Dwarf, radius_earth, &mut rng);
+            let richness = compute_mineral_richness(BodyType::Dwarf, star.star_kind, &mut rng);
+            let code = 2000 + ((system_seed.wrapping_add((ti as u32) * 311)) % 7900);
+            bodies.push(SystemBodyView {
+                name: format!("TNO {code}"),
+                orbit_au: tno_au,
+                orbit_angle_rad: rng.range(0.0, TAU),
+                inclination_rad: (if rng.next_f32() < 0.5 { -1.0 } else { 1.0 })
+                    * rng.range(0.14, 0.36),
+                eccentricity: rng.range(0.12, 0.30),
+                radius_earth,
+                mass_earth,
+                detail_tier: 2,
+                mineral_richness: richness,
+                body_type: BodyType::Dwarf,
+                temp_k: eq_temp,
+                water_pct: 0.0,
+                ice_pct: rng.range(0.62, 0.92),
+                atmo_density: rng.range(0.0, 0.03),
+                atmo_color_rgb: [0.76, 0.84, 0.96],
+                cloud_pct: 0.0,
+                has_rings: false,
+                ring_inner: 0.0,
+                ring_outer: 0.0,
+                ring_color_rgb: [0.72, 0.78, 0.86],
+                moons_count: 0,
+                moons: Vec::new(),
+                seed: rng.next_u32(),
+                live_state: None,
+            });
+        }
+    }
+
+    // Keep bodies strictly sorted by semi-major axis (orbit_au) and preserve primary_index
+    bodies.sort_by(|a, b| a.orbit_au.total_cmp(&b.orbit_au));
+    for i in 1..bodies.len() {
+        if bodies[i].orbit_au <= bodies[i - 1].orbit_au {
+            bodies[i].orbit_au = bodies[i - 1].orbit_au + 0.005;
+        }
+    }
+    let primary_index = bodies
+        .iter()
+        .position(|b| b.live_state.is_some())
+        .unwrap_or(0);
 
     StarSystemView {
         planet_id: input.planet_id,
@@ -1248,7 +1572,7 @@ mod tests {
         assert_eq!(a.system_seed, b.system_seed);
         assert_eq!(a.primary_index, b.primary_index);
         assert_eq!(a.bodies.len(), b.bodies.len());
-        assert!((4..=15).contains(&a.bodies.len()));
+        assert!((4..=24).contains(&a.bodies.len()));
         assert!(a.primary_index < a.bodies.len());
 
         // Strictly increasing orbits

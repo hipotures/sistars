@@ -45,14 +45,17 @@ interface OrbitingPlanetEntry {
   moons: {
     name: string;
     bodyType: BodyType;
+    detailTier: number;
     visualRadius: number;
     pivot: THREE.Group;
+    orbitLine: THREE.Object3D;
     orbitR: number;
     angle: number;
     speed: number;
     inclination: number;
     mesh: THREE.Mesh;
   }[];
+  orbitLine?: THREE.Object3D;
   cometTailGroup?: THREE.Group;
 }
 
@@ -737,6 +740,7 @@ export class SystemOrreryRenderer {
   private majorOrbitLines: THREE.Object3D[] = [];
   private minorOrbitLines: THREE.Object3D[] = [];
   private orbitPathsMode: OrreryOrbitPathsMode = 'major';
+  private detailScale = 3;
   private focusedLoneIdx: number | null = null;
   private ships: OrbitingShipEntry[] = [];
   private stargatePortalMat: THREE.ShaderMaterial | null = null;
@@ -941,7 +945,7 @@ export class SystemOrreryRenderer {
             this.planets.some(
               (p) =>
                 p.bodyIndex === (this.focusTarget as { bodyIdx: number }).bodyIdx &&
-                p.body.bodyType === 'Comet',
+                (p.body.bodyType === 'Comet' || p.body.bodyType === 'MinorAsteroid'),
             ));
         const minDist =
           this.focusedLoneIdx !== null
@@ -1070,10 +1074,13 @@ export class SystemOrreryRenderer {
             entry.body.liveState?.hasStarbase ||
             this.ships.length > 0);
         this.targetDist =
-          entry.body.bodyType === 'Comet'
-            ? 2.2
-            : Math.max(3.1, entry.visualRadius * (hasInfra ? 5.8 : 4.6));
-        this.targetPitch = entry.body.bodyType === 'Comet' ? 0.24 : 0.36;
+          entry.body.bodyType === 'MinorAsteroid'
+            ? 1.45
+            : entry.body.bodyType === 'Comet'
+              ? 2.2
+              : Math.max(3.1, entry.visualRadius * (hasInfra ? 5.8 : 4.6));
+        this.targetPitch =
+          entry.body.bodyType === 'Comet' || entry.body.bodyType === 'MinorAsteroid' ? 0.24 : 0.36;
         this.callbacks.onFocusChange?.(
           `${isPrimary ? '★ ' : ''}${entry.body.name} (${entry.body.bodyType})`,
           target,
@@ -1125,11 +1132,36 @@ export class SystemOrreryRenderer {
     return this.orbitPathsMode;
   }
 
+  public setDetailScale(level: number): void {
+    this.detailScale = Math.max(1, Math.min(4, Math.round(level)));
+    this.applyOrbitPathsVisibility();
+  }
+
+  public getDetailScale(): number {
+    return this.detailScale;
+  }
+
   private applyOrbitPathsVisibility(): void {
     const showMajor = this.orbitPathsMode !== 'off';
     const showMinor = this.orbitPathsMode === 'all';
     for (const line of this.majorOrbitLines) line.visible = showMajor;
     for (const line of this.minorOrbitLines) line.visible = showMinor;
+
+    // Enforce Mass-Scale detail tier visibility on bodies & moons in 3D Orrery
+    for (const p of this.planets) {
+      const tier = p.body.detailTier ?? 1;
+      const bodyVisible = p.bodyIndex === this.sys?.primaryIndex || tier <= this.detailScale;
+      p.pivot.visible = bodyVisible;
+      if (p.orbitLine) {
+        const isMinor = p.body.bodyType === 'MinorAsteroid';
+        p.orbitLine.visible = bodyVisible && (isMinor ? showMinor : showMajor);
+      }
+      for (const m of p.moons) {
+        const mVis = bodyVisible && m.detailTier <= this.detailScale;
+        m.pivot.visible = mVis;
+        m.orbitLine.visible = mVis && showMajor;
+      }
+    }
   }
 
   public getFocusTarget(): OrreryFocusTarget {
@@ -1509,6 +1541,8 @@ export class SystemOrreryRenderer {
     );
     beltGroup.add(hitMesh);
 
+    // Apply realistic individual belt tilt relative to ecliptic
+    beltGroup.rotation.z = body.inclinationRad ?? 0;
     this.systemRoot.add(beltGroup);
     this.pickables.push({
       mesh: hitMesh,
@@ -1804,10 +1838,10 @@ export class SystemOrreryRenderer {
       this.star2Pivot.add(this.starLight2);
     }
 
-    // 3. Orbiting planets, belts, moons, rings, comet, and living orbital infrastructure
+    // 3. Orbiting planets, belts, moons, rings, comets, minor asteroids, and living orbital infrastructure
     const nonCometBodies = sys.bodies
       .map((body, idx) => ({ body, idx }))
-      .filter((item) => item.body.bodyType !== 'Comet')
+      .filter((item) => item.body.bodyType !== 'Comet' && item.body.bodyType !== 'MinorAsteroid')
       .sort((a, b) => a.body.orbitAu - b.body.orbitAu);
 
     const maxLogAu = Math.max(
@@ -1825,6 +1859,7 @@ export class SystemOrreryRenderer {
     };
 
     const estimateVisualRadius = (body: SystemBodyView, idx: number): number => {
+      if (body.bodyType === 'MinorAsteroid') return body.detailTier <= 3 ? 0.16 : 0.105;
       if (body.bodyType === 'Comet') return 0.24;
       if (body.bodyType === 'GasGiant') return 1.15;
       if (body.bodyType === 'IceGiant') return 0.88;
@@ -1873,11 +1908,20 @@ export class SystemOrreryRenderer {
 
       const isPrimary = idx === sys.primaryIndex;
       const isComet = body.bodyType === 'Comet';
+      const isMinorAst = body.bodyType === 'MinorAsteroid';
       const rand = seededRand(body.seed + idx * 17);
-      const eccentricity = isComet ? 0.44 + rand() * 0.26 : 0.015 + rand() * 0.025;
-      const inclination = isComet
-        ? (rand() > 0.5 ? 1 : -1) * (0.18 + rand() * 0.42)
-        : (rand() - 0.5) * 0.08;
+      const eccentricity =
+        body.eccentricity > 0
+          ? body.eccentricity
+          : isComet
+            ? 0.44 + rand() * 0.26
+            : 0.015 + rand() * 0.025;
+      const inclination =
+        body.inclinationRad !== undefined && body.inclinationRad !== 0
+          ? body.inclinationRad
+          : isComet
+            ? (rand() > 0.5 ? 1 : -1) * (0.18 + rand() * 0.42)
+            : (rand() - 0.5) * 0.08;
       const ascNode = rand() * Math.PI * 2;
 
       // Orbit path line
@@ -1885,8 +1929,12 @@ export class SystemOrreryRenderer {
         ? 0x38bdf8
         : isComet
           ? 0x7dd3fc
-          : 0x64748b;
-      const orbitOpacity = isPrimary ? 0.52 : isComet ? 0.34 : 0.22;
+          : isMinorAst
+            ? body.icePct > 0.2
+              ? 0x7dd3fc
+              : 0x94a3b8
+            : 0x64748b;
+      const orbitOpacity = isPrimary ? 0.52 : isComet ? 0.34 : isMinorAst ? 0.18 : 0.22;
       const pLine = this.buildOrbitLine(
         orbitR,
         eccentricity,
@@ -1896,7 +1944,11 @@ export class SystemOrreryRenderer {
         orbitOpacity,
       );
       this.systemRoot.add(pLine);
-      this.majorOrbitLines.push(pLine);
+      if (isMinorAst) {
+        this.minorOrbitLines.push(pLine);
+      } else {
+        this.majorOrbitLines.push(pLine);
+      }
 
       const pivot = new THREE.Group();
       this.systemRoot.add(pivot);
@@ -1905,6 +1957,80 @@ export class SystemOrreryRenderer {
 
       let mesh: THREE.Mesh;
       let planetMat: THREE.ShaderMaterial | undefined;
+
+      if (isMinorAst) {
+        const seedA = (body.seed % 1000) * 0.05;
+        const isIcy = body.icePct > 0.2;
+        const aGeo = this.trackGeo(
+          createSmoothDisplacedSphere(visualRadius, 24, 18, 1.24, 0.80, 0.96, (nx, ny, nz) => {
+            return (
+              0.88 +
+              0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
+              0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4)
+            );
+          }),
+        );
+        const posAttr = aGeo.attributes.position;
+        const colors = new Float32Array(posAttr.count * 3);
+        for (let vi = 0; vi < posAttr.count; vi++) {
+          const vx = posAttr.getX(vi);
+          const vy = posAttr.getY(vi);
+          const vz = posAttr.getZ(vi);
+          const len = Math.max(0.001, Math.hypot(vx, vy, vz));
+          const nx = vx / len;
+          const ny = vy / len;
+          const shade = 0.70 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
+          if (isIcy) {
+            colors[vi * 3] = 0.58 * shade;
+            colors[vi * 3 + 1] = 0.72 * shade;
+            colors[vi * 3 + 2] = 0.86 * shade;
+          } else {
+            colors[vi * 3] = 0.56 * shade;
+            colors[vi * 3 + 1] = 0.50 * shade;
+            colors[vi * 3 + 2] = 0.44 * shade;
+          }
+        }
+        aGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const aMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            vertexColors: true,
+            roughness: isIcy ? 0.72 : 0.88,
+            metalness: isIcy ? 0.06 : 0.16,
+          }),
+        );
+        mesh = new THREE.Mesh(aGeo, aMat);
+        pivot.add(mesh);
+
+        const hitMesh = new THREE.Mesh(
+          this.trackGeo(new THREE.SphereGeometry(0.58, 10, 10)),
+          this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
+        );
+        pivot.add(hitMesh);
+        this.pickables.push({
+          mesh: hitMesh,
+          kind: 'planet',
+          index: idx,
+          label: `${body.name} (${body.orbitAu.toFixed(2)} AU)`,
+        });
+
+        this.planets.push({
+          bodyIndex: idx,
+          body,
+          orbitRadius: orbitR,
+          eccentricity,
+          inclination,
+          ascendingNode: ascNode,
+          baseAngle: body.orbitAngleRad,
+          angularSpeed: 0.9 / Math.pow(Math.max(2.2, orbitR * 0.35), 1.15),
+          visualRadius,
+          pivot,
+          mesh,
+          hitMesh,
+          orbitLine: pLine,
+          moons: [],
+        });
+        return;
+      }
 
       if (isComet) {
         // Silky-smooth rounded bilobed icy-rocky comet nucleus (67P-style) with procedural bump shader
@@ -2055,6 +2181,7 @@ export class SystemOrreryRenderer {
           mesh,
           hitMesh,
           planetMat,
+          orbitLine: pLine,
           moons: [],
           cometTailGroup: tailGroup,
         });
@@ -2134,29 +2261,52 @@ export class SystemOrreryRenderer {
         pivot.add(ringMesh);
       }
 
-      // Orbiting 3D moons
+      // Orbiting 3D moons (spherical major moons + irregular captured Phobos/Deimos rocks)
       const moonEntries: OrbitingPlanetEntry['moons'] = [];
       const moons = body.moons ?? [];
-      moons.slice(0, 4).forEach((m, mi) => {
+      moons.slice(0, 6).forEach((m, mi) => {
         const mPivot = new THREE.Group();
-        const mOrbitR = visualRadius * (body.hasRings ? 2.65 : 1.75) + mi * visualRadius * 0.55;
-        const mRad = Math.max(0.08, Math.min(0.18, visualRadius * 0.22));
-        const mTexCanvas = renderPlanetEquirectCanvas(m, sys.star, 128, 64);
-        const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
-        const mMat = this.trackMat(
-          mTexCanvas
-            ? new THREE.MeshStandardMaterial({
-                map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
-                roughness: 0.85,
-              })
-            : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
-        );
-        const mMesh = new THREE.Mesh(mGeo, mMat);
+        const mOrbitR = visualRadius * (body.hasRings ? 2.65 : 1.75) + mi * visualRadius * 0.52;
+        const mRad = m.isIrregular
+          ? Math.max(0.045, Math.min(0.075, visualRadius * 0.11))
+          : Math.max(0.08, Math.min(0.18, visualRadius * 0.22));
+        let mMesh: THREE.Mesh;
+        if (m.isIrregular) {
+          const mSeed = (m.seed % 1000) * 0.07;
+          const mGeo = this.trackGeo(
+            createSmoothDisplacedSphere(mRad, 18, 14, 1.32, 0.78, 0.94, (nx, ny, nz) => {
+              return (
+                0.88 +
+                0.18 * Math.sin(nx * 3.6 + ny * 2.8 + mSeed) * Math.cos(nz * 3.3 - nx * 2.0)
+              );
+            }),
+          );
+          const mMat = this.trackMat(
+            new THREE.MeshStandardMaterial({
+              color: m.icePct > 0.2 ? 0x9ab4cc : 0x857c72,
+              roughness: 0.90,
+              metalness: 0.12,
+            }),
+          );
+          mMesh = new THREE.Mesh(mGeo, mMat);
+        } else {
+          const mTexCanvas = renderPlanetEquirectCanvas(m, sys.star, 128, 64);
+          const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
+          const mMat = this.trackMat(
+            mTexCanvas
+              ? new THREE.MeshStandardMaterial({
+                  map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
+                  roughness: 0.85,
+                })
+              : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
+          );
+          mMesh = new THREE.Mesh(mGeo, mMat);
+        }
         mPivot.add(mMesh);
 
         // Clickable hit sphere for the moon
         const mHitMesh = new THREE.Mesh(
-          this.trackGeo(new THREE.SphereGeometry(Math.max(mRad * 2.2, 0.32), 10, 10)),
+          this.trackGeo(new THREE.SphereGeometry(Math.max(mRad * 2.2, 0.30), 10, 10)),
           this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
         );
         mPivot.add(mHitMesh);
@@ -2165,7 +2315,7 @@ export class SystemOrreryRenderer {
           kind: 'moon',
           index: idx,
           moonIndex: mi,
-          label: `${m.name} · ${m.bodyType} Moon of ${body.name}`,
+          label: `${m.name} · ${m.isIrregular ? 'Captured Moon' : `${m.bodyType} Moon`} of ${body.name}`,
         });
 
         pivot.add(mPivot);
@@ -2178,8 +2328,10 @@ export class SystemOrreryRenderer {
         moonEntries.push({
           name: m.name,
           bodyType: m.bodyType,
+          detailTier: m.detailTier ?? 2,
           visualRadius: mRad,
           pivot: mPivot,
+          orbitLine: mLine,
           orbitR: mOrbitR,
           angle: m.orbitAngleRad,
           speed: 0.45 + mi * 0.18,
@@ -2225,132 +2377,12 @@ export class SystemOrreryRenderer {
         hitMesh,
         planetMat,
         ringMat,
+        orbitLine: pLine,
         moons: moonEntries,
       });
     });
 
-    // 4. Subtle lone/rogue minor asteroids outside the main belts (4–6 per system; orbits toggled via Paths: All)
-    const maxSysR = Math.max(22, ...resolvedOrbitR.values());
-    this.buildLoneAsteroids(sys, maxSysR);
     this.applyOrbitPathsVisibility();
-  }
-
-  private buildLoneAsteroids(sys: StarSystemView, maxOrbitR: number): void {
-    const rand = seededRand((sys.systemSeed ^ 0x5f3759df) >>> 0);
-    const count = 4 + (Math.abs(sys.systemSeed) % 3); // 4–6 tasteful lone asteroids
-
-    for (let i = 0; i < count; i++) {
-      // Pick an orbital radius that stays clear of the host star and existing belts
-      let orbitR = 5.2 + rand() * Math.max(12, maxOrbitR - 6.5);
-      for (let tries = 0; tries < 8; tries++) {
-        const collidesBelt = this.belts.some(
-          (b) => Math.abs(orbitR - b.orbitRadius) < b.halfWidth + 1.15,
-        );
-        if (!collidesBelt) break;
-        orbitR = 5.2 + rand() * Math.max(12, maxOrbitR - 6.5);
-      }
-
-      const radius = 0.095 + rand() * 0.07;
-      const isOuter = orbitR > 18;
-      const isInner = orbitR < 9.5;
-      const seedA = rand() * 50;
-      const geo = this.trackGeo(
-        createSmoothDisplacedSphere(radius, 24, 18, 1.24, 0.80, 0.96, (nx, ny, nz) => {
-          return (
-            0.88 +
-            0.16 * Math.sin(nx * 3.4 + ny * 2.7 + seedA) * Math.cos(nz * 3.1 - nx * 2.1) +
-            0.065 * Math.sin(nx * 7.2 - nz * 6.4 + seedA * 0.4)
-          );
-        }),
-      );
-      const posAttr = geo.attributes.position;
-      const colors = new Float32Array(posAttr.count * 3);
-      for (let vi = 0; vi < posAttr.count; vi++) {
-        const vx = posAttr.getX(vi);
-        const vy = posAttr.getY(vi);
-        const vz = posAttr.getZ(vi);
-        const len = Math.max(0.001, Math.hypot(vx, vy, vz));
-        const nx = vx / len;
-        const ny = vy / len;
-        const shade = 0.72 + 0.34 * Math.sin(nx * 5.2 + ny * 4.1 + seedA);
-        if (isOuter) {
-          // Centaur: icy-rocky with subtle tholin tint
-          colors[vi * 3] = 0.56 * shade;
-          colors[vi * 3 + 1] = 0.68 * shade;
-          colors[vi * 3 + 2] = 0.80 * shade;
-        } else if (isInner) {
-          // Near-star silicate / dark carbonaceous
-          colors[vi * 3] = 0.58 * shade;
-          colors[vi * 3 + 1] = 0.50 * shade;
-          colors[vi * 3 + 2] = 0.42 * shade;
-        } else {
-          // Mid-system metallic / rocky
-          colors[vi * 3] = 0.52 * shade;
-          colors[vi * 3 + 1] = 0.50 * shade;
-          colors[vi * 3 + 2] = 0.48 * shade;
-        }
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-      const mat = this.trackMat(
-        new THREE.MeshStandardMaterial({
-          vertexColors: true,
-          roughness: isOuter ? 0.74 : 0.88,
-          metalness: isOuter ? 0.06 : 0.16,
-        }),
-      );
-      const pivot = new THREE.Group();
-      const mesh = new THREE.Mesh(geo, mat);
-      pivot.add(mesh);
-
-      const hitMesh = new THREE.Mesh(
-        this.trackGeo(new THREE.SphereGeometry(0.55, 10, 10)),
-        this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
-      );
-      pivot.add(hitMesh);
-      this.systemRoot.add(pivot);
-
-      const code = 100 + Math.floor(rand() * 890);
-      const letter = String.fromCharCode(65 + i);
-      const kindName = isOuter ? 'Centaur' : isInner ? 'Inner Minor' : 'Rogue Asteroid';
-      const label = `Minor Body ${code}-${letter} · ${kindName}`;
-
-      this.pickables.push({
-        mesh: hitMesh,
-        kind: 'loneAsteroid',
-        index: i,
-        label,
-      });
-
-      const ecc = 0.06 + rand() * 0.20;
-      const inc = (rand() > 0.5 ? 1 : -1) * (0.12 + rand() * 0.22);
-      const asc = rand() * Math.PI * 2;
-      const aLine = this.buildOrbitLine(
-        orbitR,
-        ecc,
-        inc,
-        asc,
-        isOuter ? 0x7dd3fc : 0x94a3b8,
-        0.18,
-      );
-      this.systemRoot.add(aLine);
-      this.minorOrbitLines.push(aLine);
-
-      this.loneAsteroids.push({
-        index: i,
-        label,
-        pivot,
-        mesh,
-        orbitRadius: orbitR,
-        eccentricity: ecc,
-        inclination: inc,
-        ascendingNode: asc,
-        baseAngle: rand() * Math.PI * 2,
-        angularSpeed: 0.9 / Math.pow(Math.max(2.5, orbitR * 0.35), 1.15),
-        tumbleX: (rand() - 0.5) * 0.9,
-        tumbleY: 0.4 + rand() * 0.8,
-      });
-    }
   }
 
   private readonly tick = (now: number): void => {

@@ -3941,3 +3941,47 @@ html[data-theme='glass'] .arena-mcp-chip {
   background: var(--accent);
   transition: width 0.16s ease;
 }
+
+/* 4-Level Astrophysical Mass-Scale Filter in System Modal header */
+.sys-scale-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--ctrl-radius, 4px);
+  background: rgba(8, 13, 24, 0.72);
+  font-size: 0.64rem;
+  font-family: monospace;
+  color: var(--muted);
+}
+
+html[data-theme='glass'] .sys-scale-wrap {
+  border-radius: 999px;
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme='atlas'] .sys-scale-wrap {
+  border-radius: 6px;
+  border-color: rgba(226, 185, 111, 0.28);
+}
+
+.sys-scale-label {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  min-width: 102px;
+}
+
+.sys-scale-slider {
+  width: 64px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.sys-scale-count {
+  color: var(--accent);
+  min-width: 28px;
+  text-align: right;
+}

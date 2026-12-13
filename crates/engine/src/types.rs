@@ -1537,6 +1537,7 @@ pub enum BodyType {
     AsteroidBelt,
     KuiperBelt,
     Comet,
+    MinorAsteroid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1584,6 +1585,9 @@ pub struct MoonView {
     pub orbit_angle_rad: f32,
     pub orbit_speed: f32,
     pub radius_earth: f32,
+    pub mass_earth: f64,
+    pub is_irregular: bool,
+    pub detail_tier: u8,
     pub body_type: BodyType,
     pub temp_k: f32,
     pub water_pct: f32,
@@ -1600,7 +1604,12 @@ pub struct SystemBodyView {
     pub name: String,
     pub orbit_au: f32,
     pub orbit_angle_rad: f32,
+    pub inclination_rad: f32,
+    pub eccentricity: f32,
     pub radius_earth: f32,
+    pub mass_earth: f64,
+    pub detail_tier: u8,
+    pub mineral_richness: [f32; 3],
     pub body_type: BodyType,
     pub temp_k: f32,
     pub water_pct: f32,

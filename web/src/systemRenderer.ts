@@ -797,6 +797,68 @@ void main() {
     return;
   }
 
+  // Minor Asteroid / Captured Irregular Moon / Centaur (12): true 3D raymarched potato/craggy space rock
+  if (uBodyType == 12) {
+    vec3 col = bg;
+    // Subtle background starfield
+    vec2 bgCell = floor(p * 38.0);
+    vec2 bgF = fract(p * 38.0) - 0.5;
+    vec3 bgRnd = hash33(vec3(bgCell, uSeed * 0.023));
+    if (bgRnd.z > 0.94) {
+      float sd = length(bgF - (bgRnd.xy - 0.5) * 0.6);
+      col += vec3(0.78, 0.86, 1.0) * smoothstep(0.10, 0.01, sd) * (0.24 + 0.44 * bgRnd.x);
+    }
+
+    vec3 aRo = vec3(0.0, 0.0, 1.45);
+    vec3 aRd = normalize(vec3(p * 0.85, -1.45));
+    float rotY = uTime * 0.34 + fract(uSeed * 0.017) * 6.28;
+    float rotX = 0.24 + sin(uTime * 0.16) * 0.12;
+    float cy = cos(rotY), sy = sin(rotY);
+    float cx = cos(rotX), sx = sin(rotX);
+
+    if (length(p) < 0.78) {
+      float t = 0.72;
+      bool hitAst = false;
+      vec3 hitLoc = vec3(0.0);
+      for (int si = 0; si < 40; si++) {
+        vec3 wp = aRo + aRd * t;
+        vec3 lp = vec3(wp.x, wp.y * cx - wp.z * sx, wp.y * sx + wp.z * cx);
+        lp = vec3(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
+        // Scale up our smooth bilobed/craggy rock SDF to fill the preview frame nicely
+        float d = cometNucleusSdf(lp * 0.34, seedOff) / 0.34;
+        if (d < 0.0028) {
+          hitAst = true;
+          hitLoc = lp;
+          break;
+        }
+        t += max(d * 0.82, 0.006);
+        if (t > 2.2) break;
+      }
+
+      if (hitAst) {
+        vec3 nLoc = cometNucleusNormal(hitLoc * 0.34, seedOff);
+        vec3 nW = vec3(nLoc.x * cy + nLoc.z * sy, nLoc.y, -nLoc.x * sy + nLoc.z * cy);
+        nW = normalize(vec3(nW.x, nW.y * cx + nW.z * sx, -nW.y * sx + nW.z * cx));
+
+        vec3 sunDir = normalize(vec3(-0.78, 0.36, 0.50));
+        float ndl = smoothstep(-0.14, 0.88, dot(nW, sunDir));
+        float detail = fbm(hitLoc * 6.5 + seedOff) * 0.5 + 0.5;
+        float craters = smoothstep(0.32, 0.72, fbm(hitLoc * 14.0 - seedOff * 0.4) * 0.5 + 0.5);
+
+        bool isIcy = uIcePct > 0.2;
+        vec3 baseCol = isIcy
+          ? mix(vec3(0.34, 0.46, 0.58), vec3(0.84, 0.92, 0.98), detail * 0.65 + craters * 0.35)
+          : mix(vec3(0.20, 0.19, 0.18), vec3(0.62, 0.54, 0.46), detail * 0.6 + craters * 0.4);
+        vec3 halfV = normalize(sunDir - aRd);
+        float spec = pow(max(0.0, dot(nW, halfV)), isIcy ? 22.0 : 12.0) * (isIcy ? 0.28 : 0.12) * ndl;
+        col = baseCol * uStarColor * (0.055 + 1.12 * ndl) + uStarColor * spec;
+      }
+    }
+
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
   // Camera & ray for planet + optional tilted rings + orbiting moons
   float planetRad = uHasRings == 1 ? 0.54 : (uMoonCount > 0 ? 0.62 : 0.74);
   vec3 ro = vec3(0.0, 0.0, 2.8);
@@ -1200,6 +1262,8 @@ function bodyTypeToInt(t: BodyType): number {
       return 10;
     case 'Comet':
       return 11;
+    case 'MinorAsteroid':
+      return 12;
   }
 }
 

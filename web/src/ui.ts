@@ -13,8 +13,10 @@ import {
   ProceduralBodyRenderer,
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
-import type {
-  ArenaFeedEvent,
+import {
+  formatAstrophysicalMass,
+  formatAstrophysicalRadius,
+  type ArenaFeedEvent,
   ArenaMatchSummary,
   CreateArenaMatchOptions,
   CreateArenaMatchResponse,
@@ -257,6 +259,7 @@ export class UiController {
   private activeModalSystem: StarSystemView | null = null;
   private activeModalOrbitFleets: FleetView[] = [];
   private activeModalStarbaseTier = 0;
+  private sysMassScale = 3;
   private activeModalSelection: 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null } = {
     bodyIdx: 0,
     moonIdx: null,
@@ -1118,6 +1121,11 @@ export class UiController {
           .forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
+    const massSlider = document.getElementById('sysMassScaleSlider') as HTMLInputElement | null;
+    massSlider?.addEventListener('input', () => {
+      const level = Math.max(1, Math.min(4, Number(massSlider.value) || 3));
+      this.applySystemMassScale(level);
+    });
     getEl('btnOrreryInspect').addEventListener('click', () => {
       const target = this.sysOrreryRenderer.getFocusTarget();
       if (target === 'overview') return;
@@ -1896,6 +1904,8 @@ export class UiController {
       const card = document.createElement('div');
       card.className = `sys-body-card${isPrimary ? ' primary' : ''}`;
       card.dataset.sysItem = String(idx);
+      card.dataset.detailTier = String(body.detailTier ?? 1);
+      card.dataset.isPrimary = isPrimary ? '1' : '0';
       const ls = body.liveState;
       const icons =
         (ls?.hasStargate ? '🌀' : '') +
@@ -1923,7 +1933,56 @@ export class UiController {
     });
 
     this.setSystemModalTab(initialTab);
+    this.applySystemMassScale(this.sysMassScale);
     this.selectModalItem(initialItem ?? { bodyIdx: sys.primaryIndex, moonIdx: null });
+  }
+
+  private applySystemMassScale(level: number): void {
+    this.sysMassScale = Math.max(1, Math.min(4, Math.round(level)));
+    const slider = document.getElementById('sysMassScaleSlider') as HTMLInputElement | null;
+    if (slider) slider.value = String(this.sysMassScale);
+
+    const labels: Record<number, string> = {
+      1: 'Planets ≥0.05 M⊕',
+      2: '+Dwarfs ≥0.03 M☽',
+      3: '+Minor ≥10 Gt',
+      4: 'All Bodies',
+    };
+    const lblEl = document.getElementById('sysScaleLabel');
+    if (lblEl) lblEl.textContent = labels[this.sysMassScale] ?? 'All Bodies';
+
+    const strip = document.getElementById('sysOrbitStrip');
+    let visibleCount = 0;
+    let totalCount = 0;
+    strip?.querySelectorAll<HTMLElement>('.sys-body-card').forEach((card) => {
+      const tierStr = card.dataset.detailTier;
+      if (!tierStr) {
+        // Star cards are always visible
+        visibleCount++;
+        totalCount++;
+        return;
+      }
+      totalCount++;
+      const tier = Number(tierStr) || 1;
+      const isPrimary = card.dataset.isPrimary === '1';
+      const show = isPrimary || tier <= this.sysMassScale;
+      card.style.display = show ? '' : 'none';
+      if (show) visibleCount++;
+    });
+
+    const cntEl = document.getElementById('sysScaleCount');
+    if (cntEl) cntEl.textContent = `${visibleCount}/${totalCount}`;
+
+    this.sysOrreryRenderer.setDetailScale(this.sysMassScale);
+
+    // Refresh active body's moon strip if viewing a planet (to filter captured irregular moons)
+    if (this.activeModalSystem && typeof this.activeModalSelection === 'object') {
+      const sel = this.activeModalSelection;
+      const body = this.activeModalSystem.bodies[sel.bodyIdx];
+      if (body && body.moons && body.moons.length > 0) {
+        this.selectModalItem(sel);
+      }
+    }
   }
 
   private setSysPreviewExpanded(expanded: boolean): void {
@@ -2127,22 +2186,31 @@ export class UiController {
     const body = sys.bodies[which.bodyIdx];
     if (!body) return;
 
-    // Populate Moons strip for the parent planet
-    const moons = body.moons ?? [];
-    if (moons.length > 0) {
+    // Populate Moons strip for the parent planet (filtered by Mass Scale tier)
+    const allMoons = body.moons ?? [];
+    const visibleMoons = allMoons
+      .map((moon, mIdx) => ({ moon, mIdx }))
+      .filter(({ moon, mIdx }) => {
+        const tier = moon.detailTier ?? 2;
+        return tier <= this.sysMassScale || which.moonIdx === mIdx;
+      });
+    if (visibleMoons.length > 0) {
       moonsWrap.style.display = 'flex';
-      getEl('sysMoonsTitle').textContent = `Moons of ${body.name.replace(/^System #\d+\s*/, '')} (${moons.length})`;
+      const hiddenCount = allMoons.length - visibleMoons.length;
+      const hiddenTag = hiddenCount > 0 ? ` · +${hiddenCount} tiny` : '';
+      getEl('sysMoonsTitle').textContent =
+        `Moons of ${body.name.replace(/^System #\d+\s*/, '')} (${visibleMoons.length}/${allMoons.length}${hiddenTag})`;
       backBtn.style.display = which.moonIdx !== null ? 'inline-block' : 'none';
       const moonsStrip = getEl('sysMoonsStrip');
       moonsStrip.innerHTML = '';
-      moons.forEach((moon, mIdx) => {
+      visibleMoons.forEach(({ moon, mIdx }) => {
         const card = document.createElement('div');
         card.className = `sys-moon-card${which.moonIdx === mIdx ? ' selected' : ''}`;
         const shortName = moon.name.replace(/^System #\d+\s*/, '');
         card.innerHTML = `
           <canvas class="sys-moon-thumb" width="64" height="64"></canvas>
           <div class="sys-body-name">${shortName}</div>
-          <div class="sys-body-sub">${moon.bodyType}</div>
+          <div class="sys-body-sub">${moon.isIrregular ? 'Captured' : moon.bodyType}</div>
         `;
         const mc = card.querySelector<HTMLCanvasElement>('canvas');
         if (mc) {
@@ -2163,17 +2231,17 @@ export class UiController {
     }
 
     if (which.moonIdx !== null) {
-      const moon = moons[which.moonIdx];
+      const moon = allMoons[which.moonIdx];
       if (!moon) return;
-      getEl('sysSelectedLabel').textContent = `${moon.name} (Moon)`;
+      getEl('sysSelectedLabel').textContent = `${moon.name} (${moon.isIrregular ? 'Captured Moon' : 'Moon'})`;
       this.sysPreviewRenderer.setTarget(
         { kind: 'moon', moon, star: sys.star, companionStar: sys.companionStar },
         true,
       );
       statsEl.innerHTML = `
-        <div class="insp-stat"><span>Classification</span><b>${moon.bodyType} Moon</b></div>
+        <div class="insp-stat"><span>Classification</span><b>${moon.isIrregular ? 'Captured Irregular Moon' : `${moon.bodyType} Moon`}</b></div>
+        <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(moon.massEarth)} • ${formatAstrophysicalRadius(moon.radiusEarth)}</b></div>
         <div class="insp-stat"><span>Parent Orbit</span><b>${moon.orbitRadiusPlanet.toFixed(2)} R<sub class="astro-sub">p</sub></b></div>
-        <div class="insp-stat"><span>Radius</span><b>${moon.radiusEarth.toFixed(2)} R<sub class="astro-sub">⊕</sub></b></div>
         <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(moon.tempK)} K (${Math.round(moon.tempK - 273.15)}°C)</b></div>
         <div class="insp-stat"><span>Ice / Water</span><b>${Math.round(moon.icePct * 100)}% ice · ${Math.round(moon.waterPct * 100)}% water</b></div>
         <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(moon.atmoDensity * 100)}% atmo · ${Math.round(moon.cloudPct * 100)}% clouds</b></div>
@@ -2189,15 +2257,19 @@ export class UiController {
       true,
     );
 
+    const incDeg = Math.abs((body.inclinationRad ?? 0) * (180 / Math.PI)).toFixed(1);
+    const minArr = body.mineralRichness ?? [50, 50, 50];
+    const minStr = `Fe ${Math.round(minArr[0])}% · Bo ${Math.round(minArr[1])}% · Ge ${Math.round(minArr[2])}%`;
+
     if (body.bodyType === 'AsteroidBelt' || body.bodyType === 'KuiperBelt') {
       const isKuiper = body.bodyType === 'KuiperBelt';
       statsEl.innerHTML = `
-        <div class="insp-stat"><span>Classification</span><b>${isKuiper ? 'Kuiper Belt' : 'Main Asteroid Belt'}</b></div>
-        <div class="insp-stat"><span>Mean Orbit</span><b>${body.orbitAu.toFixed(2)} AU</b></div>
-        <div class="insp-stat"><span>Composition</span><b>${isKuiper ? 'Water/Methane Ice & Rock' : 'Iron-Nickel & Silicates'}</b></div>
+        <div class="insp-stat"><span>Classification</span><b>${isKuiper ? 'Kuiper Belt (Zone)' : `${body.name} (Zone)`}</b></div>
+        <div class="insp-stat"><span>Aggregate Mass</span><b>${formatAstrophysicalMass(body.massEarth)}</b></div>
+        <div class="insp-stat"><span>Mean Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
         <div class="insp-stat"><span>Mean Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)</b></div>
-        <div class="insp-stat"><span>Ice Fraction</span><b>${Math.round(body.icePct * 100)}%</b></div>
-        <div class="insp-stat"><span>Mining Yield</span><b>${isKuiper ? 'Volatiles / Low Metals' : 'Rich Fe / Bo / Ge'}</b></div>
+        <div class="insp-stat"><span>Composition</span><b>${isKuiper ? `Ice & Rock (${Math.round(body.icePct * 100)}% ice)` : 'Iron-Nickel & Silicates'}</b></div>
+        <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       `;
       return;
     }
@@ -2205,11 +2277,24 @@ export class UiController {
     if (body.bodyType === 'Comet') {
       statsEl.innerHTML = `
         <div class="insp-stat"><span>Classification</span><b>Eccentric Comet</b></div>
-        <div class="insp-stat"><span>Orbit Zone</span><b>${body.orbitAu.toFixed(2)} AU</b></div>
-        <div class="insp-stat"><span>Nucleus Radius</span><b>~${Math.round(body.radiusEarth * 6371)} km</b></div>
+        <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
+        <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}° (e=${(body.eccentricity ?? 0.5).toFixed(2)})</b></div>
         <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)</b></div>
-        <div class="insp-stat"><span>Volatile Ice</span><b>${Math.round(body.icePct * 100)}%</b></div>
-        <div class="insp-stat"><span>Activity</span><b>Dual Dust + Ion Tail</b></div>
+        <div class="insp-stat"><span>Volatile Ice</span><b>${Math.round(body.icePct * 100)}% · Dual Dust + Ion Tail</b></div>
+        <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
+      `;
+      return;
+    }
+
+    if (body.bodyType === 'MinorAsteroid') {
+      const isIcy = body.icePct > 0.2;
+      statsEl.innerHTML = `
+        <div class="insp-stat"><span>Classification</span><b>${isIcy ? 'Icy Centaur / Minor Body' : 'Individual Minor Asteroid'}</b></div>
+        <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
+        <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}° (e=${(body.eccentricity ?? 0.15).toFixed(2)})</b></div>
+        <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)</b></div>
+        <div class="insp-stat"><span>Composition</span><b>${isIcy ? `Water/Methane Ice (${Math.round(body.icePct * 100)}%)` : 'Silicate / Metallic Rock'}</b></div>
+        <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       `;
       return;
     }
@@ -2224,12 +2309,13 @@ export class UiController {
 
     statsEl.innerHTML = `
       <div class="insp-stat"><span>Classification</span><b>${body.bodyType}</b></div>
-      <div class="insp-stat"><span>Orbit Distance</span><b>${body.orbitAu.toFixed(2)} AU</b></div>
-      <div class="insp-stat"><span>Radius</span><b>${body.radiusEarth.toFixed(2)} R<sub class="astro-sub">⊕</sub></b></div>
+      <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
+      <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
       <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)</b></div>
       <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water · ${Math.round(body.icePct * 100)}% ice</b></div>
       <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo · ${Math.round(body.cloudPct * 100)}% clouds</b></div>
       <div class="insp-stat"><span>Moons / Rings</span><b>${body.moonsCount} moons · ${body.hasRings ? 'Ringed' : 'No rings'}</b></div>
+      <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       ${liveCells}
     `;
   }

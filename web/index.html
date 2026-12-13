@@ -926,7 +926,12 @@
         <div class="drawer-title" id="sysModalTitle">🌌 System #1</div>
         <div id="sysStarMeta" style="font-size:0.69rem; font-family:monospace; color:var(--muted); margin-top:2px;">G2V • 5780 K • 1.00 M<sub class="astro-sub">☉</sub></div>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <div class="sys-scale-wrap" title="Mass Scale filter: 1=Planets (≥0.05 M⊕), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Gt), 4=All (incl. small rocks &amp; captured moons)">
+          <span class="sys-scale-label" id="sysScaleLabel">Scale: +Minor</span>
+          <input type="range" id="sysMassScaleSlider" class="sys-scale-slider" min="1" max="4" step="1" value="3" />
+          <span class="sys-scale-count" id="sysScaleCount">0/0</span>
+        </div>
         <button class="hud-btn active" id="sysTabBodies" data-sys-tab="bodies">🪐 Bodies</button>
         <button class="hud-btn" id="sysTabOrrery" data-sys-tab="orrery">🌀 3D Orrery</button>
         <button class="insp-close" id="btnCloseSystemModal">✕</button>
