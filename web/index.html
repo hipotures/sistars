@@ -989,6 +989,11 @@
             <button class="hud-btn active" id="btnOrreryOverview" title="Fly camera back to full system overview">☀ Overview</button>
             <button class="hud-btn" id="btnOrreryPrimary" title="Fly into low orbit of the Primary World (view 3D ships, Stargate &amp; Starbase)">★ Primary Orbit</button>
             <button class="hud-btn" id="btnOrreryPause" title="Pause / resume orbital motion">⏸ Orbits</button>
+            <div class="mode-switch" id="orreryPathsSwitch" title="Orbital paths visibility: Off, Major (planets/moons/comets), or All (including minor asteroids)">
+              <button class="hud-btn" data-orbit-paths="off" title="Hide all orbital paths">Off</button>
+              <button class="hud-btn active" data-orbit-paths="major" title="Show major orbital paths (planets, moons, comets)">Major</button>
+              <button class="hud-btn" data-orbit-paths="all" title="Show all orbital paths including minor asteroids">All</button>
+            </div>
             <button class="hud-btn" id="btnOrreryInspect" style="display:none;" title="Inspect focused body details">🔍 Inspect</button>
           </div>
           <div id="sysOrreryFocusBadge" class="sys-orrery-badge">System Overview</div>

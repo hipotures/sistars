@@ -18,6 +18,7 @@ export interface OrreryOrbitContext {
 
 export type OrreryBodyTarget = 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null };
 export type OrreryFocusTarget = 'overview' | OrreryBodyTarget;
+export type OrreryOrbitPathsMode = 'off' | 'major' | 'all';
 
 export interface OrreryCallbacks {
   onInspectBody: (which: OrreryBodyTarget) => void;
@@ -733,6 +734,9 @@ export class SystemOrreryRenderer {
   private planets: OrbitingPlanetEntry[] = [];
   private belts: OrbitingBeltEntry[] = [];
   private loneAsteroids: OrbitingLoneAsteroidEntry[] = [];
+  private majorOrbitLines: THREE.Object3D[] = [];
+  private minorOrbitLines: THREE.Object3D[] = [];
+  private orbitPathsMode: OrreryOrbitPathsMode = 'major';
   private focusedLoneIdx: number | null = null;
   private ships: OrbitingShipEntry[] = [];
   private stargatePortalMat: THREE.ShaderMaterial | null = null;
@@ -1112,6 +1116,22 @@ export class SystemOrreryRenderer {
     return this.paused;
   }
 
+  public setOrbitPathsMode(mode: OrreryOrbitPathsMode): void {
+    this.orbitPathsMode = mode;
+    this.applyOrbitPathsVisibility();
+  }
+
+  public getOrbitPathsMode(): OrreryOrbitPathsMode {
+    return this.orbitPathsMode;
+  }
+
+  private applyOrbitPathsVisibility(): void {
+    const showMajor = this.orbitPathsMode !== 'off';
+    const showMinor = this.orbitPathsMode === 'all';
+    for (const line of this.majorOrbitLines) line.visible = showMajor;
+    for (const line of this.minorOrbitLines) line.visible = showMinor;
+  }
+
   public getFocusTarget(): OrreryFocusTarget {
     return this.focusTarget;
   }
@@ -1149,6 +1169,8 @@ export class SystemOrreryRenderer {
     this.planets = [];
     this.belts = [];
     this.loneAsteroids = [];
+    this.majorOrbitLines = [];
+    this.minorOrbitLines = [];
     this.focusedLoneIdx = null;
     this.ships = [];
     this.pickables = [];
@@ -1742,7 +1764,9 @@ export class SystemOrreryRenderer {
     // 1. Subtle ecliptic reference rings
     const eclipticRadii = [8, 16, 24, 32];
     for (const r of eclipticRadii) {
-      this.systemRoot.add(this.buildOrbitLine(r, 0, 0, 0, 0x38bdf8, 0.06));
+      const eLine = this.buildOrbitLine(r, 0, 0, 0, 0x38bdf8, 0.06);
+      this.systemRoot.add(eLine);
+      this.majorOrbitLines.push(eLine);
     }
 
     // 2. Host star(s) + real PointLight illumination
@@ -1861,9 +1885,16 @@ export class SystemOrreryRenderer {
           ? 0x7dd3fc
           : 0x64748b;
       const orbitOpacity = isPrimary ? 0.52 : isComet ? 0.34 : 0.22;
-      this.systemRoot.add(
-        this.buildOrbitLine(orbitR, eccentricity, inclination, ascNode, orbitColor, orbitOpacity),
+      const pLine = this.buildOrbitLine(
+        orbitR,
+        eccentricity,
+        inclination,
+        ascNode,
+        orbitColor,
+        orbitOpacity,
       );
+      this.systemRoot.add(pLine);
+      this.majorOrbitLines.push(pLine);
 
       const pivot = new THREE.Group();
       this.systemRoot.add(pivot);
@@ -2140,6 +2171,7 @@ export class SystemOrreryRenderer {
         // Faint moon orbit ring
         const mLine = this.buildOrbitLine(mOrbitR, 0, 0.14 + mi * 0.08, mi * 0.8, 0x94a3b8, 0.16);
         pivot.add(mLine);
+        this.majorOrbitLines.push(mLine);
 
         moonEntries.push({
           name: m.name,
@@ -2195,9 +2227,10 @@ export class SystemOrreryRenderer {
       });
     });
 
-    // 4. Subtle lone/rogue minor asteroids outside the main belts (4–6 per system, no orbit lines)
+    // 4. Subtle lone/rogue minor asteroids outside the main belts (4–6 per system; orbits toggled via Paths: All)
     const maxSysR = Math.max(22, ...resolvedOrbitR.values());
     this.buildLoneAsteroids(sys, maxSysR);
+    this.applyOrbitPathsVisibility();
   }
 
   private buildLoneAsteroids(sys: StarSystemView, maxOrbitR: number): void {
@@ -2287,15 +2320,29 @@ export class SystemOrreryRenderer {
         label,
       });
 
+      const ecc = 0.06 + rand() * 0.20;
+      const inc = (rand() > 0.5 ? 1 : -1) * (0.12 + rand() * 0.22);
+      const asc = rand() * Math.PI * 2;
+      const aLine = this.buildOrbitLine(
+        orbitR,
+        ecc,
+        inc,
+        asc,
+        isOuter ? 0x7dd3fc : 0x94a3b8,
+        0.18,
+      );
+      this.systemRoot.add(aLine);
+      this.minorOrbitLines.push(aLine);
+
       this.loneAsteroids.push({
         index: i,
         label,
         pivot,
         mesh,
         orbitRadius: orbitR,
-        eccentricity: 0.06 + rand() * 0.20,
-        inclination: (rand() > 0.5 ? 1 : -1) * (0.12 + rand() * 0.22),
-        ascendingNode: rand() * Math.PI * 2,
+        eccentricity: ecc,
+        inclination: inc,
+        ascendingNode: asc,
         baseAngle: rand() * Math.PI * 2,
         angularSpeed: 0.9 / Math.pow(Math.max(2.5, orbitR * 0.35), 1.15),
         tumbleX: (rand() - 0.5) * 0.9,

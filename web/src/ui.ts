@@ -1108,6 +1108,16 @@ export class UiController {
       getEl('btnOrreryPause').textContent = paused ? '▶ Orbits' : '⏸ Orbits';
       getEl('btnOrreryPause').classList.toggle('active', paused);
     });
+    const pathsSwitch = document.getElementById('orreryPathsSwitch');
+    pathsSwitch?.querySelectorAll<HTMLButtonElement>('[data-orbit-paths]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn.dataset.orbitPaths as 'off' | 'major' | 'all') || 'major';
+        this.sysOrreryRenderer.setOrbitPathsMode(mode);
+        pathsSwitch
+          .querySelectorAll<HTMLButtonElement>('[data-orbit-paths]')
+          .forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
     getEl('btnOrreryInspect').addEventListener('click', () => {
       const target = this.sysOrreryRenderer.getFocusTarget();
       if (target === 'overview') return;
