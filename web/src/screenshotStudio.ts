@@ -167,6 +167,7 @@ class TabCaptureSession {
     let sw = vidW;
     let sh = vidH;
 
+    let cropped = false;
     if (cropSelector) {
       const el = document.querySelector<HTMLElement>(cropSelector);
       if (el) {
@@ -174,30 +175,37 @@ class TabCaptureSession {
         if (rect.width > 40 && rect.height > 40 && window.innerWidth > 0 && window.innerHeight > 0) {
           const rx = vidW / window.innerWidth;
           const ry = vidH / window.innerHeight;
-          const pad = 16;
-          sx = Math.max(0, Math.round((rect.left - pad) * rx));
-          sy = Math.max(0, Math.round((rect.top - pad) * ry));
-          const ex = Math.min(vidW, Math.round((rect.right + pad) * rx));
-          const ey = Math.min(vidH, Math.round((rect.bottom + pad) * ry));
+          // Crop pixel-exact to panel bounds so zero underlying HUD/menu bleeds into the edges
+          sx = Math.max(0, Math.round(rect.left * rx));
+          sy = Math.max(0, Math.round(rect.top * ry));
+          const ex = Math.min(vidW, Math.round(rect.right * rx));
+          const ey = Math.min(vidH, Math.round(rect.bottom * ry));
           if (ex - sx > 60 && ey - sy > 60) {
             sw = ex - sx;
             sh = ey - sy;
+            cropped = true;
           }
         }
       }
     }
 
-    const scale = sw > 1920 ? 1920 / sw : 1;
+    const border = cropped ? 12 : 0;
+    const maxInner = 1920 - border * 2;
+    const scale = sw > maxInner ? maxInner / sw : 1;
     const w = Math.max(1, Math.round(sw * scale));
     const h = Math.max(1, Math.round(sh * scale));
     const off = document.createElement('canvas');
-    off.width = w;
-    off.height = h;
+    off.width = w + border * 2;
+    off.height = h + border * 2;
     const ctx = off.getContext('2d');
     if (!ctx) return null;
+    if (border > 0) {
+      ctx.fillStyle = '#060910';
+      ctx.fillRect(0, 0, off.width, off.height);
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, w, h);
+    ctx.drawImage(this.video, sx, sy, sw, sh, border, border, w, h);
     return new Promise((resolve) => off.toBlob((blob) => resolve(blob), 'image/png'));
   }
 
