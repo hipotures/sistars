@@ -648,6 +648,49 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     void captureCustomCurrentView(true);
   });
 
+  const capturePanelDomSnapshot = async (cropSelector: string, kind: string): Promise<void> => {
+    if (running) return;
+    running = true;
+    btnRun.disabled = true;
+    if (btnCustom) btnCustom.disabled = true;
+    const tabCap = new TabCaptureSession();
+    try {
+      const ok = await tabCap.start();
+      if (!ok) {
+        showHud('⚠ Panel capture cancelled', '', 0);
+        hideHudAfter(2000);
+        return;
+      }
+      if (hudEl) hudEl.style.display = 'none';
+      await sleep(160);
+      const blob = await tabCap.grabPng(cropSelector);
+      tabCap.stop();
+      if (!blob) {
+        showHud('⚠ Snapshot failed (empty frame)', '', 0);
+        hideHudAfter(2200);
+        return;
+      }
+      const filename = buildCustomFilename(kind);
+      const dest = await saveShotPng(blob, filename);
+      const msg =
+        dest === 'server'
+          ? `✓ Saved docs/screenshots/${filename}`
+          : `✓ Downloaded ${filename}`;
+      statusEl.textContent = msg;
+      showHud(msg, kind.toUpperCase(), 100);
+      hideHudAfter(2600);
+    } catch (err) {
+      tabCap.stop();
+      console.error('[ScreenshotStudio] panel snapshot failed:', err);
+      showHud(`⚠ Snapshot error: ${String(err)}`, '', 0);
+      hideHudAfter(2600);
+    } finally {
+      running = false;
+      btnRun.disabled = false;
+      if (btnCustom) btnCustom.disabled = false;
+    }
+  };
+
   // Inject a uniform minimal line-art camera icon right before every window/drawer/modal close (✕) button
   const CAMERA_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path fill="none" d="M6.5 6.5V5a.5.5 0 0 1 .5-.5h2.5a.5.5 0 0 1 .5.5v1.5" /><rect fill="none" x="3" y="6.5" width="18" height="13" rx="2" /><circle fill="none" cx="12" cy="13" r="3.5" /></svg>`;
   const closeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button.insp-close')).filter(
@@ -659,12 +702,29 @@ export function initScreenshotStudio(driver: ScreenshotStudioDriver): void {
     const snapBtn = document.createElement('button');
     snapBtn.type = 'button';
     snapBtn.className = 'win-snap-btn';
-    snapBtn.title = 'Save PNG snapshot (Shift+P)';
-    snapBtn.setAttribute('aria-label', 'Save PNG snapshot');
+    const isExpanded3d = closeBtn.id === 'btnCloseSysExpand' || closeBtn.id === 'btnCloseFleetExpand';
+    snapBtn.title = isExpanded3d ? 'Save 3D view PNG (Shift+P)' : 'Save panel PNG screenshot';
+    snapBtn.setAttribute('aria-label', snapBtn.title);
     snapBtn.innerHTML = CAMERA_SVG;
     snapBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      void captureCustomCurrentView(false);
+      if (isExpanded3d) {
+        void captureCustomCurrentView(false);
+        return;
+      }
+      if (closeBtn.id === 'btnCloseSystemModal') {
+        void capturePanelDomSnapshot('#systemModal .sys-modal-card', 'system-panel');
+      } else if (closeBtn.id === 'btnCloseFleetModal') {
+        void capturePanelDomSnapshot('#fleetModal .sys-modal-card', 'fleet-panel');
+      } else if (closeBtn.id === 'btnCloseInspector') {
+        void capturePanelDomSnapshot('#planetInspector', 'inspector-panel');
+      } else if (closeBtn.dataset.closeDrawer) {
+        const drawerId = closeBtn.dataset.closeDrawer;
+        const shortKind = drawerId.replace(/^drawer/, '').toLowerCase() || 'drawer';
+        void capturePanelDomSnapshot(`#${drawerId}`, `${shortKind}-panel`);
+      } else {
+        void captureCustomCurrentView(false);
+      }
     });
     if (parent.classList.contains('drawer-head')) {
       const grp = document.createElement('div');
