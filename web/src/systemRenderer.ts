@@ -570,7 +570,8 @@ void main() {
             float envL = smoothstep(0.0, 0.12, tNL) * (1.0 - smoothstep(0.86, 1.0, tNL));
             if (envL < 0.01) continue;
 
-            float speed = (0.14 - fl * 0.018) / max(0.7, sqrt(rL));
+            // Rigid-body rotation per layer (constant angular speed so the Cartesian rock grid never shears over time!)
+            float speed = 0.095 - fl * 0.016;
             float rot = -uTime * speed + fl * 1.9;
             float cs = cos(rot), sn = sin(rot);
             vec2 rotXZ = vec2(hL.x * cs - hL.z * sn, hL.x * sn + hL.z * cs);
