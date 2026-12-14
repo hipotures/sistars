@@ -1,7 +1,7 @@
 use crate::config::{
     points_for_tech_level, tech_level_from_points, FleetClass, SimConfig, BP_ALCHEMY2,
-    BREAKTHROUGHS, DT, MAX_DEBRIS_FIELDS, MAX_EMPIRES, MAX_EVENT_LOG, MAX_POWER_HISTORY,
-    NUM_TECH_FIELDS, SHIP_COST_SCALE,
+    BREAKTHROUGHS, DT, FTL_PROPULSION_LV, MAX_DEBRIS_FIELDS, MAX_EMPIRES, MAX_EVENT_LOG,
+    MAX_POWER_HISTORY, NUM_TECH_FIELDS, SHIP_COST_SCALE,
 };
 use crate::galaxy::{generate_galaxy, GalaxyShape, GalaxySize};
 use crate::governor::{
@@ -251,6 +251,42 @@ fn starbase_upkeep(tier: u8) -> f32 {
     }
 }
 
+/// Active sublight/impulse colonization mission traveling between orbits (AU) inside a star system.
+#[derive(Debug, Clone)]
+pub struct IntraSystemMission {
+    pub system_idx: usize,
+    pub body_idx: usize,
+    pub owner: u8,
+    pub eta_ticks: u32,
+    pub total_ticks: u32,
+    pub seed_pop: f32,
+    pub base_hab: f32,
+    pub min_crust: [f32; 3],
+    pub grav_g: f32,
+    pub rad_mr: f32,
+    pub body_label: String,
+}
+
+/// Returns `(era_label, au_per_year, max_intra_au)` for a given Propulsion tech level.
+#[inline]
+pub fn propulsion_intra_au_specs(pro_lv: f32, ftl_unlocked: bool) -> (&'static str, f32, f32) {
+    if !ftl_unlocked {
+        if pro_lv < 1.0 {
+            ("Chemical", 1.6, 3.5)
+        } else if pro_lv < 2.0 {
+            ("Nuclear Thermal", 4.5, 10.0)
+        } else {
+            ("Fusion Torch", 12.0, 25.0)
+        }
+    } else if pro_lv < 6.0 {
+        ("Early Warp", 28.0, 10_000.0)
+    } else if pro_lv < 9.0 {
+        ("Sub-Warp", 65.0, 10_000.0)
+    } else {
+        ("Micro-Warp", 160.0, 10_000.0)
+    }
+}
+
 /// Lazily materialized secondary colony on a non-primary body inside a star system.
 /// Uses 0 bytes of RAM for uncolonized worlds; created only when an empire expands intra-system.
 #[derive(Debug, Clone)]
@@ -331,6 +367,7 @@ pub struct EmpireState {
     pub inbox: Vec<DipMessage>,
     pub recent_alerts: Vec<String>,
     pub contact_mask: u16,
+    pub ftl_announced: bool,
 }
 
 impl EmpireState {
@@ -367,7 +404,38 @@ impl EmpireState {
             inbox: Vec::new(),
             recent_alerts: Vec::new(),
             contact_mask: 0,
+            ftl_announced: false,
         }
+    }
+
+    #[inline]
+    pub fn is_ftl_unlocked(&self, pre_ftl_start: bool) -> bool {
+        !pre_ftl_start || self.tech_lv[2] >= FTL_PROPULSION_LV
+    }
+
+    pub fn propulsion_era_label(&self, pre_ftl_start: bool) -> String {
+        let ftl = self.is_ftl_unlocked(pre_ftl_start);
+        if !ftl {
+            propulsion_intra_au_specs(self.tech_lv[2], false).0.to_string()
+        } else {
+            format!("Warp {:.0}", self.tech_cache.engine_warp.max(5.0))
+        }
+    }
+
+    /// Superlinear cost multiplier scaling ship mineral costs with propulsion/hull/weapon tech tier.
+    /// Prevents runaway exponential snowballing as empires advance from Chemical to high-Warp drives.
+    #[inline]
+    pub fn tech_cost_multiplier(&self) -> f32 {
+        let avg_lv = 0.45 * self.tech_lv[2] + 0.30 * self.tech_lv[3] + 0.25 * self.tech_lv[1];
+        (1.0 + 0.14 * avg_lv.max(0.0).powf(1.38)).min(12.0)
+    }
+
+    /// Annual fleet upkeep scaled with propulsion tech tier (high-warp drives cost far more to maintain).
+    #[inline]
+    pub fn ship_upkeep(&self, class: FleetClass) -> f32 {
+        let pro_lv = self.tech_lv[2].max(0.0);
+        let mult = (1.0 + 0.12 * pro_lv.powf(1.25)).min(7.5);
+        class.upkeep() * mult
     }
 
     pub fn push_alert(&mut self, text: String) {
@@ -397,14 +465,16 @@ impl EmpireState {
         }
     }
 
-    /// Normalized mineral costs (iron, bora, germ) preserving exact craig-stars hull ratios.
+    /// Normalized mineral costs (iron, bora, germ) preserving exact craig-stars hull ratios,
+    /// scaled superlinearly with propulsion/construction/weapon tech tier.
     pub fn ship_mineral_cost(&self, class: FleetClass) -> (f32, f32, f32) {
         let h = self.hull_for_class(class);
-        let scale = if class == FleetClass::Col {
+        let base_scale = if class == FleetClass::Col {
             SHIP_COST_SCALE * 0.85
         } else {
             SHIP_COST_SCALE
         };
+        let scale = base_scale * self.tech_cost_multiplier();
         (
             (h.iron * scale).max(4.0),
             (h.bora * scale).max(2.0),
@@ -487,7 +557,9 @@ pub struct Simulation {
     pub debris_fields: Vec<DebrisField>,
     pub secondary_colonies: Vec<SecondaryColony>,
     pub secondary_colony_index: std::collections::BTreeMap<(usize, usize), usize>,
-    /// Per-system cached Bio tech tier + 1 already checked and exhausted for intra-system colonization.
+    /// Active intra-system colonization missions currently in transit between AU orbits.
+    pub intra_missions: Vec<IntraSystemMission>,
+    /// Per-system cached Bio/Pro tech tier already checked and exhausted for intra-system colonization.
     pub secondary_col_checked_bio: Vec<u8>,
     pub pending_combat_fx: Vec<CombatFx>,
     pub pending_jump_fx: Vec<JumpFx>,
@@ -615,6 +687,7 @@ impl Simulation {
             debris_fields: Vec::new(),
             secondary_colonies: Vec::new(),
             secondary_colony_index: std::collections::BTreeMap::new(),
+            intra_missions: Vec::new(),
             secondary_col_checked_bio: Vec::new(),
             pending_combat_fx: Vec::new(),
             pending_jump_fx: Vec::new(),
@@ -1215,24 +1288,30 @@ impl Simulation {
             let prt = self.empires[e].race.prt.clone();
             let start_pop = if lrt_mask & LRT_LSP != 0 { 30.0 } else { 42.0 };
             self.pop[e] = start_pop;
-            self.mines[e] = 18.0;
-            self.factories[e] = 16.0;
+            self.mines[e] = if self.cfg.pre_ftl_start { 14.0 } else { 18.0 };
+            self.factories[e] = if self.cfg.pre_ftl_start { 12.0 } else { 16.0 };
+            let start_min = if self.cfg.pre_ftl_start { 120.0 } else { 160.0 };
             for m in 0..3 {
-                self.min_surf[e * 3 + m] = 160.0;
+                self.min_surf[e * 3 + m] = start_min;
                 self.min_crust[e * 3 + m] = self.cfg.crust_richness * 1.6;
             }
             self.defense[e] = if prt == "PRT_IS" { 55.0 } else { 40.0 };
             self.owner[e] = (e + 1) as u8;
-            // Homeworlds start with a Space Station (tier 3), matching Stars!
-            self.starbase_tier[e] = 3;
-            let sb_hp = starbase_base_hp(3);
+            // Homeworlds start with a Space Station (tier 3) in FTL era, or Orbital Fort (tier 1) in Pre-FTL
+            let start_sb_tier: u8 = if self.cfg.pre_ftl_start { 1 } else { 3 };
+            self.starbase_tier[e] = start_sb_tier;
+            let sb_hp = starbase_base_hp(start_sb_tier);
             self.starbase_hp[e] = sb_hp;
             self.starbase_max_hp[e] = sb_hp;
 
             let emp = &mut self.empires[e];
             emp.race.doctrine.kills = 0;
             emp.race.doctrine.gates = 0;
-            let start_lv = starting_tech_for_traits(&prt, lrt_mask);
+            let mut start_lv = starting_tech_for_traits(&prt, lrt_mask);
+            if self.cfg.pre_ftl_start {
+                // Early Space Age: start with Chemical (Lv 0) or early Nuclear (Lv 1 with IFE) propulsion
+                start_lv[2] = if lrt_mask & LRT_IFE != 0 { 1 } else { 0 };
+            }
             for f in 0..NUM_TECH_FIELDS {
                 emp.tech_pts[f] = points_for_tech_level(start_lv[f]);
                 emp.tech_lv[f] = start_lv[f] as f32;
@@ -1240,6 +1319,7 @@ impl Simulation {
             }
             emp.tech_cache = EmpireTechCache::resolve(&start_lv, &prt, lrt_mask, ignore);
             emp.unlocked_bp = emp.tech_cache.perk_mask;
+            emp.ftl_announced = !self.cfg.pre_ftl_start || emp.tech_lv[2] >= FTL_PROPULSION_LV;
             emp.sprawl_mult = 1.0;
             emp.res_total = 25.0;
             emp.sector_directives.fill(SectorMode::Balanced);
@@ -1338,6 +1418,7 @@ impl Simulation {
         self.debris_fields.clear();
         self.secondary_colonies.clear();
         self.secondary_colony_index.clear();
+        self.intra_missions.clear();
         self.secondary_col_checked_bio.clear();
         self.secondary_col_checked_bio.resize(n, 0);
         self.pending_combat_fx.clear();
@@ -1500,9 +1581,26 @@ impl Simulation {
                 self.cfg.gate_cost * 1.4
             };
             let min_hub_dist = if prt_it { 95.0 } else { 155.0 };
-            let con_discount = 1.0 / (1.0 + lv[3] * 0.035);
+            let avg_ship_lv = 0.45 * lv[2] + 0.30 * lv[3] + 0.25 * lv[1];
+            let res_tech_mult = (1.0 + 0.10 * avg_ship_lv.max(0.0).powf(1.30)).min(8.0);
             let trait_ship_discount =
                 if prt_wm { 0.90 } else { 1.0 } * if lrt & LRT_CE != 0 { 0.88 } else { 1.0 };
+            let ftl_unlocked = emp.is_ftl_unlocked(self.cfg.pre_ftl_start);
+            let mut tech_alloc = doc.tech_alloc;
+            if !ftl_unlocked {
+                // Pre-FTL empires prioritize Propulsion research toward achieving FTL breakthrough
+                if tech_alloc[2] < 0.38 {
+                    let deficit = 0.38 - tech_alloc[2];
+                    let other_sum = (1.0 - tech_alloc[2]).max(0.01);
+                    for f in 0..NUM_TECH_FIELDS {
+                        if f == 2 {
+                            tech_alloc[f] = 0.38;
+                        } else {
+                            tech_alloc[f] = (tech_alloc[f] * (1.0 - deficit / other_sum)).max(0.02);
+                        }
+                    }
+                }
+            }
             let gate_range = tc.stargate_max_range.max(250.0);
             let (col_i_raw, _, col_g_raw) = emp.ship_mineral_cost(FleetClass::Col);
             let col_mult = self.cfg.col_cost_mult.clamp(0.5, 5.0);
@@ -1536,7 +1634,7 @@ impl Simulation {
                 },
                 def_cap: 65.0 * (0.7 + tc.defense_coverage * 0.45) * prt_def_mult,
                 def_surplus_rate: if prt_is { 0.22 } else { 0.12 },
-                has_stargate_tech: mods.allow_stargates && tc.stargate_name.is_some(),
+                has_stargate_tech: ftl_unlocked && mods.allow_stargates && tc.stargate_name.is_some(),
                 max_gates: if prt_it {
                     (self.p_counts[e] as usize / 4).max(2)
                 } else {
@@ -1551,7 +1649,7 @@ impl Simulation {
                     self.cfg.gate_cost * 1.8
                 },
                 min_hub_sq: min_hub_dist * min_hub_dist,
-                effective_ship_cost: self.cfg.col_ship_cost * con_discount * trait_ship_discount,
+                effective_ship_cost: self.cfg.col_ship_cost * res_tech_mult * trait_ship_discount,
                 bio_growth_mult: self.cfg.growth
                     * growth_mult
                     * (1.0 + lv[5] * 0.025)
@@ -1562,7 +1660,7 @@ impl Simulation {
                 ship_share,
                 tech_share,
                 col_pop_req: doc.col_pop_req,
-                tech_alloc: doc.tech_alloc,
+                tech_alloc,
                 scan_r: (if prt_ss {
                     tc.scanner_range * 1.25
                 } else {
@@ -1575,8 +1673,16 @@ impl Simulation {
                 }) * scan_mult,
                 gate_range_sq: gate_range * gate_range,
                 cargo_cap: (tc.hull_freight.cargo * 0.75).clamp(45.0, 220.0),
-                freight_range: emp.ship_range(FleetClass::Freight),
-                col_range: emp.ship_range(FleetClass::Col),
+                freight_range: if ftl_unlocked {
+                    emp.ship_range(FleetClass::Freight)
+                } else {
+                    0.0
+                },
+                col_range: if ftl_unlocked {
+                    emp.ship_range(FleetClass::Col)
+                } else {
+                    0.0
+                },
                 col_i,
                 col_g,
                 base_step_dist: self.cfg.fleet_speed * warp_mult * ife_mult * DT,
@@ -1980,6 +2086,20 @@ impl Simulation {
             self.empires[e].race.doctrine.last_fit = st.res.round() as i32;
 
             if leveled_up {
+                if self.cfg.pre_ftl_start
+                    && !self.empires[e].ftl_announced
+                    && self.empires[e].tech_lv[2] >= FTL_PROPULSION_LV
+                {
+                    self.empires[e].ftl_announced = true;
+                    if !silent {
+                        let msg = format!(
+                            "🚀 {} achieved FTL breakthrough (Propulsion Lv {})!",
+                            self.empires[e].race.name, FTL_PROPULSION_LV as i32
+                        );
+                        let col = self.empires[e].race.color.clone();
+                        self.push_event(msg, &col);
+                    }
+                }
                 let prev_bship = self.empires[e].tech_cache.hull_battleship.name.clone();
                 let new_cache = EmpireTechCache::resolve(
                     &self.empires[e].tech_int_lv,
@@ -4016,6 +4136,7 @@ impl Simulation {
             let actions = {
                 let emp = &self.empires[e];
                 let tc = &emp.tech_cache;
+                let ftl = emp.is_ftl_unlocked(self.cfg.pre_ftl_start);
                 let (up_cr, up_bs, up_bm, up_col) = unit_powers[e];
                 let view = EmpireView {
                     emp_idx: e,
@@ -4050,9 +4171,9 @@ impl Simulation {
                     unit_power_bship: up_bs,
                     unit_power_bomber: up_bm,
                     unit_power_col: up_col,
-                    range_cruiser: emp.ship_range(FleetClass::Cruiser),
-                    range_bship: emp.ship_range(FleetClass::Battleship),
-                    range_bomber: emp.ship_range(FleetClass::Bomber),
+                    range_cruiser: if ftl { emp.ship_range(FleetClass::Cruiser) } else { 0.0 },
+                    range_bship: if ftl { emp.ship_range(FleetClass::Battleship) } else { 0.0 },
+                    range_bomber: if ftl { emp.ship_range(FleetClass::Bomber) } else { 0.0 },
                     cost_cruiser: emp.ship_mineral_cost(FleetClass::Cruiser),
                     cost_bship: emp.ship_mineral_cost(FleetClass::Battleship),
                     cost_bomber: emp.ship_mineral_cost(FleetClass::Bomber),
@@ -4104,7 +4225,16 @@ impl Simulation {
             log.extend(actions.iter().map(|a| (self.ticks, e, a.clone())));
         }
 
+        let ftl_unlocked = self.empires[e].is_ftl_unlocked(self.cfg.pre_ftl_start);
         for action in actions {
+            if !ftl_unlocked
+                && !matches!(
+                    action,
+                    GovernorAction::BuildStarbase { .. } | GovernorAction::BuildGarrison { .. }
+                )
+            {
+                continue;
+            }
             match action {
                 GovernorAction::BuildStargate { planet_idx } => {
                     if planet_idx >= n
@@ -6227,7 +6357,7 @@ impl Simulation {
             cargo_bora: 0.0,
             cargo_germ: 0.0,
             orbiting: false,
-            upkeep: fleet_type.upkeep() * (ship_count.max(1) as f32),
+            upkeep: self.empires[e].ship_upkeep(fleet_type) * (ship_count.max(1) as f32),
             ship_count: ship_count.max(1),
         });
     }
@@ -6343,6 +6473,10 @@ impl Simulation {
             "ignoreRacialTraits" => {
                 self.cfg.ignore_racial_traits = value >= 0.5;
                 self.refresh_all_tech_caches();
+            }
+            "preFtlStart" => {
+                self.cfg.pre_ftl_start = value >= 0.5;
+                needs_reset = true;
             }
             _ => {}
         }
@@ -6698,8 +6832,54 @@ impl Simulation {
                             ideal_rad_mr: col_pref.ideal_rad_mr,
                             ideal_water_pct: col_pref.ideal_water_pct,
                             ideal_atmo_density: col_pref.ideal_atmo_density,
+                            inbound_mission_owner: 0,
+                            inbound_mission_eta_yr: 0.0,
                         });
                     }
+                }
+            }
+        }
+        // Overlay active intra-system colonization missions currently in transit to uncolonized bodies
+        for m in &self.intra_missions {
+            if m.system_idx == i && m.body_idx < sys.bodies.len() {
+                let body = &mut sys.bodies[m.body_idx];
+                if body.live_state.is_none() {
+                    let e = (m.owner.saturating_sub(1)) as usize;
+                    let (owner_color, pref) = self
+                        .empires
+                        .get(e)
+                        .map(|emp| (emp.race.color.clone(), emp.race.hab_pref))
+                        .unwrap_or_else(|| {
+                            ("#94a3b8".to_string(), crate::types::HabPref::default())
+                        });
+                    let total_crust = (m.min_crust[0] + m.min_crust[1] + m.min_crust[2]).max(1.0);
+                    body.live_state = Some(crate::types::PlanetLiveStateView {
+                        owner: 0,
+                        owner_color,
+                        pop_norm: 0.0,
+                        has_starbase: false,
+                        has_stargate: false,
+                        has_jammer: false,
+                        mineral_tint: [
+                            m.min_crust[0] / total_crust,
+                            m.min_crust[1] / total_crust,
+                            m.min_crust[2] / total_crust,
+                        ],
+                        grav_g: m.grav_g,
+                        rad_mr: m.rad_mr,
+                        terra_pct: 0.0,
+                        native_temp_k: body.temp_k,
+                        native_rad_mr: m.rad_mr,
+                        native_water_pct: body.water_pct,
+                        native_atmo_density: body.atmo_density,
+                        native_body_type: None,
+                        ideal_temp_k: pref.ideal_temp_k,
+                        ideal_rad_mr: pref.ideal_rad_mr,
+                        ideal_water_pct: pref.ideal_water_pct,
+                        ideal_atmo_density: pref.ideal_atmo_density,
+                        inbound_mission_owner: m.owner,
+                        inbound_mission_eta_yr: (m.eta_ticks as f32) * DT,
+                    });
                 }
             }
         }
@@ -6813,15 +6993,64 @@ impl Simulation {
             }
         }
 
-        // 2. Staggered autonomous intra-system colonization (every 16 ticks per owned system -> negligible CPU)
+        // 1b. Advance active intra-system sublight/impulse colonization missions (O(m))
+        let mut arrived: Vec<(SecondaryColony, String, String)> = Vec::new();
+        let mut m_idx = 0;
+        while m_idx < self.intra_missions.len() {
+            let sys_i = self.intra_missions[m_idx].system_idx;
+            let owner = self.intra_missions[m_idx].owner;
+            if sys_i >= self.owner.len() || self.owner[sys_i] != owner || owner == 0 {
+                self.intra_missions.swap_remove(m_idx);
+                continue;
+            }
+            if self.intra_missions[m_idx].eta_ticks > 1 {
+                self.intra_missions[m_idx].eta_ticks -= 1;
+                m_idx += 1;
+                continue;
+            }
+            let m = self.intra_missions.swap_remove(m_idx);
+            let e = (m.owner - 1) as usize;
+            if e >= num_emp || self.secondary_colony_index.contains_key(&(m.system_idx, m.body_idx)) {
+                continue;
+            }
+            let ec = &emp_cache[e];
+            let eff_hab = (m.base_hab + ec.terra_bonus * 0.25).clamp(0.18, 1.10);
+            let max_pop = (eff_hab * 0.82 * ec.lv5_pop_mult).max(15.0);
+            let col = SecondaryColony {
+                system_idx: m.system_idx,
+                body_idx: m.body_idx,
+                owner: m.owner,
+                pop: m.seed_pop,
+                max_pop,
+                base_hab: m.base_hab,
+                mines: 2.0,
+                factories: 1.0,
+                min_surf: [0.0; 3],
+                min_crust: m.min_crust,
+                terra_pct: 0.0,
+                grav_g: m.grav_g,
+                rad_mr: m.rad_mr,
+            };
+            let emp_name = self.empires[e].race.name.clone();
+            let emp_col = self.empires[e].race.color.clone();
+            arrived.push((col, format!("{emp_name} colonized {}.", m.body_label), emp_col));
+        }
+        for (col, msg, color) in arrived {
+            let key = (col.system_idx, col.body_idx);
+            let idx = self.secondary_colonies.len();
+            self.secondary_colonies.push(col);
+            self.secondary_colony_index.insert(key, idx);
+            if !silent && self.secondary_colonies.len() <= 200 {
+                self.push_event(msg, &color);
+            }
+        }
+
+        // 2. Staggered autonomous intra-system colonization (AU-based travel time & escalating cost)
         const INTRA_COL_STRIDE: usize = 16;
-        const INTRA_COL_IRON_COST: f32 = 5.0;
-        const INTRA_COL_MIN_RES_RATE: f32 = 18.0;
         let n = self.owner.len();
         if self.secondary_col_checked_bio.len() != n {
             self.secondary_col_checked_bio.resize(n, 0);
         }
-        let mut new_colonies: Vec<(SecondaryColony, String, String)> = Vec::new();
 
         for i in 0..n {
             if (i + tick_usize) % INTRA_COL_STRIDE != 0 {
@@ -6836,6 +7065,10 @@ impl Simulation {
                 continue;
             }
             let bio_lv = self.empires[e].tech_lv[5];
+            let pro_lv = self.empires[e].tech_lv[2];
+            let ftl_unlocked = self.empires[e].is_ftl_unlocked(self.cfg.pre_ftl_start);
+            let (_, au_per_year, max_intra_au) = propulsion_intra_au_specs(pro_lv, ftl_unlocked);
+
             let bio_tier: u8 = if bio_lv >= 4.0 {
                 3
             } else if bio_lv >= 2.0 {
@@ -6843,10 +7076,24 @@ impl Simulation {
             } else {
                 1
             };
-            if self.secondary_col_checked_bio[i] >= bio_tier {
+            let pro_tier: u8 = if ftl_unlocked {
+                4
+            } else if pro_lv >= 2.0 {
+                3
+            } else if pro_lv >= 1.0 {
+                2
+            } else {
+                1
+            };
+            let tier_key: u8 = bio_tier * 8 + pro_tier;
+            if self.secondary_col_checked_bio[i] >= tier_key {
                 continue;
             }
-            if self.last_res[i] < INTRA_COL_MIN_RES_RATE || self.min_surf[i * 3] < INTRA_COL_IRON_COST {
+            // Limit to 1 active outbound intra-system mission per system at a time
+            if self.intra_missions.iter().any(|m| m.system_idx == i) {
+                continue;
+            }
+            if self.last_res[i] < 14.0 || self.min_surf[i * 3] < 12.0 || self.min_surf[i * 3 + 2] < 6.0 {
                 continue;
             }
             let ec = &emp_cache[e];
@@ -6856,11 +7103,18 @@ impl Simulation {
                 continue;
             }
 
-            // Lazily inspect this system's bodies to find the best uncolonized secondary world
+            // Lazily inspect this system's bodies to find the best reachable uncolonized secondary world
             let Some(sys) = self.get_star_system(i) else {
                 continue;
             };
-            let mut best_cand: Option<(usize, f32, &crate::types::SystemBodyView)> = None;
+            let primary_au = sys
+                .bodies
+                .get(sys.primary_index)
+                .map(|b| b.orbit_au)
+                .unwrap_or(1.0);
+            let mut best_cand: Option<(usize, f32, f32, f32, f32, &crate::types::SystemBodyView)> =
+                None;
+            let mut any_in_range_eligible = false;
 
             let pref = self.empires[e].race.hab_pref;
             for (b_idx, body) in sys.bodies.iter().enumerate() {
@@ -6870,7 +7124,12 @@ impl Simulation {
                 if self.secondary_colony_index.contains_key(&(i, b_idx)) {
                     continue;
                 }
-                let temp_fit = (1.0 - ((body.temp_k - pref.ideal_temp_k).abs() / 145.0)).clamp(0.15, 1.0);
+                let delta_au = (body.orbit_au - primary_au).abs().max(0.15);
+                if delta_au > max_intra_au {
+                    continue;
+                }
+                let temp_fit =
+                    (1.0 - ((body.temp_k - pref.ideal_temp_k).abs() / 145.0)).clamp(0.15, 1.0);
                 let base_hab = match body.body_type {
                     BodyType::Terrestrial => 0.48 + 0.42 * temp_fit,
                     BodyType::Oceanic => 0.44 + 0.38 * temp_fit,
@@ -6888,57 +7147,56 @@ impl Simulation {
                     }
                     _ => continue,
                 };
-                if best_cand.map_or(true, |(_, bh, _)| base_hab > bh) {
-                    best_cand = Some((b_idx, base_hab, body));
+                any_in_range_eligible = true;
+                let hostility = (1.0 - base_hab).clamp(0.05, 0.95);
+                let dist_factor = (1.0 + delta_au * 0.40).powf(1.12);
+                let iron_cost = (10.0 * dist_factor * (1.0 + hostility * 1.3)).min(160.0);
+                let germ_cost = (5.0 * dist_factor * (1.0 + hostility * 1.1)).min(95.0);
+                if self.min_surf[i * 3] < iron_cost || self.min_surf[i * 3 + 2] < germ_cost {
+                    continue;
+                }
+                // Prefer high habitability and closer AU orbits
+                let score = base_hab / (1.0 + delta_au * 0.12);
+                if best_cand.map_or(true, |(_, bs, _, _, _, _)| score > bs) {
+                    best_cand = Some((b_idx, score, base_hab, iron_cost, germ_cost, body));
                 }
             }
 
-            if let Some((b_idx, base_hab, body)) = best_cand {
+            if let Some((b_idx, _score, base_hab, iron_cost, germ_cost, body)) = best_cand {
+                let delta_au = (body.orbit_au - primary_au).abs().max(0.15);
+                let travel_years = delta_au / au_per_year.max(0.5);
+                let travel_ticks = (travel_years / DT).ceil().clamp(2.0, 240.0) as u32;
+
                 let seed_pop = (self.pop[i] * 0.06).clamp(3.0, 12.0);
                 self.pop[i] = (self.pop[i] - seed_pop).max(2.0);
-                self.min_surf[i * 3] = (self.min_surf[i * 3] - INTRA_COL_IRON_COST).max(0.0);
+                self.min_surf[i * 3] = (self.min_surf[i * 3] - iron_cost).max(0.0);
+                self.min_surf[i * 3 + 2] = (self.min_surf[i * 3 + 2] - germ_cost).max(0.0);
 
-                let eff_hab = (base_hab + ec.terra_bonus * 0.25).clamp(0.18, 1.10);
-                let max_pop = (eff_hab * 0.82 * ec.lv5_pop_mult).max(15.0);
-                let grav_g = (body.mass_earth as f32 / (body.radius_earth * body.radius_earth).max(0.05))
-                    .clamp(0.06, 3.2);
+                let grav_g = (body.mass_earth as f32
+                    / (body.radius_earth * body.radius_earth).max(0.05))
+                .clamp(0.06, 3.2);
                 let rad_mr = (42.0 / body.orbit_au.max(0.25)).clamp(8.0, 95.0);
-                let col = SecondaryColony {
+                let body_label = format!("{} ({:?})", body.name, body.body_type);
+                self.intra_missions.push(IntraSystemMission {
                     system_idx: i,
                     body_idx: b_idx,
                     owner: emp_u8,
-                    pop: seed_pop,
-                    max_pop,
+                    eta_ticks: travel_ticks,
+                    total_ticks: travel_ticks,
+                    seed_pop,
                     base_hab,
-                    mines: 2.0,
-                    factories: 1.0,
-                    min_surf: [0.0; 3],
                     min_crust: [
                         (body.mineral_richness[0] * 1400.0).max(120.0),
                         (body.mineral_richness[1] * 1400.0).max(120.0),
                         (body.mineral_richness[2] * 1400.0).max(120.0),
                     ],
-                    terra_pct: 0.0,
                     grav_g,
                     rad_mr,
-                };
-                let emp_name = self.empires[e].race.name.clone();
-                let emp_col = self.empires[e].race.color.clone();
-                let body_label = format!("{} ({:?})", body.name, body.body_type);
-                new_colonies.push((col, format!("{emp_name} colonized {body_label}."), emp_col));
-            } else {
-                // No eligible uncolonized bodies left at this Bio tech tier — skip future scans in O(1)
-                self.secondary_col_checked_bio[i] = bio_tier;
-            }
-        }
-
-        for (col, msg, color) in new_colonies {
-            let key = (col.system_idx, col.body_idx);
-            let idx = self.secondary_colonies.len();
-            self.secondary_colonies.push(col);
-            self.secondary_colony_index.insert(key, idx);
-            if !silent && self.secondary_colonies.len() <= 200 {
-                self.push_event(msg, &color);
+                    body_label,
+                });
+            } else if !any_in_range_eligible {
+                // No eligible uncolonized bodies left within current Bio/Propulsion reach — skip in O(1)
+                self.secondary_col_checked_bio[i] = tier_key;
             }
         }
     }
@@ -7325,6 +7583,7 @@ impl Simulation {
 
     pub fn take_hud_snapshot(&mut self) -> HudSnapshot {
         self.fill_render_buffers();
+        let pre_ftl = self.cfg.pre_ftl_start;
         let empires = self
             .empires
             .iter()
@@ -7340,6 +7599,8 @@ impl Simulation {
                 perks: emp.tech_cache.perk_mask,
                 doctrine: emp.race.doctrine.clone(),
                 loadout: emp.tech_cache.to_loadout_view(),
+                ftl_unlocked: emp.is_ftl_unlocked(pre_ftl),
+                propulsion_era: emp.propulsion_era_label(pre_ftl),
             })
             .collect();
 
@@ -8087,5 +8348,49 @@ mod tests {
 
         let hud = sim.take_hud_snapshot();
         assert_eq!(hud.secondary_colony_count, sim.secondary_colonies.len());
+    }
+
+    #[test]
+    fn pre_ftl_era_blocks_interstellar_until_pro3_and_escalates_tech_costs() {
+        let mut cfg = SimConfig::default();
+        cfg.galaxy_size = GalaxySize::Small;
+        cfg.pre_ftl_start = true;
+        let races = classic_races();
+        let num_emp = races.len();
+        let mut sim = Simulation::new(cfg, races);
+        sim.init(77, true);
+
+        // At start in Pre-FTL, no empire has FTL unlocked
+        let hud0 = sim.take_hud_snapshot();
+        assert!(hud0.empires.iter().all(|e| !e.ftl_unlocked));
+        let base_cost = sim.empires[0].ship_mineral_cost(FleetClass::Cruiser).0;
+        let base_upkeep = sim.empires[0].ship_upkeep(FleetClass::Cruiser);
+
+        // Step 40 ticks while still below PRO 3: no interstellar colonization occurs
+        for _ in 0..40 {
+            sim.step_tick(true);
+        }
+        let owned_early = sim.owner.iter().filter(|&&o| o > 0).count();
+        assert_eq!(
+            owned_early, num_emp,
+            "Pre-FTL empires must not colonize other star systems before Propulsion Lv 3"
+        );
+
+        // Advance empire 0 to PRO 10 & CON 10 and verify superlinear cost & upkeep escalation + FTL unlock
+        sim.empires[0].tech_pts[2] = points_for_tech_level(10);
+        sim.empires[0].tech_pts[3] = points_for_tech_level(10);
+        sim.empires[0].tech_pts[1] = points_for_tech_level(10);
+        sim.step_tick(true);
+        assert!(sim.empires[0].is_ftl_unlocked(true));
+        let high_cost = sim.empires[0].ship_mineral_cost(FleetClass::Cruiser).0;
+        let high_upkeep = sim.empires[0].ship_upkeep(FleetClass::Cruiser);
+        assert!(
+            high_cost > base_cost * 3.0,
+            "Expected superlinear ship mineral cost growth: base={base_cost}, high={high_cost}"
+        );
+        assert!(
+            high_upkeep > base_upkeep * 2.5,
+            "Expected superlinear fleet upkeep growth: base={base_upkeep}, high={high_upkeep}"
+        );
     }
 }

@@ -134,6 +134,7 @@ export interface SimConfig {
   growth: number;
   opLimit: number;
   ignoreRacialTraits: boolean;
+  preFtlStart?: boolean;
   scenarioModifiers: ScenarioModifiers;
 }
 
@@ -187,6 +188,8 @@ export interface EmpireSummaryView {
   perks: number;
   doctrine: Doctrine;
   loadout: EmpireLoadoutView;
+  ftlUnlocked?: boolean;
+  propulsionEra?: string;
 }
 
 export interface PlanetView {
@@ -451,6 +454,8 @@ export interface PlanetLiveStateView {
   idealRadMr?: number;
   idealWaterPct?: number;
   idealAtmoDensity?: number;
+  inboundMissionOwner?: number;
+  inboundMissionEtaYr?: number;
 }
 
 export interface MoonView {

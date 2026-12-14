@@ -19,6 +19,7 @@ import type {
 
 export interface InitialSimSettings {
   ignoreRacialTraits: boolean;
+  preFtlStart: boolean;
   scenarioModifiers: ScenarioModifiers;
   galaxySize: string;
   galaxyShape: string;

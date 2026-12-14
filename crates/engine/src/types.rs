@@ -913,6 +913,10 @@ pub struct EmpireSummaryView {
     pub perks: u8,
     pub doctrine: Doctrine,
     pub loadout: EmpireLoadoutView,
+    #[serde(default)]
+    pub ftl_unlocked: bool,
+    #[serde(default)]
+    pub propulsion_era: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1620,6 +1624,10 @@ pub struct PlanetLiveStateView {
     pub ideal_water_pct: f32,
     #[serde(default)]
     pub ideal_atmo_density: f32,
+    #[serde(default)]
+    pub inbound_mission_owner: u8,
+    #[serde(default)]
+    pub inbound_mission_eta_yr: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

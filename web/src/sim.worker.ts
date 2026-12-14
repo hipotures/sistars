@@ -218,6 +218,7 @@ self.onmessage = async (event: MessageEvent<MainToWorkerMsg>): Promise<void> => 
     if (msg.initialSettings) {
       const s = msg.initialSettings;
       if (s.ignoreRacialTraits) engine.update_param('ignoreRacialTraits', 1, msg.seed);
+      if (s.preFtlStart) engine.update_param('preFtlStart', 1, msg.seed);
       engine.set_scenario_modifiers(s.scenarioModifiers, msg.seed, false);
       if (s.wormholePairs !== 2) engine.update_param('wormholePairs', s.wormholePairs, msg.seed);
       if (s.crustRichness !== 800) engine.update_param('crustRichness', s.crustRichness, msg.seed);

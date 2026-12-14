@@ -361,6 +361,7 @@ export class UiController {
   public setConfig(cfg: SimConfig): void {
     this.lastConfig = cfg;
     getEl<HTMLInputElement>('p_ignoreRacialTraits').checked = cfg.ignoreRacialTraits;
+    getEl<HTMLInputElement>('p_preFtlStart').checked = Boolean(cfg.preFtlStart);
     getEl<HTMLSelectElement>('p_galaxySize').value = cfg.galaxySize;
     getEl<HTMLSelectElement>('p_galaxyShape').value = cfg.galaxyShape;
   }
@@ -487,6 +488,7 @@ export class UiController {
     const scen = getScenarioById(s.scenarioId);
     this.applyScenarioLocks(scen);
     getEl<HTMLInputElement>('p_ignoreRacialTraits').checked = s.ignoreRacialTraits;
+    getEl<HTMLInputElement>('p_preFtlStart').checked = s.preFtlStart;
     getEl<HTMLSelectElement>('p_galaxySize').value = s.galaxySize;
     getEl<HTMLSelectElement>('p_galaxyShape').value = s.galaxyShape;
 
@@ -1542,6 +1544,10 @@ export class UiController {
       const checked = (e.target as HTMLInputElement).checked;
       this.callbacks.onParamChange('ignoreRacialTraits', checked ? 1 : 0);
     });
+    getEl<HTMLInputElement>('p_preFtlStart').addEventListener('change', (e) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      this.callbacks.onParamChange('preFtlStart', checked ? 1 : 0);
+    });
 
     document.querySelectorAll<HTMLButtonElement>('[data-wh-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1865,7 +1871,9 @@ export class UiController {
       const gateEl = document.getElementById(`hudGate_${i}`);
       const badgeEl = document.getElementById(`hudTechB_${i}`);
       if (statEl) {
-        statEl.textContent = `${formatCompact(emp.stats.planets)}p · ${formatCompact(emp.stats.res)}R`;
+        const eraSuffix =
+          emp.ftlUnlocked === false && emp.propulsionEra ? ` · ${emp.propulsionEra}` : '';
+        statEl.textContent = `${formatCompact(emp.stats.planets)}p · ${formatCompact(emp.stats.res)}R${eraSuffix}`;
       }
       if (killEl) {
         killEl.textContent = formatCompact(emp.doctrine.kills);
@@ -2167,7 +2175,9 @@ export class UiController {
       const colonyBadge =
         ls && ls.owner > 0
           ? ` <span class="colony-badge" style="color:${bodyEmp?.color ?? ls.ownerColor};border-color:${bodyEmp?.color ?? ls.ownerColor}66;background:${bodyEmp?.color ?? ls.ownerColor}1f" title="Colonized by ${bodyEmp?.name ?? 'Empire'}">● ${Math.round(ls.popNorm * 100)}%</span>`
-          : '';
+          : ls && (ls.inboundMissionOwner ?? 0) > 0
+            ? ` <span class="colony-badge" style="color:${ls.ownerColor};border-color:${ls.ownerColor}66;background:${ls.ownerColor}18" title="Colonization expedition in transit (ETA ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)} yr)">🚀 ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)}y</span>`
+            : '';
       const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
       card.innerHTML = `
         <canvas class="sys-body-thumb" width="96" height="96"></canvas>
@@ -2451,6 +2461,23 @@ export class UiController {
             nameEl.appendChild(document.createTextNode(' '));
             nameEl.appendChild(badge);
           }
+        } else if (ls && (ls.inboundMissionOwner ?? 0) > 0) {
+          const col = ls.ownerColor;
+          const eta = (ls.inboundMissionEtaYr ?? 0).toFixed(1);
+          const txt = `🚀 ${eta}y`;
+          if (badge) {
+            if (badge.textContent !== txt) badge.textContent = txt;
+          } else {
+            badge = document.createElement('span');
+            badge.className = 'colony-badge';
+            badge.style.color = col;
+            badge.style.borderColor = `${col}66`;
+            badge.style.background = `${col}18`;
+            badge.title = `Colonization expedition in transit (ETA ${eta} yr)`;
+            badge.textContent = txt;
+            nameEl.appendChild(document.createTextNode(' '));
+            nameEl.appendChild(badge);
+          }
         } else if (badge) {
           badge.remove();
         }
@@ -2631,7 +2658,7 @@ export class UiController {
     const liveCells = ls
       ? `
         <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b>${radBarHtml}</div>
-        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta ${terraTier}">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
+        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : (ls.inboundMissionOwner ?? 0) > 0 ? `🚀 En route · ETA ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)} yr` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta ${terraTier}">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
         <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
       `
       : '';
@@ -3199,9 +3226,14 @@ export class UiController {
         const totalObj = sys.bodies.length + 1 + (sys.companionStar ? 1 : 0);
         getEl('inspSysMeta').textContent = `${starSummary} • ${totalObj} objects`;
 
-        // Structural key only (never popNorm!) so changing population never re-renders all 20 WebGL2 thumbnails
+        // Structural key only (never popNorm or ETA!) so changing numbers never re-renders all 20 WebGL2 thumbnails
         const colStructSig = sys.bodies
-          .map((b, bi) => (b.liveState && b.liveState.owner > 0 ? `${bi}:${b.liveState.owner}` : ''))
+          .map((b, bi) => {
+            if (!b.liveState) return '';
+            if (b.liveState.owner > 0) return `${bi}:${b.liveState.owner}`;
+            if ((b.liveState.inboundMissionOwner ?? 0) > 0) return `${bi}:m${b.liveState.inboundMissionOwner}`;
+            return '';
+          })
           .filter(Boolean)
           .join(',');
         const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${pl.hasEcmJammer ? 1 : 0}:${colStructSig}`;
@@ -3272,7 +3304,9 @@ export class UiController {
             const colonyBadge =
               ls && ls.owner > 0
                 ? ` <span class="colony-badge" style="color:${bodyEmp?.color ?? ls.ownerColor};border-color:${bodyEmp?.color ?? ls.ownerColor}66;background:${bodyEmp?.color ?? ls.ownerColor}1f" title="Colonized by ${bodyEmp?.name ?? 'Empire'}">● ${Math.round(ls.popNorm * 100)}%</span>`
-                : '';
+                : ls && (ls.inboundMissionOwner ?? 0) > 0
+                  ? ` <span class="colony-badge" style="color:${ls.ownerColor};border-color:${ls.ownerColor}66;background:${ls.ownerColor}18" title="Colonization expedition in transit (ETA ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)} yr)">🚀 ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)}y</span>`
+                  : '';
             const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
             const shortName = body.name.replace(/^System #\d+\s*/, '');
             const massTag = body.massEarth > 0 ? ` · ${formatAstrophysicalMass(body.massEarth)}` : '';
@@ -3299,16 +3333,19 @@ export class UiController {
           });
           this.applySystemMassScale(this.sysMassScale);
         } else {
-          // Fast in-place population % update with ZERO thumbnail re-rendering
+          // Fast in-place population % / inbound mission ETA update with ZERO thumbnail re-rendering
           const strip = getEl('inspSystemStrip');
           sys.bodies.forEach((body, idx) => {
             const ls = body.liveState;
-            if (!ls || ls.owner <= 0) return;
             const badge = strip.querySelector<HTMLElement>(
               `.insp-sys-card[data-body-idx="${idx}"] .colony-badge`,
             );
-            if (badge) {
+            if (!badge) return;
+            if (ls && ls.owner > 0) {
               const txt = `● ${Math.round(ls.popNorm * 100)}%`;
+              if (badge.textContent !== txt) badge.textContent = txt;
+            } else if (ls && (ls.inboundMissionOwner ?? 0) > 0) {
+              const txt = `🚀 ${(ls.inboundMissionEtaYr ?? 0).toFixed(1)}y`;
               if (badge.textContent !== txt) badge.textContent = txt;
             }
           });

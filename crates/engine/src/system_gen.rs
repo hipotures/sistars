@@ -1120,6 +1120,8 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     ideal_rad_mr: input.hab_pref.ideal_rad_mr,
                     ideal_water_pct: input.hab_pref.ideal_water_pct,
                     ideal_atmo_density: input.hab_pref.ideal_atmo_density,
+                    inbound_mission_owner: 0,
+                    inbound_mission_eta_yr: 0.0,
                 }),
             });
         } else {

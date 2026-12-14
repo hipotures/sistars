@@ -13,6 +13,7 @@ pub const MAX_POWER_HISTORY: usize = 300;
 pub const MAX_DEBRIS_FIELDS: usize = 45;
 pub const MAX_EVENT_LOG: usize = 5;
 pub const SHIP_COST_SCALE: f32 = 0.25;
+pub const FTL_PROPULSION_LV: f32 = 3.0;
 
 /// Cumulative research points required to reach each integer tech level 0..=26
 /// (Stars! progressive curve scaled for continuous-time SI-Stars pacing).
@@ -235,6 +236,8 @@ pub struct SimConfig {
     pub op_limit: f32,
     pub ignore_racial_traits: bool,
     #[serde(default)]
+    pub pre_ftl_start: bool,
+    #[serde(default)]
     pub scenario_modifiers: ScenarioModifiers,
 }
 
@@ -263,6 +266,7 @@ impl Default for SimConfig {
             growth: 0.12,
             op_limit: 10.0,
             ignore_racial_traits: false,
+            pre_ftl_start: false,
             scenario_modifiers: ScenarioModifiers::default(),
         }
     }

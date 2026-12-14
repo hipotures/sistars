@@ -139,6 +139,7 @@ async function bootstrap(): Promise<void> {
 
   const buildInitialLocalSettings = (): InitialSimSettings => ({
     ignoreRacialTraits: persisted.ignoreRacialTraits,
+    preFtlStart: persisted.preFtlStart,
     scenarioModifiers: getScenarioById(persisted.scenarioId).modifiers,
     galaxySize: persisted.galaxySize,
     galaxyShape: persisted.galaxyShape,
@@ -612,6 +613,7 @@ async function bootstrap(): Promise<void> {
     },
     onParamChange: (key, value) => {
       if (key === 'ignoreRacialTraits') persisted.ignoreRacialTraits = value !== 0;
+      else if (key === 'preFtlStart') persisted.preFtlStart = value !== 0;
       else if (key === 'wormholePairs') persisted.wormholePairs = value;
       else if (key === 'crustRichness') persisted.crustRichness = value;
       else if (key === 'gateCost') persisted.gateCost = value;

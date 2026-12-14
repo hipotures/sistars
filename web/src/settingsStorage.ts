@@ -37,6 +37,7 @@ export interface PersistedSettings {
   // World Rules & Galaxy Generator
   scenarioId: ScenarioId;
   ignoreRacialTraits: boolean;
+  preFtlStart: boolean;
   galaxySize: GalaxySize;
   galaxyShape: GalaxyShape;
   wormholePairs: number;
@@ -65,6 +66,7 @@ export const DEFAULT_SETTINGS: PersistedSettings = {
 
   scenarioId: 'standard',
   ignoreRacialTraits: false,
+  preFtlStart: true,
   galaxySize: 'small',
   galaxyShape: 'spiral',
   wormholePairs: 2,
@@ -135,6 +137,10 @@ export function loadPersistedSettings(): PersistedSettings {
         typeof parsed.ignoreRacialTraits === 'boolean'
           ? parsed.ignoreRacialTraits
           : DEFAULT_SETTINGS.ignoreRacialTraits,
+      preFtlStart:
+        typeof parsed.preFtlStart === 'boolean'
+          ? parsed.preFtlStart
+          : DEFAULT_SETTINGS.preFtlStart,
       galaxySize: gs,
       galaxyShape: gsh,
       wormholePairs: Math.round(clampNum(parsed.wormholePairs, DEFAULT_SETTINGS.wormholePairs, 0, 500)),
