@@ -924,9 +924,10 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
     let companion_star = generate_companion_star(&star, &mut rng);
 
     // Equilibrium orbital radius for the primary world: T_eq ~ 278 * L^0.25 / sqrt(a)
+    // Always anchored to native `base_temp_k` so terraforming/owner changes never shift orbits or body indices!
     let lum_quarter = star.luminosity_solar.powf(0.25);
     let frost_line_au = (2.7 * star.luminosity_solar.sqrt()).clamp(0.45, 14.0);
-    let primary_orbit_au = ((278.0 * lum_quarter / primary_temp_k.max(70.0)).powi(2))
+    let primary_orbit_au = ((278.0 * lum_quarter / base_temp_k.max(70.0)).powi(2))
         .clamp(0.12 * lum_quarter, 18.0 * lum_quarter);
 
     // 2. Dole/Fogg geometric Bode-like accretion spacing
@@ -997,12 +998,15 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         let name = format!("System #{} {}", input.planet_id, suffix);
 
         if idx == primary_index {
-            // Anchored Primary World: directly driven by SI-STARS simulation state
+            // Anchored Primary World: directly driven by SI-STARS simulation state.
+            // Use an isolated sub-RNG cloned from `rng` so terraforming or owner `HabPref`
+            // changes can NEVER perturb the main RNG stream for sibling planets, belts, or TNOs.
+            let mut primary_rng = rng.clone();
             let eff_hab = (input.base_hab + input.terra_bonus).clamp(0.05, 1.0);
             let radius_earth = grav_g.powf(0.45).clamp(0.55, 1.75);
-            // Compute exact native baseline (terra_bonus = 0) using a cloned RNG so main stream is untouched
+            // Compute exact native baseline (terra_bonus = 0) using a cloned RNG
             let (native_bt, native_water_pct, native_atmo_density) = if input.terra_bonus > 0.005 {
-                let mut native_rng = rng.clone();
+                let mut native_rng = primary_rng.clone();
                 let (n_bt, n_w, _, n_atmo, _, _, _, _, _, _, _) = classify_and_style_body(
                     star.star_kind,
                     orbit_au,
@@ -1039,7 +1043,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 false,
                 Some(eff_hab),
                 input.terra_bonus,
-                &mut rng,
+                &mut primary_rng,
             );
             let (final_native_water, final_native_atmo, final_native_bt) =
                 if input.terra_bonus > 0.005 {
@@ -1062,7 +1066,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 orbit_au,
                 frost_line_au,
                 moons_count,
-                &mut rng,
+                &mut primary_rng,
             );
             let actual_moons_count = moons.len() as u8;
             let primary_mass = (grav_g as f64) * (radius_earth as f64) * (radius_earth as f64);
@@ -1076,8 +1080,8 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 name,
                 orbit_au,
                 orbit_angle_rad: angle,
-                inclination_rad: rng.range(-0.04, 0.04),
-                eccentricity: rng.range(0.01, 0.04),
+                inclination_rad: primary_rng.range(-0.04, 0.04),
+                eccentricity: primary_rng.range(0.01, 0.04),
                 radius_earth,
                 mass_earth: primary_mass,
                 detail_tier: 1,
@@ -1775,5 +1779,56 @@ mod tests {
         }
         assert!(checked_cataclysmic > 0);
         assert!(checked_wd > 0);
+    }
+
+    #[test]
+    fn star_system_layout_is_invariant_under_terraforming_and_owner_change() {
+        let cold_pref = HabPref {
+            ideal_temp_k: 185.0,
+            ideal_grav_g: 0.72,
+            ideal_rad_mr: 45.0,
+            ideal_water_pct: 0.25,
+            ideal_atmo_density: 0.55,
+        };
+        let hot_pref = HabPref {
+            ideal_temp_k: 368.0,
+            ideal_grav_g: 1.45,
+            ideal_rad_mr: 52.0,
+            ideal_water_pct: 0.14,
+            ideal_atmo_density: 0.45,
+        };
+        for pid in 1..=100 {
+            let base_hab = 0.15 + ((pid * 37) % 80) as f32 / 100.0;
+            let mut inp0 = sample_input(pid, base_hab, 0.0, 0.0);
+            inp0.owner = 0;
+            let s0 = generate_star_system(&inp0);
+
+            let mut inp1 = sample_input(pid, base_hab, 0.42, 0.8);
+            inp1.owner = 2;
+            inp1.hab_pref = cold_pref;
+            let s1 = generate_star_system(&inp1);
+
+            let mut inp2 = sample_input(pid, base_hab, 0.45, 0.95);
+            inp2.owner = 5;
+            inp2.hab_pref = hot_pref;
+            let s2 = generate_star_system(&inp2);
+
+            for other in [&s1, &s2] {
+                assert_eq!(s0.primary_index, other.primary_index, "pid={pid}");
+                assert_eq!(s0.bodies.len(), other.bodies.len(), "pid={pid}");
+                for (bi, (b0, bo)) in s0.bodies.iter().zip(other.bodies.iter()).enumerate() {
+                    assert_eq!(b0.name, bo.name, "pid={pid} bi={bi}");
+                    assert!(
+                        (b0.orbit_au - bo.orbit_au).abs() < 1e-5,
+                        "pid={pid} bi={bi} orbit shifted {} -> {}",
+                        b0.orbit_au,
+                        bo.orbit_au
+                    );
+                    if bi != s0.primary_index {
+                        assert_eq!(b0.body_type, bo.body_type, "pid={pid} bi={bi}");
+                    }
+                }
+            }
+        }
     }
 }

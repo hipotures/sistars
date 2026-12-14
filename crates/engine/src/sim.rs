@@ -6593,7 +6593,18 @@ impl Simulation {
             .secondary_colony_index
             .range((i, 0)..=(i, usize::MAX))
         {
-            if body_idx < sys.bodies.len() {
+            if body_idx < sys.bodies.len()
+                && matches!(
+                    sys.bodies[body_idx].body_type,
+                    BodyType::Terrestrial
+                        | BodyType::Oceanic
+                        | BodyType::Desert
+                        | BodyType::Ice
+                        | BodyType::Volcanic
+                        | BodyType::Rock
+                        | BodyType::Dwarf
+                )
+            {
                 if let Some(col) = self.secondary_colonies.get(col_idx) {
                     if col.owner > 0 {
                         let e = (col.owner - 1) as usize;
