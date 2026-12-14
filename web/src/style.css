@@ -545,10 +545,14 @@ body:has(.drawer.open) #perfHud {
   letter-spacing: 0.01em;
 }
 
+.insp-stat b .terra-delta,
 .terra-delta {
+  display: inline;
   color: #34d399;
   font-size: 0.68rem;
   font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
 }
 
 .insp-sys-card .sys-body-thumb {
