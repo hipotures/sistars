@@ -2095,7 +2095,7 @@ export class UiController {
               ? `${sys.star.spectralClass} BD`
               : `${sys.star.spectralClass} Star`;
     const starCard = document.createElement('div');
-    starCard.className = 'sys-body-card';
+    starCard.className = 'sys-body-card hab-star';
     starCard.dataset.sysItem = 'star';
     starCard.innerHTML = `
       <canvas class="sys-body-thumb" width="96" height="96"></canvas>
@@ -2115,7 +2115,7 @@ export class UiController {
     if (sys.companionStar) {
       const st2 = sys.companionStar;
       const st2Card = document.createElement('div');
-      st2Card.className = 'sys-body-card';
+      st2Card.className = 'sys-body-card hab-star';
       st2Card.dataset.sysItem = 'star2';
       st2Card.innerHTML = `
         <canvas class="sys-body-thumb" width="96" height="96"></canvas>
@@ -2133,10 +2133,13 @@ export class UiController {
     }
 
     // 2. Orbiting planets in ascending AU order
+    const sysEmp = pl && pl.owner >= 0 ? this.lastHud?.empires[pl.owner] ?? null : null;
+    const primaryHab = pl?.hab ?? 0.5;
     sys.bodies.forEach((body, idx) => {
       const isPrimary = idx === sys.primaryIndex;
+      const habClass = this.getBodyHabClass(body, isPrimary, primaryHab);
       const card = document.createElement('div');
-      card.className = `sys-body-card${isPrimary ? ' primary' : ''}`;
+      card.className = `sys-body-card ${habClass}${isPrimary ? ' primary' : ''}`;
       card.dataset.sysItem = String(idx);
       card.dataset.detailTier = String(body.detailTier ?? 1);
       card.dataset.isPrimary = isPrimary ? '1' : '0';
@@ -2145,11 +2148,15 @@ export class UiController {
         (ls?.hasStargate ? '🌀' : '') +
         (ls?.hasJammer ? '📡' : '') +
         (ls?.hasStarbase ? '🛡' : '');
+      const colonyBadge =
+        isPrimary && sysEmp
+          ? ` <span class="colony-badge" style="color:${sysEmp.color};border-color:${sysEmp.color}66;background:${sysEmp.color}1f" title="Colonized by ${sysEmp.name}">● ${Math.round((ls?.popNorm ?? 0) * 100)}%</span>`
+          : '';
       const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
       card.innerHTML = `
         <canvas class="sys-body-thumb" width="96" height="96"></canvas>
         <div class="sys-body-meta">
-          <div class="sys-body-name" title="${body.name}">${isPrimary ? '★ ' : ''}${body.name.replace(/^System #\d+\s*/, '')}</div>
+          <div class="sys-body-name" title="${body.name}">${isPrimary ? '★ ' : ''}${body.name.replace(/^System #\d+\s*/, '')}${colonyBadge}</div>
           <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${moonTag} ${icons}</div>
         </div>
       `;
@@ -2381,10 +2388,38 @@ export class UiController {
     return null;
   }
 
+  private getBodyHabClass(
+    body: StarSystemView['bodies'][number],
+    isPrimary: boolean,
+    primaryHab: number,
+  ): string {
+    if (body.bodyType === 'Terrestrial' || body.bodyType === 'Oceanic') {
+      return isPrimary && primaryHab < 0.45 ? 'hab-terra' : 'hab-ready';
+    }
+    if (
+      body.bodyType === 'Desert' ||
+      body.bodyType === 'Ice' ||
+      body.bodyType === 'Volcanic' ||
+      body.bodyType === 'Rock' ||
+      body.bodyType === 'Dwarf'
+    ) {
+      return isPrimary && primaryHab >= 0.55 ? 'hab-ready' : 'hab-terra';
+    }
+    return 'hab-none';
+  }
+
   private selectModalItem(which: 'star' | 'star2' | { bodyIdx: number; moonIdx: number | null }): void {
     const sys = this.activeModalSystem;
     if (!sys) return;
     this.activeModalSelection = which;
+
+    // Starbase & stationed fleets orbit the primary colonized world only
+    const isPrimaryPlanet =
+      typeof which === 'object' && which.moonIdx === null && which.bodyIdx === sys.primaryIndex;
+    getEl('sysStarbaseWrap').style.display =
+      isPrimaryPlanet && this.activeModalStarbaseTier > 0 ? 'flex' : 'none';
+    getEl('sysOrbitFleetsWrap').style.display =
+      isPrimaryPlanet && this.activeModalOrbitFleets.length > 0 ? 'flex' : 'none';
 
     const selectedOrbitKey =
       which === 'star' || which === 'star2' ? which : String(which.bodyIdx);
@@ -2968,18 +3003,7 @@ export class UiController {
           // 2. All Orbiting Bodies (color-coded by habitability class, none selected by default)
           sys.bodies.forEach((body, idx) => {
             const isPrimary = idx === sys.primaryIndex;
-            let habClass = 'hab-none';
-            if (body.bodyType === 'Terrestrial' || body.bodyType === 'Oceanic') {
-              habClass = isPrimary && pl.hab < 0.45 ? 'hab-terra' : 'hab-ready';
-            } else if (
-              body.bodyType === 'Desert' ||
-              body.bodyType === 'Ice' ||
-              body.bodyType === 'Volcanic' ||
-              body.bodyType === 'Rock' ||
-              body.bodyType === 'Dwarf'
-            ) {
-              habClass = isPrimary && pl.hab >= 0.55 ? 'hab-ready' : 'hab-terra';
-            }
+            const habClass = this.getBodyHabClass(body, isPrimary, pl.hab);
             const card = document.createElement('div');
             card.className = `insp-sys-card ${habClass}`;
             card.dataset.detailTier = String(body.detailTier ?? 1);
@@ -2989,13 +3013,17 @@ export class UiController {
               (ls?.hasStargate ? ' 🌀' : '') +
               (ls?.hasJammer ? ' 📡' : '') +
               (ls?.hasStarbase ? ' 🛡' : '');
+            const colonyBadge =
+              isPrimary && emp
+                ? ` <span class="colony-badge" style="color:${emp.color};border-color:${emp.color}66;background:${emp.color}1f" title="Colonized by ${emp.name}">● ${Math.round((ls?.popNorm ?? 0) * 100)}%</span>`
+                : '';
             const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
             const shortName = body.name.replace(/^System #\d+\s*/, '');
             const massTag = body.massEarth > 0 ? ` · ${formatAstrophysicalMass(body.massEarth)}` : '';
             card.innerHTML = `
               <canvas class="sys-body-thumb" width="80" height="80"></canvas>
               <div class="sys-body-meta">
-                <div class="sys-body-name" title="${body.name}">${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${body.bodyType}</span></div>
+                <div class="sys-body-name" title="${body.name}">${isPrimary ? '★ ' : ''}${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${body.bodyType}</span>${colonyBadge}</div>
                 <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${massTag}${moonTag}${icons}</div>
               </div>
             `;

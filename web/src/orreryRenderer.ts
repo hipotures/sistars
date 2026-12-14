@@ -322,13 +322,72 @@ const PLANET_3D_FRAG = /* glsl */ `
     float sunRim = smoothstep(-0.28, 0.55, macroNdl);
     vec3 atmoGlow = uAtmoColor * fresnel * uAtmoDensity * (0.16 + 0.84 * sunRim);
 
-    // Night-side golden colony city lights on inhabited worlds
+    // Night-side organic colony city lights on inhabited worlds (3D spherical clusters, land-masked)
     float nightMask = smoothstep(0.08, -0.22, macroNdl);
-    vec2 grid = floor(vUv * vec2(160.0, 80.0));
-    float h = hash2(grid);
-    float cluster = hash2(floor(vUv * vec2(28.0, 14.0)));
-    float cityDot = step(0.84 - uPopNorm * 0.16, h) * step(0.45, cluster);
-    vec3 cityCol = vec3(1.0, 0.78, 0.38) * cityDot * uPopNorm * nightMask * 0.95;
+    vec3 cityCol = vec3(0.0);
+    if (uPopNorm > 0.01 && nightMask > 0.01) {
+      // Mask out oceans (blue-dominant albedo on water worlds) and extreme polar ice caps
+      float blueExcess = albedo.b - max(albedo.r, albedo.g) * 1.08;
+      float oceanMask = smoothstep(0.01, 0.08, blueExcess) * smoothstep(0.04, 0.18, uWaterPct);
+      float polarMask = 1.0 - smoothstep(0.76, 0.90, abs(vLocalDir.y));
+      float landMask = clamp((1.0 - oceanMask) * polarMask, 0.0, 1.0);
+
+      if (landMask > 0.02) {
+        vec3 seedShift = vec3(fract(uSeed * 0.0173) * 17.0, fract(uSeed * 0.0317) * 13.0, fract(uSeed * 0.0471) * 19.0);
+        vec3 sp = vLocalDir + seedShift * 0.04;
+
+        // Tier 1: Macro metropolitan region envelope (smooth circular hubs)
+        vec3 pM = sp * 11.5;
+        vec3 iM = floor(pM);
+        vec3 fM = fract(pM);
+        float metroEnv = 0.0;
+        for (int z = -1; z <= 1; z++) {
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec3 nb = vec3(float(x), float(y), float(z));
+              vec3 rnd = hash33p(iM + nb);
+              if (rnd.x > 0.42 + uPopNorm * 0.28) continue;
+              vec3 d = nb + 0.2 + 0.6 * rnd - fM;
+              metroEnv = max(metroEnv, exp(-dot(d, d) * 6.5));
+            }
+          }
+        }
+
+        // Tier 2: Individual bright urban cores & glowing town clusters (smooth round points, zero squares)
+        vec3 pC = sp * 46.0;
+        vec3 iC = floor(pC);
+        vec3 fC = fract(pC);
+        float cityCores = 0.0;
+        float cityHalo = 0.0;
+        for (int z = -1; z <= 1; z++) {
+          for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+              vec3 nb = vec3(float(x), float(y), float(z));
+              vec3 rnd = hash33p(iC + nb + vec3(19.1, 7.3, 31.7));
+              if (rnd.x > 0.35 + uPopNorm * 0.42) continue;
+              vec3 d = nb + 0.18 + 0.64 * rnd - fC;
+              float d2 = dot(d, d);
+              cityCores += exp(-d2 * 34.0) * (0.55 + 0.45 * rnd.y);
+              cityHalo += exp(-d2 * 9.5) * 0.28;
+            }
+          }
+        }
+
+        // Tier 3: Fine suburban / highway sparkle dots
+        vec3 pS = sp * 115.0;
+        vec3 iS = floor(pS);
+        vec3 fS = fract(pS);
+        vec3 rndS = hash33p(iS + vec3(41.2, 13.9, 5.7));
+        vec3 dS = (0.22 + 0.56 * rndS) - fS;
+        float fineDots = exp(-dot(dS, dS) * 28.0) * step(0.42 - uPopNorm * 0.20, rndS.z);
+
+        float intensity = metroEnv * (cityCores * 0.92 + cityHalo * 0.42 + fineDots * 0.55);
+        intensity *= landMask * nightMask * (0.45 + uPopNorm * 0.75);
+        vec3 warmAmber = vec3(1.0, 0.72, 0.30);
+        vec3 brightCore = vec3(1.0, 0.92, 0.70);
+        cityCol = mix(warmAmber, brightCore, clamp(cityCores * 0.75, 0.0, 1.0)) * min(intensity, 1.35);
+      }
+    }
 
     vec3 ambient = mix(vec3(0.055, 0.068, 0.105), vec3(0.018, 0.020, 0.026), uCraterStrength);
     vec3 lit = albedo * (ambient + uStarColor * diff * 1.18)
