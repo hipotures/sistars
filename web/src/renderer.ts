@@ -102,6 +102,7 @@ export class GalaxyRenderer {
   private fallbackCtx: CanvasRenderingContext2D | null = null;
   private fallbackToOverlay = false;
   private gpuBackend: WebGpuGalaxyBackend | null = null;
+  private lastCanvasDrawnInstances = 0;
 
   private worldW: number;
   private worldH: number;
@@ -186,6 +187,10 @@ export class GalaxyRenderer {
 
   public get backendName(): RenderBackendName {
     return this.gpuBackend ? 'WebGPU' : 'Canvas2D';
+  }
+
+  public get drawnInstanceCount(): number {
+    return this.gpuBackend ? this.gpuBackend.lastDrawnInstances : this.lastCanvasDrawnInstances;
   }
 
   public get hasActiveFx(): boolean {
@@ -567,6 +572,12 @@ export class GalaxyRenderer {
     fieldSettings: ScannerFieldSettings,
   ): void {
     const { hud, planetsBuf, fleetsBuf, debrisBuf } = frame;
+    this.lastCanvasDrawnInstances =
+      this.bgStars.length +
+      Math.floor(planetsBuf.length / PLANET_STRIDE) +
+      Math.floor(fleetsBuf.length / FLEET_STRIDE) +
+      Math.floor(debrisBuf.length / DEBRIS_STRIDE) +
+      hud.wormholes.length;
     const W = this.cssW;
     const H = this.cssH;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);

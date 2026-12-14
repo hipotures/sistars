@@ -394,9 +394,15 @@ body:has(.drawer.open) #perfHud {
   text-align: right;
 }
 
-#perfEnt {
+#perfSim {
   display: inline-block;
-  min-width: 13.5ch;
+  min-width: 12.5ch;
+  text-align: right;
+}
+
+#perfVis {
+  display: inline-block;
+  min-width: 6.5ch;
   text-align: right;
 }
 

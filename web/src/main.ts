@@ -570,7 +570,18 @@ async function bootstrap(): Promise<void> {
         workerWasmMs = 0;
         if (debugPerfEnabled) {
           const f = activeFrame();
-          ui.updatePerfHud(true, renderer.backendName, 0, 0, 0, 0, 0, f.hud.planetCount, f.hud.fleetCount);
+          ui.updatePerfHud(
+          true,
+          renderer.backendName,
+          0,
+          0,
+          0,
+          0,
+          0,
+          f.hud.planetCount,
+          f.hud.fleetCount,
+          renderer.drawnInstanceCount,
+        );
         }
       }
       if (newSpeed > 0 && historyViewIndex !== null) {
@@ -750,6 +761,7 @@ async function bootstrap(): Promise<void> {
         latestPerf.drawMs,
         f.hud.planetCount,
         f.hud.fleetCount,
+        renderer.drawnInstanceCount,
         f.hud.stepProfile,
       );
     },
@@ -1735,7 +1747,18 @@ async function bootstrap(): Promise<void> {
       transport.setSpeed(0);
       if (debugPerfEnabled) {
         const f = activeFrame();
-        ui.updatePerfHud(true, renderer.backendName, 0, 0, 0, 0, 0, f.hud.planetCount, f.hud.fleetCount);
+        ui.updatePerfHud(
+          true,
+          renderer.backendName,
+          0,
+          0,
+          0,
+          0,
+          0,
+          f.hud.planetCount,
+          f.hud.fleetCount,
+          renderer.drawnInstanceCount,
+        );
       }
     } else {
       speed = lastNonZeroSpeed;
@@ -1773,6 +1796,7 @@ async function bootstrap(): Promise<void> {
       0,
       lastHud.planetCount,
       lastHud.fleetCount,
+      renderer.drawnInstanceCount,
       lastHud.stepProfile,
     );
   }
@@ -1900,6 +1924,7 @@ async function bootstrap(): Promise<void> {
             latestPerf.drawMs,
             cur.hud.planetCount,
             cur.hud.fleetCount,
+            renderer.drawnInstanceCount,
             cur.hud.stepProfile,
           );
         }

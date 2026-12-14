@@ -1800,6 +1800,7 @@ export class WebGpuGalaxyBackend {
 
   private readonly bgStarsBuf: GPUBuffer;
   private readonly bgStarCount: number;
+  public lastDrawnInstances = 0;
   private readonly planetaryNebulaGpuBuf: DynamicGpuBuffer;
   private planetaryNebulaCount = 0;
 
@@ -2705,6 +2706,14 @@ export class WebGpuGalaxyBackend {
         pass.draw(6, fleetCount);
       }
     }
+
+    this.lastDrawnInstances =
+      this.bgStarCount +
+      this.planetaryNebulaCount +
+      planetCount +
+      fleetCount +
+      debrisCount +
+      Math.floor(dynLineVerts / 2);
 
     pass.end();
     this.device.queue.submit([encoder.finish()]);

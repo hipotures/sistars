@@ -627,9 +627,11 @@ export class UiController {
     wasmMs: number,
     uiMs: number,
     drawMs: number,
-    planets: number,
+    systems: number,
     fleets: number,
+    drawnVis: number,
     stepProfile?: HudSnapshot['stepProfile'],
+    simBodies = 0,
   ): void {
     const hud = getEl('perfHud');
     hud.classList.toggle('visible', enabled);
@@ -651,7 +653,9 @@ export class UiController {
     }
     getEl('perfUi').textContent = `${uiMs.toFixed(2)}ms`;
     getEl('perfDraw').textContent = `${drawMs.toFixed(2)}ms`;
-    getEl('perfEnt').textContent = `${planets}p / ${fleets}f`;
+    getEl('perfSim').textContent =
+      simBodies > 0 ? `${systems}s / ${simBodies}b / ${fleets}f` : `${systems}s / ${fleets}f`;
+    getEl('perfVis').textContent = `${drawnVis}`;
   }
 
   public updateTelemetryInfo(count: number, lastYear: number | null): void {
