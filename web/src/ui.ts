@@ -2421,6 +2421,16 @@ export class UiController {
         const card = strip.querySelector<HTMLElement>(`.sys-body-card[data-sys-item="${idx}"]`);
         if (!card) return;
         const ls = body.liveState;
+        const subEl = card.querySelector<HTMLElement>('.sys-body-sub');
+        if (subEl) {
+          const icons =
+            (ls?.hasStargate ? '🌀' : '') +
+            (ls?.hasJammer ? '📡' : '') +
+            (ls?.hasStarbase ? '🛡' : '');
+          const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
+          const subTxt = `${body.orbitAu.toFixed(2)} AU${moonTag}${icons ? ` ${icons}` : ''}`;
+          if (subEl.textContent !== subTxt) subEl.textContent = subTxt;
+        }
         const nameEl = card.querySelector<HTMLElement>('.sys-body-name');
         if (!nameEl) return;
         let badge = nameEl.querySelector<HTMLElement>('.colony-badge');
@@ -3194,7 +3204,7 @@ export class UiController {
           .map((b, bi) => (b.liveState && b.liveState.owner > 0 ? `${bi}:${b.liveState.owner}` : ''))
           .filter(Boolean)
           .join(',');
-        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${colStructSig}`;
+        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${pl.hasEcmJammer ? 1 : 0}:${colStructSig}`;
         if (stripKey !== this.lastSystemStripKey) {
           this.lastSystemStripKey = stripKey;
           const strip = getEl('inspSystemStrip');
