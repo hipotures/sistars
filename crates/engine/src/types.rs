@@ -829,6 +829,29 @@ pub enum StrategicCommand {
     },
 }
 
+/// Environmental habitability optimum for a species (drives terraforming direction & bar colors).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HabPref {
+    pub ideal_temp_k: f32,
+    pub ideal_grav_g: f32,
+    pub ideal_rad_mr: f32,
+    pub ideal_water_pct: f32,
+    pub ideal_atmo_density: f32,
+}
+
+impl Default for HabPref {
+    fn default() -> Self {
+        Self {
+            ideal_temp_k: 288.0,
+            ideal_grav_g: 1.0,
+            ideal_rad_mr: 28.0,
+            ideal_water_pct: 0.55,
+            ideal_atmo_density: 0.72,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RaceDef {
@@ -842,6 +865,8 @@ pub struct RaceDef {
     pub is_custom: bool,
     #[serde(default)]
     pub doctrine: Doctrine,
+    #[serde(default)]
+    pub hab_pref: HabPref,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1587,6 +1612,14 @@ pub struct PlanetLiveStateView {
     pub native_atmo_density: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_body_type: Option<BodyType>,
+    #[serde(default)]
+    pub ideal_temp_k: f32,
+    #[serde(default)]
+    pub ideal_rad_mr: f32,
+    #[serde(default)]
+    pub ideal_water_pct: f32,
+    #[serde(default)]
+    pub ideal_atmo_density: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

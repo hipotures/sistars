@@ -555,26 +555,57 @@ body:has(.drawer.open) #perfHud {
   letter-spacing: 0;
 }
 
+.insp-stat b .terra-delta.terra-mid,
+.terra-delta.terra-mid {
+  color: #fbbf24;
+}
+
+.insp-stat b .terra-delta.terra-poor,
+.terra-delta.terra-poor {
+  color: #f87171;
+}
+
 .terra-bar-wrap {
+  --tb-accent: #34d399;
+  --tb-accent-soft: rgba(16, 185, 129, 0.55);
+  --tb-track: rgba(52, 211, 153, 0.14);
+  --tb-border: rgba(52, 211, 153, 0.24);
+  --tb-glow: rgba(52, 211, 153, 0.75);
   margin-top: 5px;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
+.terra-bar-wrap.terra-mid {
+  --tb-accent: #fbbf24;
+  --tb-accent-soft: rgba(245, 158, 11, 0.55);
+  --tb-track: rgba(251, 191, 36, 0.14);
+  --tb-border: rgba(251, 191, 36, 0.28);
+  --tb-glow: rgba(251, 191, 36, 0.75);
+}
+
+.terra-bar-wrap.terra-poor {
+  --tb-accent: #f87171;
+  --tb-accent-soft: rgba(239, 68, 68, 0.55);
+  --tb-track: rgba(248, 113, 113, 0.14);
+  --tb-border: rgba(248, 113, 113, 0.28);
+  --tb-glow: rgba(248, 113, 113, 0.75);
+}
+
 .terra-bar-track {
   position: relative;
   height: 5px;
   border-radius: 999px;
-  background: rgba(52, 211, 153, 0.14);
-  border: 1px solid rgba(52, 211, 153, 0.24);
+  background: var(--tb-track);
+  border: 1px solid var(--tb-border);
   overflow: visible;
 }
 
 .terra-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), #34d399);
+  background: linear-gradient(90deg, var(--tb-accent-soft), var(--tb-accent));
 }
 
 .terra-bar-knob {
@@ -583,10 +614,10 @@ body:has(.drawer.open) #perfHud {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #ecfdf5;
-  border: 1.5px solid #10b981;
+  background: #f8fafc;
+  border: 1.5px solid var(--tb-accent);
   transform: translate(-50%, -50%);
-  box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+  box-shadow: 0 0 6px var(--tb-glow);
 }
 
 .insp-stat .terra-bar-ends {

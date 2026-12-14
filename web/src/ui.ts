@@ -2479,17 +2479,22 @@ export class UiController {
     const minArr = body.mineralRichness ?? [50, 50, 50];
     const minStr = `Fe ${Math.round(minArr[0])}% · Bo ${Math.round(minArr[1])}% · Ge ${Math.round(minArr[2])}%`;
 
+    const tierForCloseness = (c: number): 'terra-good' | 'terra-mid' | 'terra-poor' =>
+      c >= 0.72 ? 'terra-good' : c >= 0.38 ? 'terra-mid' : 'terra-poor';
+
     const renderTerraBar = (
       nativeVal: number,
       curVal: number,
       maxVal: number,
+      idealVal: number,
+      tier: 'terra-good' | 'terra-mid' | 'terra-poor',
       fmt: (v: number) => string,
     ): string => {
       const span = maxVal - nativeVal;
       if (Math.abs(span) < 1e-3) return '';
       const pct = Math.max(0, Math.min(100, ((curVal - nativeVal) / span) * 100));
       return `
-        <div class="terra-bar-wrap" title="Native ${fmt(nativeVal)} → Current ${fmt(curVal)} → Max terraformed ${fmt(maxVal)}">
+        <div class="terra-bar-wrap ${tier}" title="Species optimum: ${fmt(idealVal)} | Native ${fmt(nativeVal)} → Current ${fmt(curVal)} → Max ${fmt(maxVal)}">
           <div class="terra-bar-track">
             <div class="terra-bar-fill" style="width:${pct.toFixed(1)}%"></div>
             <div class="terra-bar-knob" style="left:${pct.toFixed(1)}%"></div>
@@ -2504,100 +2509,119 @@ export class UiController {
 
     const hasTerra = !!(ls && ls.terraPct > 0.5);
     const MAX_BLEND = 0.85;
+    const idealTemp = ls?.idealTempK && ls.idealTempK > 0 ? ls.idealTempK : 288;
+    const idealWater = ls?.idealWaterPct !== undefined && ls.idealWaterPct > 0 ? ls.idealWaterPct : 0.55;
+    const idealAtmo = ls?.idealAtmoDensity !== undefined && ls.idealAtmoDensity > 0 ? ls.idealAtmoDensity : 0.72;
+    const idealRad = ls?.idealRadMr && ls.idealRadMr > 0 ? ls.idealRadMr : 28;
+
+    const tempTier = tierForCloseness(1 - Math.abs(body.tempK - idealTemp) / 140);
     const tempDeltaK =
       hasTerra && ls?.nativeTempK && ls.nativeTempK > 0
         ? Math.round(body.tempK - ls.nativeTempK)
         : 0;
     const tempDeltaHtml =
       Math.abs(tempDeltaK) >= 2
-        ? ` <span class="terra-delta">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
+        ? ` <span class="terra-delta ${tempTier}">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
         : '';
     const tempBarHtml =
-      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0 && Math.abs(288 - ls.nativeTempK) >= 8
+      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0 && Math.abs(idealTemp - ls.nativeTempK) >= 8
         ? renderTerraBar(
             ls.nativeTempK,
             body.tempK,
-            ls.nativeTempK + (288 - ls.nativeTempK) * MAX_BLEND,
+            ls.nativeTempK + (idealTemp - ls.nativeTempK) * MAX_BLEND,
+            idealTemp,
+            tempTier,
             (v) => `${Math.round(v)} K`,
           )
         : '';
 
+    const waterTier = tierForCloseness(1 - Math.abs(body.waterPct - idealWater) / 0.55);
     const waterDeltaPct =
       hasTerra && ls?.nativeWaterPct !== undefined
         ? Math.round((body.waterPct - ls.nativeWaterPct) * 100)
         : 0;
     const waterDeltaHtml =
       Math.abs(waterDeltaPct) >= 2
-        ? ` <span class="terra-delta">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
+        ? ` <span class="terra-delta ${waterTier}">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
         : '';
     const waterMax =
       ls?.nativeWaterPct !== undefined
-        ? Math.min(0.92, ls.nativeWaterPct + Math.max(0, 0.55 - ls.nativeWaterPct) * MAX_BLEND * 0.85)
+        ? Math.max(0, Math.min(0.92, ls.nativeWaterPct + (idealWater - ls.nativeWaterPct) * MAX_BLEND * 0.85))
         : body.waterPct;
     const waterBarHtml =
-      hasTerra && ls?.nativeWaterPct !== undefined && waterMax - ls.nativeWaterPct >= 0.03
+      hasTerra && ls?.nativeWaterPct !== undefined && Math.abs(waterMax - ls.nativeWaterPct) >= 0.03
         ? renderTerraBar(
             ls.nativeWaterPct * 100,
             body.waterPct * 100,
             waterMax * 100,
+            idealWater * 100,
+            waterTier,
             (v) => `${Math.round(v)}%`,
           )
         : '';
 
+    const atmoTier = tierForCloseness(1 - Math.abs(body.atmoDensity - idealAtmo) / 0.65);
     const atmoDeltaPct =
       hasTerra && ls?.nativeAtmoDensity !== undefined
         ? Math.round((body.atmoDensity - ls.nativeAtmoDensity) * 100)
         : 0;
     const atmoDeltaHtml =
       Math.abs(atmoDeltaPct) >= 2
-        ? ` <span class="terra-delta">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
+        ? ` <span class="terra-delta ${atmoTier}">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
         : '';
     const atmoMax =
       ls?.nativeAtmoDensity !== undefined
-        ? Math.min(1.0, ls.nativeAtmoDensity + Math.max(0, 0.72 - ls.nativeAtmoDensity) * MAX_BLEND * 0.85)
+        ? Math.max(0, Math.min(1.0, ls.nativeAtmoDensity + (idealAtmo - ls.nativeAtmoDensity) * MAX_BLEND * 0.85))
         : body.atmoDensity;
     const atmoBarHtml =
-      hasTerra && ls?.nativeAtmoDensity !== undefined && atmoMax - ls.nativeAtmoDensity >= 0.03
+      hasTerra && ls?.nativeAtmoDensity !== undefined && Math.abs(atmoMax - ls.nativeAtmoDensity) >= 0.03
         ? renderTerraBar(
             ls.nativeAtmoDensity * 100,
             body.atmoDensity * 100,
             atmoMax * 100,
+            idealAtmo * 100,
+            atmoTier,
             (v) => `${Math.round(v)}%`,
           )
         : '';
 
+    const radTier = ls ? tierForCloseness(1 - Math.abs(ls.radMr - idealRad) / 45) : 'terra-good';
     const radDeltaMr =
       hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0
         ? Math.round(ls.radMr - ls.nativeRadMr)
         : 0;
     const radDeltaHtml =
       Math.abs(radDeltaMr) >= 2
-        ? ` <span class="terra-delta">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
+        ? ` <span class="terra-delta ${radTier}">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
         : '';
     const radBarHtml =
-      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0 && Math.abs(28 - ls.nativeRadMr) >= 4
+      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0 && Math.abs(idealRad - ls.nativeRadMr) >= 4
         ? renderTerraBar(
             ls.nativeRadMr,
             ls.radMr,
-            ls.nativeRadMr + (28 - ls.nativeRadMr) * (MAX_BLEND * 0.65),
+            ls.nativeRadMr + (idealRad - ls.nativeRadMr) * (MAX_BLEND * 0.65),
+            idealRad,
+            radTier,
             (v) => `${Math.round(v)} mR`,
           )
         : '';
 
+    const terraCap = ls ? Math.max(45, Math.ceil(ls.terraPct)) : 45;
+    const terraTier = ls ? tierForCloseness(ls.terraPct / terraCap) : 'terra-good';
     const terraOverallBarHtml =
       hasTerra && ls
-        ? renderTerraBar(0, ls.terraPct, Math.max(45, Math.ceil(ls.terraPct)), (v) => `+${Math.round(v)}%`)
+        ? renderTerraBar(0, ls.terraPct, terraCap, terraCap, terraTier, (v) => `+${Math.round(v)}%`)
         : '';
 
     const classLabel =
       ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
-        ? `${body.bodyType} <span class="terra-delta" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
+        ? `${body.bodyType} <span class="terra-delta terra-good" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
         : `${body.bodyType}`;
 
     const liveCells = ls
       ? `
         <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b>${radBarHtml}</div>
-        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
+        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta ${terraTier}">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
         <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
       `
       : '';

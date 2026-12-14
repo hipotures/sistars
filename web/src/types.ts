@@ -447,6 +447,10 @@ export interface PlanetLiveStateView {
   nativeWaterPct?: number;
   nativeAtmoDensity?: number;
   nativeBodyType?: BodyType;
+  idealTempK?: number;
+  idealRadMr?: number;
+  idealWaterPct?: number;
+  idealAtmoDensity?: number;
 }
 
 export interface MoonView {

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{
     BP_ALCHEMY2, BP_PHASE_DEF, BP_SCANNERS, BP_STARGATE, BP_TERRA, BP_WARP10, NUM_TECH_FIELDS,
 };
-use crate::types::{Doctrine, EmpireLoadoutView, RaceDef};
+use crate::types::{Doctrine, EmpireLoadoutView, HabPref, RaceDef};
 
 const TECHS_JSON: &str = include_str!("../../../data/craig-stars/techs.json");
 const RULES_JSON: &str = include_str!("../../../data/craig-stars/rules.json");
@@ -261,6 +261,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 win_rate: 17,
                 ..Doctrine::default()
             },
+            hab_pref: HabPref {
+                ideal_temp_k: 288.0,
+                ideal_grav_g: 1.00,
+                ideal_rad_mr: 28.0,
+                ideal_water_pct: 0.55,
+                ideal_atmo_density: 0.72,
+            },
         },
         RaceDef {
             id: "rabbitoids".to_string(),
@@ -286,6 +293,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 last_fit: 0,
                 win_rate: 17,
                 ..Doctrine::default()
+            },
+            hab_pref: HabPref {
+                ideal_temp_k: 276.0,
+                ideal_grav_g: 0.85,
+                ideal_rad_mr: 22.0,
+                ideal_water_pct: 0.65,
+                ideal_atmo_density: 0.78,
             },
         },
         RaceDef {
@@ -313,6 +327,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 win_rate: 17,
                 ..Doctrine::default()
             },
+            hab_pref: HabPref {
+                ideal_temp_k: 322.0,
+                ideal_grav_g: 1.35,
+                ideal_rad_mr: 42.0,
+                ideal_water_pct: 0.35,
+                ideal_atmo_density: 0.82,
+            },
         },
         RaceDef {
             id: "nucleids".to_string(),
@@ -338,6 +359,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 last_fit: 0,
                 win_rate: 17,
                 ..Doctrine::default()
+            },
+            hab_pref: HabPref {
+                ideal_temp_k: 302.0,
+                ideal_grav_g: 1.05,
+                ideal_rad_mr: 78.0,
+                ideal_water_pct: 0.40,
+                ideal_atmo_density: 0.60,
             },
         },
         RaceDef {
@@ -365,6 +393,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 win_rate: 16,
                 ..Doctrine::default()
             },
+            hab_pref: HabPref {
+                ideal_temp_k: 368.0,
+                ideal_grav_g: 1.65,
+                ideal_rad_mr: 62.0,
+                ideal_water_pct: 0.18,
+                ideal_atmo_density: 0.45,
+            },
         },
         RaceDef {
             id: "antethereals".to_string(),
@@ -390,6 +425,13 @@ pub fn classic_races() -> Vec<RaceDef> {
                 last_fit: 0,
                 win_rate: 16,
                 ..Doctrine::default()
+            },
+            hab_pref: HabPref {
+                ideal_temp_k: 185.0,
+                ideal_grav_g: 0.55,
+                ideal_rad_mr: 18.0,
+                ideal_water_pct: 0.28,
+                ideal_atmo_density: 0.50,
             },
         },
     ]

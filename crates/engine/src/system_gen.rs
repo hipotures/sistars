@@ -8,7 +8,8 @@
 use std::f32::consts::TAU;
 
 use crate::types::{
-    BodyType, MoonView, PlanetLiveStateView, StarKind, StarSystemView, StarView, SystemBodyView,
+    BodyType, HabPref, MoonView, PlanetLiveStateView, StarKind, StarSystemView, StarView,
+    SystemBodyView,
 };
 
 const ROMAN: [&str; 12] = [
@@ -32,6 +33,7 @@ pub struct PrimaryWorldInput {
     pub has_starbase: bool,
     pub has_stargate: bool,
     pub has_jammer: bool,
+    pub hab_pref: HabPref,
 }
 
 /// Deterministic SplitMix64 PRNG for isolated on-demand generation.
@@ -71,10 +73,11 @@ impl SysRng {
     }
 }
 
-/// Derive physically consistent `(grav_g, temp_k, rad_mr)` from `base_hab`, `terra_bonus`, and RNG.
+/// Derive physically consistent `(grav_g, temp_k, rad_mr)` from `base_hab`, `terra_bonus`, and owner `HabPref`.
 fn derive_primary_env(
     base_hab: f32,
     terra_bonus: f32,
+    hab_pref: HabPref,
     rng: &mut SysRng,
 ) -> (f32, f32, f32, f32, f32) {
     let h = base_hab.clamp(0.05, 1.0);
@@ -115,13 +118,13 @@ fn derive_primary_env(
     let base_temp_k = temp_k;
     let base_rad_mr = rad_mr;
 
-    // Live terraforming shifts temperature, gravity & radiation toward temperate Earth-like norms
+    // Live terraforming shifts temperature, gravity & radiation toward the owning race's ideal optimum
     let t = terra_bonus.clamp(0.0, 0.75);
     if t > 0.0 {
         let blend = (t * 1.45).min(0.85);
-        temp_k = temp_k + (288.0 - temp_k) * blend;
-        grav_g = grav_g + (1.0 - grav_g) * (blend * 0.55);
-        rad_mr = rad_mr + (28.0 - rad_mr) * (blend * 0.65);
+        temp_k = temp_k + (hab_pref.ideal_temp_k - temp_k) * blend;
+        grav_g = grav_g + (hab_pref.ideal_grav_g - grav_g) * (blend * 0.55);
+        rad_mr = rad_mr + (hab_pref.ideal_rad_mr - rad_mr) * (blend * 0.65);
     }
 
     (grav_g, temp_k, rad_mr, base_temp_k, base_rad_mr)
@@ -131,7 +134,8 @@ fn derive_primary_env(
 /// guaranteed to match `generate_star_system` regardless of terraforming state.
 pub fn classify_primary_star_kind(map_seed: u32, planet_id: usize, base_hab: f32) -> StarKind {
     let (mut rng, _) = SysRng::from_seed(map_seed, planet_id);
-    let (_, _, _, base_temp_k, base_rad_mr) = derive_primary_env(base_hab, 0.0, &mut rng);
+    let (_, _, _, base_temp_k, base_rad_mr) =
+        derive_primary_env(base_hab, 0.0, HabPref::default(), &mut rng);
     let _seed = rng.next_u32();
     let exotic_roll = rng.next_f32();
     if (base_rad_mr > 82.0 && exotic_roll < 0.04) || exotic_roll < 0.006 {
@@ -915,7 +919,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
 
     // 1. Derive primary world's astrophysical environment & matching host star (+ optional binary companion)
     let (grav_g, primary_temp_k, rad_mr, base_temp_k, base_rad_mr) =
-        derive_primary_env(input.base_hab, input.terra_bonus, &mut rng);
+        derive_primary_env(input.base_hab, input.terra_bonus, input.hab_pref, &mut rng);
     let star = generate_star(base_temp_k, base_rad_mr, &mut rng);
     let companion_star = generate_companion_star(&star, &mut rng);
 
@@ -1108,6 +1112,10 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     native_water_pct: final_native_water,
                     native_atmo_density: final_native_atmo,
                     native_body_type: final_native_bt,
+                    ideal_temp_k: input.hab_pref.ideal_temp_k,
+                    ideal_rad_mr: input.hab_pref.ideal_rad_mr,
+                    ideal_water_pct: input.hab_pref.ideal_water_pct,
+                    ideal_atmo_density: input.hab_pref.ideal_atmo_density,
                 }),
             });
         } else {
@@ -1594,6 +1602,7 @@ mod tests {
             has_starbase: true,
             has_stargate: true,
             has_jammer: true,
+            hab_pref: HabPref::default(),
         }
     }
 

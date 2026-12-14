@@ -6540,7 +6540,7 @@ impl Simulation {
         }
         let b = i * 3;
         let emp_u8 = self.owner[i];
-        let (owner_color, terra_bonus, max_pop) = if emp_u8 > 0 {
+        let (owner_color, terra_bonus, max_pop, owner_hab_pref) = if emp_u8 > 0 {
             let e = (emp_u8 - 1) as usize;
             let emp = &self.empires[e];
             let terra = (emp.tech_cache.terraform_ability / 100.0)
@@ -6557,9 +6557,14 @@ impl Simulation {
                 _ => 1.0,
             };
             let mp = eff_hab * 170.0 * (1.0 + emp.tech_lv[5] * 0.015) * prt_pop;
-            (emp.race.color.clone(), terra, mp.max(1.0))
+            (emp.race.color.clone(), terra, mp.max(1.0), emp.race.hab_pref)
         } else {
-            ("#94a3b8".to_string(), 0.0, (self.hab[i] * 170.0).max(1.0))
+            (
+                "#94a3b8".to_string(),
+                0.0,
+                (self.hab[i] * 170.0).max(1.0),
+                crate::types::HabPref::default(),
+            )
         };
 
         let input = PrimaryWorldInput {
@@ -6580,6 +6585,7 @@ impl Simulation {
             has_starbase: emp_u8 > 0 && self.starbase_tier.get(i).copied().unwrap_or(0) > 0,
             has_stargate: self.has_gate[i] != 0,
             has_jammer: self.planet_has_ecm_jammer(i),
+            hab_pref: owner_hab_pref,
         };
         let mut sys = generate_star_system(&input);
         // Overlay lazily materialized secondary colonies in this system
@@ -6591,11 +6597,13 @@ impl Simulation {
                 if let Some(col) = self.secondary_colonies.get(col_idx) {
                     if col.owner > 0 {
                         let e = (col.owner - 1) as usize;
-                        let col_owner_color = self
+                        let (col_owner_color, col_pref) = self
                             .empires
                             .get(e)
-                            .map(|emp| emp.race.color.clone())
-                            .unwrap_or_else(|| "#94a3b8".to_string());
+                            .map(|emp| (emp.race.color.clone(), emp.race.hab_pref))
+                            .unwrap_or_else(|| {
+                                ("#94a3b8".to_string(), crate::types::HabPref::default())
+                            });
                         let total_crust =
                             (col.min_crust[0] + col.min_crust[1] + col.min_crust[2]).max(1.0);
                         let body = &mut sys.bodies[body_idx];
@@ -6606,17 +6614,23 @@ impl Simulation {
                         let native_rad_mr = col.rad_mr;
                         let mut eff_rad_mr = col.rad_mr;
 
-                        // Live visual terraforming on secondary colonies
+                        // Live visual terraforming toward the owning species' environmental optimum
                         let t = col.terra_pct.clamp(0.0, 0.75);
                         if t > 0.005 {
                             let blend = (t * 1.45).min(0.85);
-                            body.temp_k = native_temp_k + (288.0 - native_temp_k) * blend;
+                            body.temp_k =
+                                native_temp_k + (col_pref.ideal_temp_k - native_temp_k) * blend;
                             body.water_pct = (native_water_pct
-                                + (0.55 - native_water_pct).max(0.0) * blend * 0.85)
+                                + (col_pref.ideal_water_pct - native_water_pct) * blend * 0.85)
                                 .clamp(0.0, 0.92);
-                            body.ice_pct = (body.ice_pct * (1.0 - blend * 0.65)).clamp(0.0, 1.0);
+                            let ice_melt = if col_pref.ideal_temp_k >= 250.0 {
+                                1.0 - blend * 0.65
+                            } else {
+                                1.0 + blend * 0.25
+                            };
+                            body.ice_pct = (body.ice_pct * ice_melt).clamp(0.0, 1.0);
                             body.atmo_density = (native_atmo_density
-                                + (0.72 - native_atmo_density).max(0.0) * blend * 0.85)
+                                + (col_pref.ideal_atmo_density - native_atmo_density) * blend * 0.85)
                                 .clamp(0.0, 1.0);
                             body.cloud_pct = (body.cloud_pct
                                 + (0.42 - body.cloud_pct).max(0.0) * blend * 0.80)
@@ -6626,7 +6640,8 @@ impl Simulation {
                                 body.atmo_color_rgb[c] =
                                     body.atmo_color_rgb[c] + (sky[c] - body.atmo_color_rgb[c]) * blend * 0.75;
                             }
-                            eff_rad_mr = native_rad_mr + (28.0 - native_rad_mr) * (blend * 0.65);
+                            eff_rad_mr =
+                                native_rad_mr + (col_pref.ideal_rad_mr - native_rad_mr) * (blend * 0.65);
                             if t >= 0.16
                                 && matches!(
                                     native_bt,
@@ -6668,6 +6683,10 @@ impl Simulation {
                             } else {
                                 None
                             },
+                            ideal_temp_k: col_pref.ideal_temp_k,
+                            ideal_rad_mr: col_pref.ideal_rad_mr,
+                            ideal_water_pct: col_pref.ideal_water_pct,
+                            ideal_atmo_density: col_pref.ideal_atmo_density,
                         });
                     }
                 }
@@ -6702,9 +6721,10 @@ impl Simulation {
                 continue;
             }
             if sys_owner != col.owner {
-                // System conquered -> secondary colony surrenders to new system owner
+                // System conquered -> secondary colony surrenders and begins re-terraforming toward new owner's HabPref
                 col.owner = sys_owner;
                 col.pop = (col.pop * 0.55).max(2.0);
+                col.terra_pct *= 0.25;
             }
 
             let e = (col.owner - 1) as usize;
@@ -6831,6 +6851,7 @@ impl Simulation {
             };
             let mut best_cand: Option<(usize, f32, &crate::types::SystemBodyView)> = None;
 
+            let pref = self.empires[e].race.hab_pref;
             for (b_idx, body) in sys.bodies.iter().enumerate() {
                 if b_idx == sys.primary_index {
                     continue;
@@ -6838,26 +6859,21 @@ impl Simulation {
                 if self.secondary_colony_index.contains_key(&(i, b_idx)) {
                     continue;
                 }
+                let temp_fit = (1.0 - ((body.temp_k - pref.ideal_temp_k).abs() / 145.0)).clamp(0.15, 1.0);
                 let base_hab = match body.body_type {
-                    BodyType::Terrestrial => {
-                        let temp_score = (1.0 - ((body.temp_k - 288.0).abs() / 110.0)).clamp(0.25, 1.0);
-                        0.55 + 0.35 * temp_score
-                    }
-                    BodyType::Oceanic => {
-                        let temp_score = (1.0 - ((body.temp_k - 285.0).abs() / 120.0)).clamp(0.25, 1.0);
-                        0.50 + 0.32 * temp_score
-                    }
+                    BodyType::Terrestrial => 0.48 + 0.42 * temp_fit,
+                    BodyType::Oceanic => 0.44 + 0.38 * temp_fit,
                     BodyType::Desert | BodyType::Ice => {
-                        if bio_lv < 2.0 {
+                        if bio_lv < 2.0 && temp_fit < 0.72 {
                             continue;
                         }
-                        0.32 + 0.18 * (1.0 - ((body.temp_k - 270.0).abs() / 220.0)).clamp(0.0, 1.0)
+                        0.28 + 0.34 * temp_fit
                     }
                     BodyType::Volcanic | BodyType::Rock | BodyType::Dwarf => {
-                        if bio_lv < 4.0 {
+                        if bio_lv < 4.0 && temp_fit < 0.78 {
                             continue;
                         }
-                        0.22 + 0.14 * body.mineral_richness[0].min(1.0)
+                        0.20 + 0.26 * temp_fit + 0.10 * body.mineral_richness[0].min(1.0)
                     }
                     _ => continue,
                 };
@@ -6958,6 +6974,7 @@ impl Simulation {
                     has_starbase: false,
                     has_stargate: false,
                     has_jammer: false,
+                    hab_pref: crate::types::HabPref::default(),
                 };
                 let sys = generate_star_system(&input);
                 let sys_label = format!("System #{}", i + 1);
