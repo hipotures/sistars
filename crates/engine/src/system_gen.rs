@@ -35,6 +35,7 @@ pub struct PrimaryWorldInput {
 }
 
 /// Deterministic SplitMix64 PRNG for isolated on-demand generation.
+#[derive(Clone)]
 struct SysRng {
     state: u64,
 }
@@ -995,6 +996,24 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             // Anchored Primary World: directly driven by SI-STARS simulation state
             let eff_hab = (input.base_hab + input.terra_bonus).clamp(0.05, 1.0);
             let radius_earth = grav_g.powf(0.45).clamp(0.55, 1.75);
+            // Compute exact native baseline (terra_bonus = 0) using a cloned RNG so main stream is untouched
+            let (native_bt, native_water_pct, native_atmo_density) = if input.terra_bonus > 0.005 {
+                let mut native_rng = rng.clone();
+                let (n_bt, n_w, _, n_atmo, _, _, _, _, _, _, _) = classify_and_style_body(
+                    star.star_kind,
+                    orbit_au,
+                    frost_line_au,
+                    base_temp_k,
+                    radius_earth,
+                    false,
+                    Some(input.base_hab.clamp(0.05, 1.0)),
+                    0.0,
+                    &mut native_rng,
+                );
+                (Some(n_bt), n_w, n_atmo)
+            } else {
+                (None, 0.0, 0.0)
+            };
             let (
                 body_type,
                 water_pct,
@@ -1018,6 +1037,16 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 input.terra_bonus,
                 &mut rng,
             );
+            let (final_native_water, final_native_atmo, final_native_bt) =
+                if input.terra_bonus > 0.005 {
+                    (
+                        native_water_pct,
+                        native_atmo_density,
+                        native_bt.filter(|&nb| nb != body_type),
+                    )
+                } else {
+                    (water_pct, atmo_density, None)
+                };
 
             let moons = generate_moons(
                 star.star_kind,
@@ -1074,6 +1103,11 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     grav_g,
                     rad_mr,
                     terra_pct: (input.terra_bonus * 100.0).clamp(0.0, 100.0),
+                    native_temp_k: base_temp_k,
+                    native_rad_mr: base_rad_mr,
+                    native_water_pct: final_native_water,
+                    native_atmo_density: final_native_atmo,
+                    native_body_type: final_native_bt,
                 }),
             });
         } else {

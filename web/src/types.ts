@@ -442,6 +442,11 @@ export interface PlanetLiveStateView {
   gravG: number;
   radMr: number;
   terraPct: number;
+  nativeTempK?: number;
+  nativeRadMr?: number;
+  nativeWaterPct?: number;
+  nativeAtmoDensity?: number;
+  nativeBodyType?: BodyType;
 }
 
 export interface MoonView {

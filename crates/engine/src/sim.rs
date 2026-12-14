@@ -6593,7 +6593,53 @@ impl Simulation {
                             .unwrap_or_else(|| "#94a3b8".to_string());
                         let total_crust =
                             (col.min_crust[0] + col.min_crust[1] + col.min_crust[2]).max(1.0);
-                        sys.bodies[body_idx].live_state = Some(crate::types::PlanetLiveStateView {
+                        let body = &mut sys.bodies[body_idx];
+                        let native_temp_k = body.temp_k;
+                        let native_water_pct = body.water_pct;
+                        let native_atmo_density = body.atmo_density;
+                        let native_bt = body.body_type;
+                        let native_rad_mr = col.rad_mr;
+                        let mut eff_rad_mr = col.rad_mr;
+
+                        // Live visual terraforming on secondary colonies
+                        let t = col.terra_pct.clamp(0.0, 0.75);
+                        if t > 0.005 {
+                            let blend = (t * 1.45).min(0.85);
+                            body.temp_k = native_temp_k + (288.0 - native_temp_k) * blend;
+                            body.water_pct = (native_water_pct
+                                + (0.55 - native_water_pct).max(0.0) * blend * 0.85)
+                                .clamp(0.0, 0.92);
+                            body.ice_pct = (body.ice_pct * (1.0 - blend * 0.65)).clamp(0.0, 1.0);
+                            body.atmo_density = (native_atmo_density
+                                + (0.72 - native_atmo_density).max(0.0) * blend * 0.85)
+                                .clamp(0.0, 1.0);
+                            body.cloud_pct = (body.cloud_pct
+                                + (0.42 - body.cloud_pct).max(0.0) * blend * 0.80)
+                                .clamp(0.0, 0.85);
+                            let sky = [0.35f32, 0.68, 0.98];
+                            for c in 0..3 {
+                                body.atmo_color_rgb[c] =
+                                    body.atmo_color_rgb[c] + (sky[c] - body.atmo_color_rgb[c]) * blend * 0.75;
+                            }
+                            eff_rad_mr = native_rad_mr + (28.0 - native_rad_mr) * (blend * 0.65);
+                            if t >= 0.16
+                                && matches!(
+                                    native_bt,
+                                    BodyType::Desert
+                                        | BodyType::Ice
+                                        | BodyType::Rock
+                                        | BodyType::Dwarf
+                                        | BodyType::Volcanic
+                                )
+                                && body.temp_k >= 242.0
+                                && body.temp_k <= 332.0
+                                && body.water_pct >= 0.18
+                            {
+                                body.body_type = BodyType::Terrestrial;
+                            }
+                        }
+
+                        body.live_state = Some(crate::types::PlanetLiveStateView {
                             owner: col.owner,
                             owner_color: col_owner_color,
                             pop_norm: (col.pop / col.max_pop.max(1.0)).clamp(0.0, 1.0),
@@ -6606,8 +6652,17 @@ impl Simulation {
                                 col.min_crust[2] / total_crust,
                             ],
                             grav_g: col.grav_g,
-                            rad_mr: col.rad_mr,
-                            terra_pct: col.terra_pct,
+                            rad_mr: eff_rad_mr,
+                            terra_pct: (col.terra_pct * 100.0).clamp(0.0, 100.0),
+                            native_temp_k,
+                            native_rad_mr,
+                            native_water_pct,
+                            native_atmo_density,
+                            native_body_type: if body.body_type != native_bt {
+                                Some(native_bt)
+                            } else {
+                                None
+                            },
                         });
                     }
                 }

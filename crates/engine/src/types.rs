@@ -1577,6 +1577,16 @@ pub struct PlanetLiveStateView {
     pub grav_g: f32,
     pub rad_mr: f32,
     pub terra_pct: f32,
+    #[serde(default)]
+    pub native_temp_k: f32,
+    #[serde(default)]
+    pub native_rad_mr: f32,
+    #[serde(default)]
+    pub native_water_pct: f32,
+    #[serde(default)]
+    pub native_atmo_density: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_body_type: Option<BodyType>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

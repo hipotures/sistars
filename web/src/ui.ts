@@ -2576,21 +2576,59 @@ export class UiController {
       return;
     }
 
+    const hasTerra = !!(ls && ls.terraPct > 0.5);
+    const tempDeltaK =
+      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0
+        ? Math.round(body.tempK - ls.nativeTempK)
+        : 0;
+    const tempDeltaHtml =
+      Math.abs(tempDeltaK) >= 2
+        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeTempK!)} K">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
+        : '';
+    const waterDeltaPct =
+      hasTerra && ls?.nativeWaterPct !== undefined
+        ? Math.round((body.waterPct - ls.nativeWaterPct) * 100)
+        : 0;
+    const waterDeltaHtml =
+      Math.abs(waterDeltaPct) >= 2
+        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeWaterPct! * 100)}% water">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
+        : '';
+    const atmoDeltaPct =
+      hasTerra && ls?.nativeAtmoDensity !== undefined
+        ? Math.round((body.atmoDensity - ls.nativeAtmoDensity) * 100)
+        : 0;
+    const atmoDeltaHtml =
+      Math.abs(atmoDeltaPct) >= 2
+        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeAtmoDensity! * 100)}% atmo">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
+        : '';
+    const radDeltaMr =
+      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0
+        ? Math.round(ls.radMr - ls.nativeRadMr)
+        : 0;
+    const radDeltaHtml =
+      Math.abs(radDeltaMr) >= 2
+        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeRadMr!)} mR">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
+        : '';
+    const classLabel =
+      ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
+        ? `${body.bodyType} <span class="terra-delta" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
+        : `${body.bodyType}`;
+
     const liveCells = ls
       ? `
-        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR</b></div>
-        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · +${Math.round(ls.terraPct)}% terra` : ''}</b></div>
+        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b></div>
+        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b></div>
         <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
       `
       : '';
 
     statsEl.innerHTML = `
-      <div class="insp-stat"><span>Classification</span><b>${body.bodyType}</b></div>
+      <div class="insp-stat"><span>Classification</span><b>${classLabel}</b></div>
       <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
       <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
-      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)</b></div>
-      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water · ${Math.round(body.icePct * 100)}% ice</b></div>
-      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo · ${Math.round(body.cloudPct * 100)}% clouds</b></div>
+      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)${tempDeltaHtml}</b></div>
+      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water${waterDeltaHtml} · ${Math.round(body.icePct * 100)}% ice</b></div>
+      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo${atmoDeltaHtml} · ${Math.round(body.cloudPct * 100)}% clouds</b></div>
       <div class="insp-stat"><span>Moons / Rings</span><b>${body.moonsCount} moons · ${body.hasRings ? 'Ringed' : 'No rings'}</b></div>
       <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       ${liveCells}

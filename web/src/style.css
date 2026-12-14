@@ -545,6 +545,12 @@ body:has(.drawer.open) #perfHud {
   letter-spacing: 0.01em;
 }
 
+.terra-delta {
+  color: #34d399;
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
 .insp-sys-card .sys-body-thumb {
   width: 40px;
   height: 40px;
