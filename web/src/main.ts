@@ -581,6 +581,8 @@ async function bootstrap(): Promise<void> {
           f.hud.planetCount,
           f.hud.fleetCount,
           renderer.drawnInstanceCount,
+          undefined,
+          f.hud.secondaryColonyCount ?? 0,
         );
         }
       }
@@ -763,6 +765,7 @@ async function bootstrap(): Promise<void> {
         f.hud.fleetCount,
         renderer.drawnInstanceCount,
         f.hud.stepProfile,
+        f.hud.secondaryColonyCount ?? 0,
       );
     },
     onDebugHistoryToggle: (enabled) => {
@@ -1758,6 +1761,8 @@ async function bootstrap(): Promise<void> {
           f.hud.planetCount,
           f.hud.fleetCount,
           renderer.drawnInstanceCount,
+          undefined,
+          f.hud.secondaryColonyCount ?? 0,
         );
       }
     } else {
@@ -1798,6 +1803,7 @@ async function bootstrap(): Promise<void> {
       lastHud.fleetCount,
       renderer.drawnInstanceCount,
       lastHud.stepProfile,
+      lastHud.secondaryColonyCount ?? 0,
     );
   }
   if (debugHistoryEnabled) {
@@ -1926,6 +1932,7 @@ async function bootstrap(): Promise<void> {
             cur.hud.fleetCount,
             renderer.drawnInstanceCount,
             cur.hud.stepProfile,
+            cur.hud.secondaryColonyCount ?? 0,
           );
         }
         perfFrames = 0;

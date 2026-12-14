@@ -1456,6 +1456,8 @@ pub struct HudSnapshot {
     pub events: Vec<HudEvent>,
     pub planet_count: usize,
     pub fleet_count: usize,
+    #[serde(default)]
+    pub secondary_colony_count: usize,
     pub space_battles_count: u32,
     pub invasions_count: u32,
     pub total_salvaged: u32,

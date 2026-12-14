@@ -327,6 +327,7 @@ export interface HudSnapshot {
   events: SimEventView[];
   planetCount: number;
   fleetCount: number;
+  secondaryColonyCount?: number;
   spaceBattlesCount: number;
   invasionsCount: number;
   totalSalvaged: number;

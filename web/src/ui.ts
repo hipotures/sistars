@@ -2133,7 +2133,6 @@ export class UiController {
     }
 
     // 2. Orbiting planets in ascending AU order
-    const sysEmp = pl && pl.owner >= 0 ? this.lastHud?.empires[pl.owner] ?? null : null;
     const primaryHab = pl?.hab ?? 0.5;
     sys.bodies.forEach((body, idx) => {
       const isPrimary = idx === sys.primaryIndex;
@@ -2144,13 +2143,14 @@ export class UiController {
       card.dataset.detailTier = String(body.detailTier ?? 1);
       card.dataset.isPrimary = isPrimary ? '1' : '0';
       const ls = body.liveState;
+      const bodyEmp = ls && ls.owner > 0 ? this.lastHud?.empires[ls.owner - 1] ?? null : null;
       const icons =
         (ls?.hasStargate ? '🌀' : '') +
         (ls?.hasJammer ? '📡' : '') +
         (ls?.hasStarbase ? '🛡' : '');
       const colonyBadge =
-        isPrimary && sysEmp
-          ? ` <span class="colony-badge" style="color:${sysEmp.color};border-color:${sysEmp.color}66;background:${sysEmp.color}1f" title="Colonized by ${sysEmp.name}">● ${Math.round((ls?.popNorm ?? 0) * 100)}%</span>`
+        ls && ls.owner > 0
+          ? ` <span class="colony-badge" style="color:${bodyEmp?.color ?? ls.ownerColor};border-color:${bodyEmp?.color ?? ls.ownerColor}66;background:${bodyEmp?.color ?? ls.ownerColor}1f" title="Colonized by ${bodyEmp?.name ?? 'Empire'}">● ${Math.round(ls.popNorm * 100)}%</span>`
           : '';
       const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
       card.innerHTML = `
@@ -2931,7 +2931,13 @@ export class UiController {
       insp.style.borderLeftColor = emp ? emp.color : 'var(--accent)';
       getEl('inspTitle').textContent = `System #${pl.id}`;
 
+      const colonizedCount = sys
+        ? sys.bodies.filter((b) => b.liveState && b.liveState.owner > 0).length
+        : emp
+          ? 1
+          : 0;
       const infraTags: string[] = [];
+      if (colonizedCount > 1) infraTags.push(`${colonizedCount} colonies`);
       if ((pl.starbaseTier ?? 0) > 0) infraTags.push(`🛡 ${pl.starbaseName ?? 'Starbase'}`);
       if (pl.hasGate) infraTags.push('🌀 Gate');
       if (pl.hasEcmJammer) infraTags.push('📡 ECM');
@@ -2950,7 +2956,11 @@ export class UiController {
         const totalObj = sys.bodies.length + 1 + (sys.companionStar ? 1 : 0);
         getEl('inspSysMeta').textContent = `${starSummary} • ${totalObj} objects`;
 
-        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${Math.round(pl.hab * 100)}`;
+        const colSig = sys.bodies
+          .map((b, bi) => (b.liveState && b.liveState.owner > 0 ? `${bi}:${Math.round(b.liveState.popNorm * 20)}` : ''))
+          .filter(Boolean)
+          .join(',');
+        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${Math.round(pl.hab * 100)}:${colSig}`;
         if (stripKey !== this.lastSystemStripKey) {
           this.lastSystemStripKey = stripKey;
           const strip = getEl('inspSystemStrip');
@@ -3009,13 +3019,14 @@ export class UiController {
             card.dataset.detailTier = String(body.detailTier ?? 1);
             card.dataset.isPrimary = isPrimary ? '1' : '0';
             const ls = body.liveState;
+            const bodyEmp = ls && ls.owner > 0 ? this.lastHud?.empires[ls.owner - 1] ?? null : null;
             const icons =
               (ls?.hasStargate ? ' 🌀' : '') +
               (ls?.hasJammer ? ' 📡' : '') +
               (ls?.hasStarbase ? ' 🛡' : '');
             const colonyBadge =
-              isPrimary && emp
-                ? ` <span class="colony-badge" style="color:${emp.color};border-color:${emp.color}66;background:${emp.color}1f" title="Colonized by ${emp.name}">● ${Math.round((ls?.popNorm ?? 0) * 100)}%</span>`
+              ls && ls.owner > 0
+                ? ` <span class="colony-badge" style="color:${bodyEmp?.color ?? ls.ownerColor};border-color:${bodyEmp?.color ?? ls.ownerColor}66;background:${bodyEmp?.color ?? ls.ownerColor}1f" title="Colonized by ${bodyEmp?.name ?? 'Empire'}">● ${Math.round(ls.popNorm * 100)}%</span>`
                 : '';
             const moonTag = body.moonsCount > 0 ? ` · ${body.moonsCount}m` : '';
             const shortName = body.name.replace(/^System #\d+\s*/, '');

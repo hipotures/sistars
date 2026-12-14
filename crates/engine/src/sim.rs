@@ -251,6 +251,25 @@ fn starbase_upkeep(tier: u8) -> f32 {
     }
 }
 
+/// Lazily materialized secondary colony on a non-primary body inside a star system.
+/// Uses 0 bytes of RAM for uncolonized worlds; created only when an empire expands intra-system.
+#[derive(Debug, Clone)]
+pub struct SecondaryColony {
+    pub system_idx: usize,
+    pub body_idx: usize,
+    pub owner: u8,
+    pub pop: f32,
+    pub max_pop: f32,
+    pub base_hab: f32,
+    pub mines: f32,
+    pub factories: f32,
+    pub min_surf: [f32; 3],
+    pub min_crust: [f32; 3],
+    pub terra_pct: f32,
+    pub grav_g: f32,
+    pub rad_mr: f32,
+}
+
 /// Per-empire precomputed tick constants to avoid string comparisons and redundant math in inner loops.
 #[derive(Debug, Clone, Copy, Default)]
 struct EmpireTickCache {
@@ -466,6 +485,8 @@ pub struct Simulation {
     pub fleets: Vec<Fleet>,
     pub wormholes: Vec<Wormhole>,
     pub debris_fields: Vec<DebrisField>,
+    pub secondary_colonies: Vec<SecondaryColony>,
+    pub secondary_colony_index: std::collections::BTreeMap<(usize, usize), usize>,
     pub pending_combat_fx: Vec<CombatFx>,
     pub pending_jump_fx: Vec<JumpFx>,
     pub power_history: Vec<Vec<f32>>,
@@ -590,6 +611,8 @@ impl Simulation {
             fleets: Vec::new(),
             wormholes: Vec::new(),
             debris_fields: Vec::new(),
+            secondary_colonies: Vec::new(),
+            secondary_colony_index: std::collections::BTreeMap::new(),
             pending_combat_fx: Vec::new(),
             pending_jump_fx: Vec::new(),
             power_history: Vec::new(),
@@ -1310,6 +1333,8 @@ impl Simulation {
         self.orbit_count.clear();
         self.orbit_count.resize(n, 0);
         self.debris_fields.clear();
+        self.secondary_colonies.clear();
+        self.secondary_colony_index.clear();
         self.pending_combat_fx.clear();
         self.pending_jump_fx.clear();
         self.power_history.clear();
@@ -1918,6 +1943,9 @@ impl Simulation {
                 self.pop[i] * ec.bio_growth_mult * startup_factor * (1.0 - self.pop[i] / max_pop);
             self.pop[i] = (self.pop[i] + growth_delta).max(1.0).min(max_pop);
         }
+
+        // 1d-bis. Secondary intra-system colonies (lazy sparse multi-planet colonization & economy)
+        self.step_secondary_colonies(&emp_cache, tick_usize, silent);
 
         // 1e. Execute isolated Empire Governor (`governor.rs`) using strictly Fog-of-War-filtered `EmpireView`
         if self.ai_enabled {
@@ -6548,7 +6576,268 @@ impl Simulation {
             has_stargate: self.has_gate[i] != 0,
             has_jammer: self.planet_has_ecm_jammer(i),
         };
-        Some(generate_star_system(&input))
+        let mut sys = generate_star_system(&input);
+        // Overlay lazily materialized secondary colonies in this system
+        for (&(_, body_idx), &col_idx) in self
+            .secondary_colony_index
+            .range((i, 0)..=(i, usize::MAX))
+        {
+            if body_idx < sys.bodies.len() {
+                if let Some(col) = self.secondary_colonies.get(col_idx) {
+                    if col.owner > 0 {
+                        let e = (col.owner - 1) as usize;
+                        let col_owner_color = self
+                            .empires
+                            .get(e)
+                            .map(|emp| emp.race.color.clone())
+                            .unwrap_or_else(|| "#94a3b8".to_string());
+                        let total_crust =
+                            (col.min_crust[0] + col.min_crust[1] + col.min_crust[2]).max(1.0);
+                        sys.bodies[body_idx].live_state = Some(crate::types::PlanetLiveStateView {
+                            owner: col.owner,
+                            owner_color: col_owner_color,
+                            pop_norm: (col.pop / col.max_pop.max(1.0)).clamp(0.0, 1.0),
+                            has_starbase: false,
+                            has_stargate: false,
+                            has_jammer: false,
+                            mineral_tint: [
+                                col.min_crust[0] / total_crust,
+                                col.min_crust[1] / total_crust,
+                                col.min_crust[2] / total_crust,
+                            ],
+                            grav_g: col.grav_g,
+                            rad_mr: col.rad_mr,
+                            terra_pct: col.terra_pct,
+                        });
+                    }
+                }
+            }
+        }
+        Some(sys)
+    }
+
+    /// Updates all materialized secondary colonies and runs staggered autonomous intra-system colonization.
+    fn step_secondary_colonies(
+        &mut self,
+        emp_cache: &[EmpireTickCache; MAX_EMPIRES],
+        tick_usize: usize,
+        silent: bool,
+    ) {
+        let num_emp = self.empires.len();
+
+        // 1. Tick existing secondary colonies (O(k) where k = materialized secondary colonies)
+        let mut removed_any = false;
+        for col in &mut self.secondary_colonies {
+            let sys_i = col.system_idx;
+            if sys_i >= self.owner.len() {
+                col.owner = 0;
+                removed_any = true;
+                continue;
+            }
+            let sys_owner = self.owner[sys_i];
+            if sys_owner == 0 {
+                // Primary world glassed/abandoned -> secondary outposts collapse
+                col.owner = 0;
+                removed_any = true;
+                continue;
+            }
+            if sys_owner != col.owner {
+                // System conquered -> secondary colony surrenders to new system owner
+                col.owner = sys_owner;
+                col.pop = (col.pop * 0.55).max(2.0);
+            }
+
+            let e = (col.owner - 1) as usize;
+            if e >= num_emp {
+                continue;
+            }
+            let ec = &emp_cache[e];
+
+            // Gradual local terraforming up to empire's terraforming ability
+            let target_terra = ec.terra_bonus.min(0.45);
+            if col.terra_pct < target_terra {
+                col.terra_pct = (col.terra_pct + 0.008 * DT).min(target_terra);
+            }
+            let eff_hab = (col.base_hab + col.terra_pct).clamp(0.15, 1.10);
+            col.max_pop = (eff_hab * 0.82 * ec.lv5_pop_mult).max(15.0);
+
+            // Local mining & factory output (fed into system's primary surface pool & empire stats)
+            let pop_frac = (col.pop / col.max_pop).clamp(0.0, 1.0);
+            let act_mines = col.mines.min(col.pop * 1.4);
+            let act_fac = col.factories.min(col.pop * 1.4);
+            let base_idx = sys_i * 3;
+            for m in 0..3 {
+                let conc = (col.min_crust[m] / 420.0).clamp(0.08, 1.0);
+                let ext = (act_mines * 0.14 * conc * ec.mining_mult * DT).min(col.min_crust[m]);
+                col.min_crust[m] -= ext;
+                // Transfer extracted ore straight to system's main stockpile (intra-system mass drivers/shuttles)
+                self.min_surf[base_idx + m] += ext;
+            }
+
+            let res_gen = ((col.pop * 0.65 + act_fac * ec.fac_efficiency) * ec.sprawl * DT).max(0.0);
+            if res_gen > 0.0 {
+                // Local growth of mines & factories, remainder flows into system shipyard & empire research
+                let cap_m = col.max_pop * 1.25;
+                let cap_f = col.max_pop * 1.25;
+                let mut rem = res_gen;
+                if col.mines < cap_m {
+                    let spend = (rem * 0.25).min((cap_m - col.mines) * 2.5);
+                    col.mines += spend / 2.5;
+                    rem -= spend;
+                }
+                if col.factories < cap_f {
+                    let spend = (rem * 0.30).min((cap_f - col.factories) * 3.0);
+                    col.factories += spend / 3.0;
+                    rem -= spend;
+                }
+                let spent_tech = rem * ec.tech_share;
+                let ship_contrib = (rem - spent_tech).max(0.0) * 0.75;
+                self.ship_prod_buf[sys_i] += ship_contrib;
+                if spent_tech > 0.0 {
+                    let tech_gain = spent_tech * ec.research_mult;
+                    for f in 0..NUM_TECH_FIELDS {
+                        self.empires[e].tech_pts[f] += tech_gain * ec.tech_alloc[f];
+                    }
+                }
+                self.tick_stats[e].res += res_gen;
+                self.tick_stats[e].factories += col.factories;
+            }
+
+            // Logistic population growth
+            let startup = if col.pop < 12.0 {
+                0.45 + 0.55 * (col.pop / 12.0)
+            } else {
+                1.0
+            };
+            let growth = col.pop * ec.bio_growth_mult * startup * (1.0 - pop_frac);
+            col.pop = (col.pop + growth).clamp(1.0, col.max_pop);
+        }
+
+        if removed_any {
+            self.secondary_colonies.retain(|c| c.owner > 0);
+            self.secondary_colony_index.clear();
+            for (idx, col) in self.secondary_colonies.iter().enumerate() {
+                self.secondary_colony_index
+                    .insert((col.system_idx, col.body_idx), idx);
+            }
+        }
+
+        // 2. Staggered autonomous intra-system colonization (every 16 ticks per owned system -> negligible CPU)
+        const INTRA_COL_STRIDE: usize = 16;
+        const INTRA_COL_IRON_COST: f32 = 5.0;
+        const INTRA_COL_MIN_RES_RATE: f32 = 18.0;
+        let n = self.owner.len();
+        let mut new_colonies: Vec<(SecondaryColony, String, String)> = Vec::new();
+
+        for i in 0..n {
+            if (i + tick_usize) % INTRA_COL_STRIDE != 0 {
+                continue;
+            }
+            let emp_u8 = self.owner[i];
+            if emp_u8 == 0 {
+                continue;
+            }
+            let e = (emp_u8 - 1) as usize;
+            if e >= num_emp {
+                continue;
+            }
+            if self.last_res[i] < INTRA_COL_MIN_RES_RATE || self.min_surf[i * 3] < INTRA_COL_IRON_COST {
+                continue;
+            }
+            let ec = &emp_cache[e];
+            let eff_primary_hab = (self.hab[i] + ec.terra_bonus).min(1.15);
+            let primary_max_pop = (eff_primary_hab * ec.lv5_pop_mult).max(20.0);
+            if self.pop[i] < primary_max_pop * 0.30 {
+                continue;
+            }
+
+            // Lazily inspect this system's bodies to find the best uncolonized secondary world
+            let Some(sys) = self.get_star_system(i) else {
+                continue;
+            };
+            let bio_lv = self.empires[e].tech_lv[5];
+            let mut best_cand: Option<(usize, f32, &crate::types::SystemBodyView)> = None;
+
+            for (b_idx, body) in sys.bodies.iter().enumerate() {
+                if b_idx == sys.primary_index {
+                    continue;
+                }
+                if self.secondary_colony_index.contains_key(&(i, b_idx)) {
+                    continue;
+                }
+                let base_hab = match body.body_type {
+                    BodyType::Terrestrial => {
+                        let temp_score = (1.0 - ((body.temp_k - 288.0).abs() / 110.0)).clamp(0.25, 1.0);
+                        0.55 + 0.35 * temp_score
+                    }
+                    BodyType::Oceanic => {
+                        let temp_score = (1.0 - ((body.temp_k - 285.0).abs() / 120.0)).clamp(0.25, 1.0);
+                        0.50 + 0.32 * temp_score
+                    }
+                    BodyType::Desert | BodyType::Ice => {
+                        if bio_lv < 2.0 {
+                            continue;
+                        }
+                        0.32 + 0.18 * (1.0 - ((body.temp_k - 270.0).abs() / 220.0)).clamp(0.0, 1.0)
+                    }
+                    BodyType::Volcanic | BodyType::Rock | BodyType::Dwarf => {
+                        if bio_lv < 4.0 {
+                            continue;
+                        }
+                        0.22 + 0.14 * body.mineral_richness[0].min(1.0)
+                    }
+                    _ => continue,
+                };
+                if best_cand.map_or(true, |(_, bh, _)| base_hab > bh) {
+                    best_cand = Some((b_idx, base_hab, body));
+                }
+            }
+
+            if let Some((b_idx, base_hab, body)) = best_cand {
+                let seed_pop = (self.pop[i] * 0.06).clamp(3.0, 12.0);
+                self.pop[i] = (self.pop[i] - seed_pop).max(2.0);
+                self.min_surf[i * 3] = (self.min_surf[i * 3] - INTRA_COL_IRON_COST).max(0.0);
+
+                let eff_hab = (base_hab + ec.terra_bonus * 0.25).clamp(0.18, 1.10);
+                let max_pop = (eff_hab * 0.82 * ec.lv5_pop_mult).max(15.0);
+                let grav_g = (body.mass_earth as f32 / (body.radius_earth * body.radius_earth).max(0.05))
+                    .clamp(0.06, 3.2);
+                let rad_mr = (42.0 / body.orbit_au.max(0.25)).clamp(8.0, 95.0);
+                let col = SecondaryColony {
+                    system_idx: i,
+                    body_idx: b_idx,
+                    owner: emp_u8,
+                    pop: seed_pop,
+                    max_pop,
+                    base_hab,
+                    mines: 2.0,
+                    factories: 1.0,
+                    min_surf: [0.0; 3],
+                    min_crust: [
+                        (body.mineral_richness[0] * 1400.0).max(120.0),
+                        (body.mineral_richness[1] * 1400.0).max(120.0),
+                        (body.mineral_richness[2] * 1400.0).max(120.0),
+                    ],
+                    terra_pct: 0.0,
+                    grav_g,
+                    rad_mr,
+                };
+                let emp_name = self.empires[e].race.name.clone();
+                let emp_col = self.empires[e].race.color.clone();
+                let body_label = format!("{} ({:?})", body.name, body.body_type);
+                new_colonies.push((col, format!("{emp_name} colonized {body_label}."), emp_col));
+            }
+        }
+
+        for (col, msg, color) in new_colonies {
+            let key = (col.system_idx, col.body_idx);
+            let idx = self.secondary_colonies.len();
+            self.secondary_colonies.push(col);
+            self.secondary_colony_index.insert(key, idx);
+            if !silent && self.secondary_colonies.len() <= 200 {
+                self.push_event(msg, &color);
+            }
+        }
     }
 
     /// Lazily builds and queries the God-Mode Galactic Astrography Catalog.
@@ -6967,6 +7256,7 @@ impl Simulation {
             events: self.log_events.clone(),
             planet_count: self.owner.len(),
             fleet_count: self.fleets.len(),
+            secondary_colony_count: self.secondary_colonies.len(),
             space_battles_count: self.space_battles_count,
             invasions_count: self.invasions_count,
             total_salvaged: self.total_salvaged,
@@ -7656,5 +7946,42 @@ mod tests {
             surf_finite < 1e-4,
             "In Finite Galaxy (allow_alchemy=false), depleted planet must synthesize 0 minerals, got {surf_finite}"
         );
+    }
+
+    #[test]
+    fn multi_planet_intra_system_colonization_materializes_and_grows() {
+        let mut cfg = SimConfig::default();
+        cfg.galaxy_size = GalaxySize::Small;
+        let races = classic_races();
+        let mut sim = Simulation::new(cfg, races);
+        sim.init(42, true);
+        assert_eq!(sim.secondary_colonies.len(), 0);
+
+        // Give empires some Bio research points and run 200 ticks so mature worlds expand intra-system
+        for emp in &mut sim.empires {
+            emp.tech_pts[5] = 600.0;
+        }
+        for _ in 0..200 {
+            sim.step_tick(true);
+        }
+
+        assert!(
+            !sim.secondary_colonies.is_empty(),
+            "Expected empires to colonize secondary worlds within their star systems"
+        );
+        let first = sim.secondary_colonies[0].clone();
+        let sys = sim
+            .get_star_system(first.system_idx)
+            .expect("system must exist");
+        let body = &sys.bodies[first.body_idx];
+        let ls = body
+            .live_state
+            .as_ref()
+            .expect("secondary colonized body must expose live_state");
+        assert_eq!(ls.owner, first.owner);
+        assert!(ls.pop_norm > 0.0);
+
+        let hud = sim.take_hud_snapshot();
+        assert_eq!(hud.secondary_colony_count, sim.secondary_colonies.len());
     }
 }
