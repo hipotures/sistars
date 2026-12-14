@@ -282,6 +282,9 @@ export class UiController {
   };
   private lastSystemStripKey = '';
   private modalReqSeq = 0;
+  private lastInspectorRefreshMs = 0;
+  private lastModalRefreshMs = 0;
+  private modalRefreshInFlight = false;
 
   // 3D Spaceship preview (Fleet Inspector) & Fleet View modal state
   private readonly inspShipRenderer: ShipPreviewRenderer;
@@ -554,6 +557,10 @@ export class UiController {
     return this.selection;
   }
 
+  public isFullModalOpen(): boolean {
+    return this.activeModalSystem !== null || this.activeModalFleetId !== null;
+  }
+
   public setStatus(text: string): void {
     getEl('statusMsg').textContent = text;
     getEl('statusMsgStats').textContent = text;
@@ -688,8 +695,17 @@ export class UiController {
       this.updateEmpireHud(hud);
       this.renderDiplomacyMatrix(hud);
       this.renderEvents(hud);
-      if (this.selection !== null) {
-        void this.updateInspector(hud);
+      if (this.activeModalSystem !== null) {
+        if (!this.modalRefreshInFlight && now - this.lastModalRefreshMs >= 900) {
+          this.lastModalRefreshMs = now;
+          void this.refreshActiveSystemModal();
+        }
+      } else if (this.selection !== null) {
+        const minInterval = this.selection.kind === 'planet' ? 400 : 100;
+        if (forceDrawers || now - this.lastInspectorRefreshMs >= minInterval) {
+          this.lastInspectorRefreshMs = now;
+          void this.updateInspector(hud);
+        }
       }
       if (this.activeModalFleetId !== null) {
         void this.refreshFleetModal(hud, false);
@@ -2388,6 +2404,217 @@ export class UiController {
     return null;
   }
 
+  private async refreshActiveSystemModal(): Promise<void> {
+    const curSys = this.activeModalSystem;
+    if (!curSys) return;
+    const planetIdx = curSys.planetId - 1;
+    this.modalRefreshInFlight = true;
+    try {
+      const sys = await this.callbacks.getStarSystem(planetIdx);
+      if (!sys || !this.activeModalSystem || this.activeModalSystem.planetId !== curSys.planetId) {
+        return;
+      }
+      this.activeModalSystem = sys;
+      // Update colony badges in-place on sysOrbitStrip without rebuilding thumbnails
+      const strip = getEl('sysOrbitStrip');
+      sys.bodies.forEach((body, idx) => {
+        const card = strip.querySelector<HTMLElement>(`.sys-body-card[data-sys-item="${idx}"]`);
+        if (!card) return;
+        const ls = body.liveState;
+        const nameEl = card.querySelector<HTMLElement>('.sys-body-name');
+        if (!nameEl) return;
+        let badge = nameEl.querySelector<HTMLElement>('.colony-badge');
+        if (ls && ls.owner > 0) {
+          const bodyEmp = this.lastHud?.empires[ls.owner - 1] ?? null;
+          const col = bodyEmp?.color ?? ls.ownerColor;
+          const txt = `● ${Math.round(ls.popNorm * 100)}%`;
+          if (badge) {
+            if (badge.textContent !== txt) badge.textContent = txt;
+          } else {
+            badge = document.createElement('span');
+            badge.className = 'colony-badge';
+            badge.style.color = col;
+            badge.style.borderColor = `${col}66`;
+            badge.style.background = `${col}1f`;
+            badge.title = `Colonized by ${bodyEmp?.name ?? 'Empire'}`;
+            badge.textContent = txt;
+            nameEl.appendChild(document.createTextNode(' '));
+            nameEl.appendChild(badge);
+          }
+        } else if (badge) {
+          badge.remove();
+        }
+      });
+      // Refresh stats & terraforming progress bars in-place (without touching 3D preview camera/mesh)
+      if (typeof this.activeModalSelection === 'object' && this.activeModalSelection.moonIdx === null) {
+        this.renderBodyStatsOnly(sys, this.activeModalSelection.bodyIdx);
+      }
+    } finally {
+      this.modalRefreshInFlight = false;
+    }
+  }
+
+  private renderBodyStatsOnly(sys: StarSystemView, bodyIdx: number): void {
+    const body = sys.bodies[bodyIdx];
+    if (!body) return;
+    const statsEl = getEl('sysBodyStats');
+    const ls = body.liveState;
+    if (
+      body.bodyType === 'AsteroidBelt' ||
+      body.bodyType === 'KuiperBelt' ||
+      body.bodyType === 'Comet' ||
+      body.bodyType === 'MinorAsteroid'
+    ) {
+      return;
+    }
+    this.renderRegularBodyStatsHtml(statsEl, body, ls);
+  }
+
+  private renderRegularBodyStatsHtml(
+    statsEl: HTMLElement,
+    body: StarSystemView['bodies'][number],
+    ls: StarSystemView['bodies'][number]['liveState'],
+  ): void {
+    const incDeg = Math.abs((body.inclinationRad ?? 0) * (180 / Math.PI)).toFixed(1);
+    const minArr = body.mineralRichness ?? [50, 50, 50];
+    const minStr = `Fe ${Math.round(minArr[0])}% · Bo ${Math.round(minArr[1])}% · Ge ${Math.round(minArr[2])}%`;
+
+    const renderTerraBar = (
+      nativeVal: number,
+      curVal: number,
+      maxVal: number,
+      fmt: (v: number) => string,
+    ): string => {
+      const span = maxVal - nativeVal;
+      if (Math.abs(span) < 1e-3) return '';
+      const pct = Math.max(0, Math.min(100, ((curVal - nativeVal) / span) * 100));
+      return `
+        <div class="terra-bar-wrap" title="Native ${fmt(nativeVal)} → Current ${fmt(curVal)} → Max terraformed ${fmt(maxVal)}">
+          <div class="terra-bar-track">
+            <div class="terra-bar-fill" style="width:${pct.toFixed(1)}%"></div>
+            <div class="terra-bar-knob" style="left:${pct.toFixed(1)}%"></div>
+          </div>
+          <div class="terra-bar-ends">
+            <span>${fmt(nativeVal)}</span>
+            <span>${fmt(maxVal)}</span>
+          </div>
+        </div>
+      `;
+    };
+
+    const hasTerra = !!(ls && ls.terraPct > 0.5);
+    const MAX_BLEND = 0.85;
+    const tempDeltaK =
+      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0
+        ? Math.round(body.tempK - ls.nativeTempK)
+        : 0;
+    const tempDeltaHtml =
+      Math.abs(tempDeltaK) >= 2
+        ? ` <span class="terra-delta">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
+        : '';
+    const tempBarHtml =
+      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0 && Math.abs(288 - ls.nativeTempK) >= 8
+        ? renderTerraBar(
+            ls.nativeTempK,
+            body.tempK,
+            ls.nativeTempK + (288 - ls.nativeTempK) * MAX_BLEND,
+            (v) => `${Math.round(v)} K`,
+          )
+        : '';
+
+    const waterDeltaPct =
+      hasTerra && ls?.nativeWaterPct !== undefined
+        ? Math.round((body.waterPct - ls.nativeWaterPct) * 100)
+        : 0;
+    const waterDeltaHtml =
+      Math.abs(waterDeltaPct) >= 2
+        ? ` <span class="terra-delta">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
+        : '';
+    const waterMax =
+      ls?.nativeWaterPct !== undefined
+        ? Math.min(0.92, ls.nativeWaterPct + Math.max(0, 0.55 - ls.nativeWaterPct) * MAX_BLEND * 0.85)
+        : body.waterPct;
+    const waterBarHtml =
+      hasTerra && ls?.nativeWaterPct !== undefined && waterMax - ls.nativeWaterPct >= 0.03
+        ? renderTerraBar(
+            ls.nativeWaterPct * 100,
+            body.waterPct * 100,
+            waterMax * 100,
+            (v) => `${Math.round(v)}%`,
+          )
+        : '';
+
+    const atmoDeltaPct =
+      hasTerra && ls?.nativeAtmoDensity !== undefined
+        ? Math.round((body.atmoDensity - ls.nativeAtmoDensity) * 100)
+        : 0;
+    const atmoDeltaHtml =
+      Math.abs(atmoDeltaPct) >= 2
+        ? ` <span class="terra-delta">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
+        : '';
+    const atmoMax =
+      ls?.nativeAtmoDensity !== undefined
+        ? Math.min(1.0, ls.nativeAtmoDensity + Math.max(0, 0.72 - ls.nativeAtmoDensity) * MAX_BLEND * 0.85)
+        : body.atmoDensity;
+    const atmoBarHtml =
+      hasTerra && ls?.nativeAtmoDensity !== undefined && atmoMax - ls.nativeAtmoDensity >= 0.03
+        ? renderTerraBar(
+            ls.nativeAtmoDensity * 100,
+            body.atmoDensity * 100,
+            atmoMax * 100,
+            (v) => `${Math.round(v)}%`,
+          )
+        : '';
+
+    const radDeltaMr =
+      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0
+        ? Math.round(ls.radMr - ls.nativeRadMr)
+        : 0;
+    const radDeltaHtml =
+      Math.abs(radDeltaMr) >= 2
+        ? ` <span class="terra-delta">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
+        : '';
+    const radBarHtml =
+      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0 && Math.abs(28 - ls.nativeRadMr) >= 4
+        ? renderTerraBar(
+            ls.nativeRadMr,
+            ls.radMr,
+            ls.nativeRadMr + (28 - ls.nativeRadMr) * (MAX_BLEND * 0.65),
+            (v) => `${Math.round(v)} mR`,
+          )
+        : '';
+
+    const terraOverallBarHtml =
+      hasTerra && ls
+        ? renderTerraBar(0, ls.terraPct, Math.max(45, Math.ceil(ls.terraPct)), (v) => `+${Math.round(v)}%`)
+        : '';
+
+    const classLabel =
+      ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
+        ? `${body.bodyType} <span class="terra-delta" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
+        : `${body.bodyType}`;
+
+    const liveCells = ls
+      ? `
+        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b>${radBarHtml}</div>
+        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
+        <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
+      `
+      : '';
+
+    statsEl.innerHTML = `
+      <div class="insp-stat"><span>Classification</span><b>${classLabel}</b></div>
+      <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
+      <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
+      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)${tempDeltaHtml}</b>${tempBarHtml}</div>
+      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water${waterDeltaHtml} · ${Math.round(body.icePct * 100)}% ice</b>${waterBarHtml}</div>
+      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo${atmoDeltaHtml} · ${Math.round(body.cloudPct * 100)}% clouds</b>${atmoBarHtml}</div>
+      <div class="insp-stat"><span>Moons / Rings</span><b>${body.moonsCount} moons · ${body.hasRings ? 'Ringed' : 'No rings'}</b></div>
+      <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
+      ${liveCells}
+    `;
+  }
+
   private getBodyHabClass(
     body: StarSystemView['bodies'][number],
     isPrimary: boolean,
@@ -2576,140 +2803,7 @@ export class UiController {
       return;
     }
 
-    const renderTerraBar = (
-      nativeVal: number,
-      curVal: number,
-      maxVal: number,
-      fmt: (v: number) => string,
-    ): string => {
-      const span = maxVal - nativeVal;
-      if (Math.abs(span) < 1e-3) return '';
-      const pct = Math.max(0, Math.min(100, ((curVal - nativeVal) / span) * 100));
-      return `
-        <div class="terra-bar-wrap" title="Native ${fmt(nativeVal)} → Current ${fmt(curVal)} → Max terraformed ${fmt(maxVal)}">
-          <div class="terra-bar-track">
-            <div class="terra-bar-fill" style="width:${pct.toFixed(1)}%"></div>
-            <div class="terra-bar-knob" style="left:${pct.toFixed(1)}%"></div>
-          </div>
-          <div class="terra-bar-ends">
-            <span>${fmt(nativeVal)}</span>
-            <span>${fmt(maxVal)}</span>
-          </div>
-        </div>
-      `;
-    };
-
-    const hasTerra = !!(ls && ls.terraPct > 0.5);
-    const MAX_BLEND = 0.85;
-    const tempDeltaK =
-      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0
-        ? Math.round(body.tempK - ls.nativeTempK)
-        : 0;
-    const tempDeltaHtml =
-      Math.abs(tempDeltaK) >= 2
-        ? ` <span class="terra-delta">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
-        : '';
-    const tempBarHtml =
-      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0 && Math.abs(288 - ls.nativeTempK) >= 8
-        ? renderTerraBar(
-            ls.nativeTempK,
-            body.tempK,
-            ls.nativeTempK + (288 - ls.nativeTempK) * MAX_BLEND,
-            (v) => `${Math.round(v)} K`,
-          )
-        : '';
-
-    const waterDeltaPct =
-      hasTerra && ls?.nativeWaterPct !== undefined
-        ? Math.round((body.waterPct - ls.nativeWaterPct) * 100)
-        : 0;
-    const waterDeltaHtml =
-      Math.abs(waterDeltaPct) >= 2
-        ? ` <span class="terra-delta">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
-        : '';
-    const waterMax =
-      ls?.nativeWaterPct !== undefined
-        ? Math.min(0.92, ls.nativeWaterPct + Math.max(0, 0.55 - ls.nativeWaterPct) * MAX_BLEND * 0.85)
-        : body.waterPct;
-    const waterBarHtml =
-      hasTerra && ls?.nativeWaterPct !== undefined && waterMax - ls.nativeWaterPct >= 0.03
-        ? renderTerraBar(
-            ls.nativeWaterPct * 100,
-            body.waterPct * 100,
-            waterMax * 100,
-            (v) => `${Math.round(v)}%`,
-          )
-        : '';
-
-    const atmoDeltaPct =
-      hasTerra && ls?.nativeAtmoDensity !== undefined
-        ? Math.round((body.atmoDensity - ls.nativeAtmoDensity) * 100)
-        : 0;
-    const atmoDeltaHtml =
-      Math.abs(atmoDeltaPct) >= 2
-        ? ` <span class="terra-delta">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
-        : '';
-    const atmoMax =
-      ls?.nativeAtmoDensity !== undefined
-        ? Math.min(1.0, ls.nativeAtmoDensity + Math.max(0, 0.72 - ls.nativeAtmoDensity) * MAX_BLEND * 0.85)
-        : body.atmoDensity;
-    const atmoBarHtml =
-      hasTerra && ls?.nativeAtmoDensity !== undefined && atmoMax - ls.nativeAtmoDensity >= 0.03
-        ? renderTerraBar(
-            ls.nativeAtmoDensity * 100,
-            body.atmoDensity * 100,
-            atmoMax * 100,
-            (v) => `${Math.round(v)}%`,
-          )
-        : '';
-
-    const radDeltaMr =
-      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0
-        ? Math.round(ls.radMr - ls.nativeRadMr)
-        : 0;
-    const radDeltaHtml =
-      Math.abs(radDeltaMr) >= 2
-        ? ` <span class="terra-delta">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
-        : '';
-    const radBarHtml =
-      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0 && Math.abs(28 - ls.nativeRadMr) >= 4
-        ? renderTerraBar(
-            ls.nativeRadMr,
-            ls.radMr,
-            ls.nativeRadMr + (28 - ls.nativeRadMr) * (MAX_BLEND * 0.65),
-            (v) => `${Math.round(v)} mR`,
-          )
-        : '';
-
-    const terraOverallBarHtml =
-      hasTerra && ls
-        ? renderTerraBar(0, ls.terraPct, Math.max(45, Math.ceil(ls.terraPct)), (v) => `+${Math.round(v)}%`)
-        : '';
-
-    const classLabel =
-      ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
-        ? `${body.bodyType} <span class="terra-delta" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
-        : `${body.bodyType}`;
-
-    const liveCells = ls
-      ? `
-        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b>${radBarHtml}</div>
-        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
-        <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
-      `
-      : '';
-
-    statsEl.innerHTML = `
-      <div class="insp-stat"><span>Classification</span><b>${classLabel}</b></div>
-      <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
-      <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
-      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)${tempDeltaHtml}</b>${tempBarHtml}</div>
-      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water${waterDeltaHtml} · ${Math.round(body.icePct * 100)}% ice</b>${waterBarHtml}</div>
-      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo${atmoDeltaHtml} · ${Math.round(body.cloudPct * 100)}% clouds</b>${atmoBarHtml}</div>
-      <div class="insp-stat"><span>Moons / Rings</span><b>${body.moonsCount} moons · ${body.hasRings ? 'Ringed' : 'No rings'}</b></div>
-      <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
-      ${liveCells}
-    `;
+    this.renderRegularBodyStatsHtml(statsEl, body, ls);
   }
 
   private setFleetModalMode(mode: ShipViewMode): void {
@@ -3071,11 +3165,12 @@ export class UiController {
         const totalObj = sys.bodies.length + 1 + (sys.companionStar ? 1 : 0);
         getEl('inspSysMeta').textContent = `${starSummary} • ${totalObj} objects`;
 
-        const colSig = sys.bodies
-          .map((b, bi) => (b.liveState && b.liveState.owner > 0 ? `${bi}:${Math.round(b.liveState.popNorm * 20)}` : ''))
+        // Structural key only (never popNorm!) so changing population never re-renders all 20 WebGL2 thumbnails
+        const colStructSig = sys.bodies
+          .map((b, bi) => (b.liveState && b.liveState.owner > 0 ? `${bi}:${b.liveState.owner}` : ''))
           .filter(Boolean)
           .join(',');
-        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${Math.round(pl.hab * 100)}:${colSig}`;
+        const stripKey = `${pl.id}:${sys.systemSeed}:${pl.owner}:${pl.starbaseTier ?? 0}:${pl.hasGate ? 1 : 0}:${colStructSig}`;
         if (stripKey !== this.lastSystemStripKey) {
           this.lastSystemStripKey = stripKey;
           const strip = getEl('inspSystemStrip');
@@ -3131,6 +3226,7 @@ export class UiController {
             const habClass = this.getBodyHabClass(body, isPrimary, pl.hab);
             const card = document.createElement('div');
             card.className = `insp-sys-card ${habClass}`;
+            card.dataset.bodyIdx = String(idx);
             card.dataset.detailTier = String(body.detailTier ?? 1);
             card.dataset.isPrimary = isPrimary ? '1' : '0';
             const ls = body.liveState;
@@ -3168,6 +3264,20 @@ export class UiController {
             strip.appendChild(card);
           });
           this.applySystemMassScale(this.sysMassScale);
+        } else {
+          // Fast in-place population % update with ZERO thumbnail re-rendering
+          const strip = getEl('inspSystemStrip');
+          sys.bodies.forEach((body, idx) => {
+            const ls = body.liveState;
+            if (!ls || ls.owner <= 0) return;
+            const badge = strip.querySelector<HTMLElement>(
+              `.insp-sys-card[data-body-idx="${idx}"] .colony-badge`,
+            );
+            if (badge) {
+              const txt = `● ${Math.round(ls.popNorm * 100)}%`;
+              if (badge.textContent !== txt) badge.textContent = txt;
+            }
+          });
         }
       } else {
         getEl('inspSysMeta').textContent = 'System data unavailable';

@@ -1846,16 +1846,19 @@ async function bootstrap(): Promise<void> {
 
     const measurePerf = debugPerfEnabled || debugTelemetryEnabled;
     const d0 = measurePerf ? performance.now() : 0;
-    renderer.draw(
-      cur,
-      config.crustRichness,
-      sel,
-      hoveredTarget,
-      selectedFleet,
-      dataVersion,
-      fieldSettings,
-      config.galaxyShape,
-    );
+    // Skip rendering the 10k-star galaxy map underneath full-screen 3D modals so Three.js gets 100% GPU smoothly
+    if (!ui.isFullModalOpen() || pendingMapShotResolve !== null || liveRecorder.recording) {
+      renderer.draw(
+        cur,
+        config.crustRichness,
+        sel,
+        hoveredTarget,
+        selectedFleet,
+        dataVersion,
+        fieldSettings,
+        config.galaxyShape,
+      );
+    }
     // Copy the freshly drawn map into a running "map" recording (must be the same task).
     // Never let a recording problem stop the render loop.
     try {

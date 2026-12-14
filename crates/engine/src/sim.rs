@@ -487,6 +487,8 @@ pub struct Simulation {
     pub debris_fields: Vec<DebrisField>,
     pub secondary_colonies: Vec<SecondaryColony>,
     pub secondary_colony_index: std::collections::BTreeMap<(usize, usize), usize>,
+    /// Per-system cached Bio tech tier + 1 already checked and exhausted for intra-system colonization.
+    pub secondary_col_checked_bio: Vec<u8>,
     pub pending_combat_fx: Vec<CombatFx>,
     pub pending_jump_fx: Vec<JumpFx>,
     pub power_history: Vec<Vec<f32>>,
@@ -613,6 +615,7 @@ impl Simulation {
             debris_fields: Vec::new(),
             secondary_colonies: Vec::new(),
             secondary_colony_index: std::collections::BTreeMap::new(),
+            secondary_col_checked_bio: Vec::new(),
             pending_combat_fx: Vec::new(),
             pending_jump_fx: Vec::new(),
             power_history: Vec::new(),
@@ -1335,6 +1338,8 @@ impl Simulation {
         self.debris_fields.clear();
         self.secondary_colonies.clear();
         self.secondary_colony_index.clear();
+        self.secondary_col_checked_bio.clear();
+        self.secondary_col_checked_bio.resize(n, 0);
         self.pending_combat_fx.clear();
         self.pending_jump_fx.clear();
         self.power_history.clear();
@@ -6782,6 +6787,9 @@ impl Simulation {
         const INTRA_COL_IRON_COST: f32 = 5.0;
         const INTRA_COL_MIN_RES_RATE: f32 = 18.0;
         let n = self.owner.len();
+        if self.secondary_col_checked_bio.len() != n {
+            self.secondary_col_checked_bio.resize(n, 0);
+        }
         let mut new_colonies: Vec<(SecondaryColony, String, String)> = Vec::new();
 
         for i in 0..n {
@@ -6794,6 +6802,17 @@ impl Simulation {
             }
             let e = (emp_u8 - 1) as usize;
             if e >= num_emp {
+                continue;
+            }
+            let bio_lv = self.empires[e].tech_lv[5];
+            let bio_tier: u8 = if bio_lv >= 4.0 {
+                3
+            } else if bio_lv >= 2.0 {
+                2
+            } else {
+                1
+            };
+            if self.secondary_col_checked_bio[i] >= bio_tier {
                 continue;
             }
             if self.last_res[i] < INTRA_COL_MIN_RES_RATE || self.min_surf[i * 3] < INTRA_COL_IRON_COST {
@@ -6810,7 +6829,6 @@ impl Simulation {
             let Some(sys) = self.get_star_system(i) else {
                 continue;
             };
-            let bio_lv = self.empires[e].tech_lv[5];
             let mut best_cand: Option<(usize, f32, &crate::types::SystemBodyView)> = None;
 
             for (b_idx, body) in sys.bodies.iter().enumerate() {
@@ -6881,6 +6899,9 @@ impl Simulation {
                 let emp_col = self.empires[e].race.color.clone();
                 let body_label = format!("{} ({:?})", body.name, body.body_type);
                 new_colonies.push((col, format!("{emp_name} colonized {body_label}."), emp_col));
+            } else {
+                // No eligible uncolonized bodies left at this Bio tech tier — skip future scans in O(1)
+                self.secondary_col_checked_bio[i] = bio_tier;
             }
         }
 
