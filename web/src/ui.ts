@@ -2576,39 +2576,116 @@ export class UiController {
       return;
     }
 
+    const renderTerraBar = (
+      nativeVal: number,
+      curVal: number,
+      maxVal: number,
+      fmt: (v: number) => string,
+    ): string => {
+      const span = maxVal - nativeVal;
+      if (Math.abs(span) < 1e-3) return '';
+      const pct = Math.max(0, Math.min(100, ((curVal - nativeVal) / span) * 100));
+      return `
+        <div class="terra-bar-wrap" title="Native ${fmt(nativeVal)} → Current ${fmt(curVal)} → Max terraformed ${fmt(maxVal)}">
+          <div class="terra-bar-track">
+            <div class="terra-bar-fill" style="width:${pct.toFixed(1)}%"></div>
+            <div class="terra-bar-knob" style="left:${pct.toFixed(1)}%"></div>
+          </div>
+          <div class="terra-bar-ends">
+            <span>${fmt(nativeVal)}</span>
+            <span>${fmt(maxVal)}</span>
+          </div>
+        </div>
+      `;
+    };
+
     const hasTerra = !!(ls && ls.terraPct > 0.5);
+    const MAX_BLEND = 0.85;
     const tempDeltaK =
       hasTerra && ls?.nativeTempK && ls.nativeTempK > 0
         ? Math.round(body.tempK - ls.nativeTempK)
         : 0;
     const tempDeltaHtml =
       Math.abs(tempDeltaK) >= 2
-        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeTempK!)} K">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
+        ? ` <span class="terra-delta">(${tempDeltaK > 0 ? '+' : ''}${tempDeltaK} K)</span>`
         : '';
+    const tempBarHtml =
+      hasTerra && ls?.nativeTempK && ls.nativeTempK > 0 && Math.abs(288 - ls.nativeTempK) >= 8
+        ? renderTerraBar(
+            ls.nativeTempK,
+            body.tempK,
+            ls.nativeTempK + (288 - ls.nativeTempK) * MAX_BLEND,
+            (v) => `${Math.round(v)} K`,
+          )
+        : '';
+
     const waterDeltaPct =
       hasTerra && ls?.nativeWaterPct !== undefined
         ? Math.round((body.waterPct - ls.nativeWaterPct) * 100)
         : 0;
     const waterDeltaHtml =
       Math.abs(waterDeltaPct) >= 2
-        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeWaterPct! * 100)}% water">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
+        ? ` <span class="terra-delta">(${waterDeltaPct > 0 ? '+' : ''}${waterDeltaPct}%)</span>`
         : '';
+    const waterMax =
+      ls?.nativeWaterPct !== undefined
+        ? Math.min(0.92, ls.nativeWaterPct + Math.max(0, 0.55 - ls.nativeWaterPct) * MAX_BLEND * 0.85)
+        : body.waterPct;
+    const waterBarHtml =
+      hasTerra && ls?.nativeWaterPct !== undefined && waterMax - ls.nativeWaterPct >= 0.03
+        ? renderTerraBar(
+            ls.nativeWaterPct * 100,
+            body.waterPct * 100,
+            waterMax * 100,
+            (v) => `${Math.round(v)}%`,
+          )
+        : '';
+
     const atmoDeltaPct =
       hasTerra && ls?.nativeAtmoDensity !== undefined
         ? Math.round((body.atmoDensity - ls.nativeAtmoDensity) * 100)
         : 0;
     const atmoDeltaHtml =
       Math.abs(atmoDeltaPct) >= 2
-        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeAtmoDensity! * 100)}% atmo">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
+        ? ` <span class="terra-delta">(${atmoDeltaPct > 0 ? '+' : ''}${atmoDeltaPct}%)</span>`
         : '';
+    const atmoMax =
+      ls?.nativeAtmoDensity !== undefined
+        ? Math.min(1.0, ls.nativeAtmoDensity + Math.max(0, 0.72 - ls.nativeAtmoDensity) * MAX_BLEND * 0.85)
+        : body.atmoDensity;
+    const atmoBarHtml =
+      hasTerra && ls?.nativeAtmoDensity !== undefined && atmoMax - ls.nativeAtmoDensity >= 0.03
+        ? renderTerraBar(
+            ls.nativeAtmoDensity * 100,
+            body.atmoDensity * 100,
+            atmoMax * 100,
+            (v) => `${Math.round(v)}%`,
+          )
+        : '';
+
     const radDeltaMr =
       hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0
         ? Math.round(ls.radMr - ls.nativeRadMr)
         : 0;
     const radDeltaHtml =
       Math.abs(radDeltaMr) >= 2
-        ? ` <span class="terra-delta" title="Terraforming shift from native ${Math.round(ls!.nativeRadMr!)} mR">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
+        ? ` <span class="terra-delta">(${radDeltaMr > 0 ? '+' : ''}${radDeltaMr} mR)</span>`
         : '';
+    const radBarHtml =
+      hasTerra && ls?.nativeRadMr && ls.nativeRadMr > 0 && Math.abs(28 - ls.nativeRadMr) >= 4
+        ? renderTerraBar(
+            ls.nativeRadMr,
+            ls.radMr,
+            ls.nativeRadMr + (28 - ls.nativeRadMr) * (MAX_BLEND * 0.65),
+            (v) => `${Math.round(v)} mR`,
+          )
+        : '';
+
+    const terraOverallBarHtml =
+      hasTerra && ls
+        ? renderTerraBar(0, ls.terraPct, Math.max(45, Math.ceil(ls.terraPct)), (v) => `+${Math.round(v)}%`)
+        : '';
+
     const classLabel =
       ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
         ? `${body.bodyType} <span class="terra-delta" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
@@ -2616,8 +2693,8 @@ export class UiController {
 
     const liveCells = ls
       ? `
-        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b></div>
-        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b></div>
+        <div class="insp-stat"><span>Gravity / Rad</span><b>${ls.gravG.toFixed(2)} g • ${Math.round(ls.radMr)} mR${radDeltaHtml}</b>${radBarHtml}</div>
+        <div class="insp-stat"><span>Colony / Terra</span><b style="color:${ls.ownerColor}">${ls.owner > 0 ? `${Math.round(ls.popNorm * 100)}% pop` : 'Uninhabited'}${ls.terraPct > 0.5 ? ` · <span class="terra-delta">+${Math.round(ls.terraPct)}% terra</span>` : ''}</b>${terraOverallBarHtml}</div>
         <div class="insp-stat"><span>Orbital Infra</span><b>${ls.hasStargate ? '🌀 Gate ' : ''}${ls.hasJammer ? '📡 ECM ' : ''}${ls.hasStarbase ? '🛡 Base' : !ls.hasStargate && !ls.hasJammer ? 'None' : ''}</b></div>
       `
       : '';
@@ -2626,9 +2703,9 @@ export class UiController {
       <div class="insp-stat"><span>Classification</span><b>${classLabel}</b></div>
       <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(body.massEarth)} • ${formatAstrophysicalRadius(body.radiusEarth)}</b></div>
       <div class="insp-stat"><span>Orbit / Tilt</span><b>${body.orbitAu.toFixed(2)} AU • ${incDeg}°</b></div>
-      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)${tempDeltaHtml}</b></div>
-      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water${waterDeltaHtml} · ${Math.round(body.icePct * 100)}% ice</b></div>
-      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo${atmoDeltaHtml} · ${Math.round(body.cloudPct * 100)}% clouds</b></div>
+      <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(body.tempK)} K (${Math.round(body.tempK - 273.15)}°C)${tempDeltaHtml}</b>${tempBarHtml}</div>
+      <div class="insp-stat"><span>Hydrosphere / Ice</span><b>${Math.round(body.waterPct * 100)}% water${waterDeltaHtml} · ${Math.round(body.icePct * 100)}% ice</b>${waterBarHtml}</div>
+      <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(body.atmoDensity * 100)}% atmo${atmoDeltaHtml} · ${Math.round(body.cloudPct * 100)}% clouds</b>${atmoBarHtml}</div>
       <div class="insp-stat"><span>Moons / Rings</span><b>${body.moonsCount} moons · ${body.hasRings ? 'Ringed' : 'No rings'}</b></div>
       <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       ${liveCells}

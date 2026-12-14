@@ -555,6 +555,55 @@ body:has(.drawer.open) #perfHud {
   letter-spacing: 0;
 }
 
+.terra-bar-wrap {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.terra-bar-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  overflow: visible;
+}
+
+.terra-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.55), #34d399);
+}
+
+.terra-bar-knob {
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ecfdf5;
+  border: 1.5px solid #10b981;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+}
+
+.insp-stat .terra-bar-ends {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.insp-stat .terra-bar-ends span {
+  display: inline;
+  font-size: 0.58rem;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+  font-family: monospace;
+}
+
 .insp-sys-card .sys-body-thumb {
   width: 40px;
   height: 40px;
