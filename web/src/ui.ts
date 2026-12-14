@@ -1097,6 +1097,8 @@ export class UiController {
           this.setSysPreviewExpanded(false);
         } else if (getEl('systemModal').style.display !== 'none') {
           this.closeSystemView();
+        } else if (DRAWER_IDS.some((id) => getEl(id).classList.contains('open'))) {
+          this.closeAllDrawers();
         } else if (this.selection !== null) {
           this.closeOrBackInspector();
         }
