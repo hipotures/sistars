@@ -61435,6 +61435,7 @@ void main() {
     }
     engine.maxFrameTarget = 24;
     engine.settings.hud = 'off';
+    engine.settings.keptWorlds = opts.keptWorlds ?? 6;
     engine.settings.animate = opts.animate !== false;
     if (opts.exposure != null) engine.settings.exposure = opts.exposure;
     if (opts.bloom != null) engine.settings.bloom = opts.bloom;
@@ -61474,13 +61475,31 @@ void main() {
       }
     };
 
-    const load = async (typeId, seed, overrides = null) => {
+    const load = async (typeId, seed, overrides = null, loadOpts = {}) => {
       if (disposed) return false;
       const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
-      const ok = await engine.load(spec, { hold: false, keepCamera: false });
+      const hold = loadOpts.hold !== false;
+      const ok = await engine.load(spec, { hold, keepCamera: !!loadOpts.keepCamera });
       engine.invalidate();
       return ok;
     };
+
+    const clearStash = () => {
+      if (disposed) return;
+      engine.clearStash();
+    };
+
+    const isStashed = (typeId, seed) => {
+      if (disposed || !engine.stash) return false;
+      return engine.stash.some((inst) => inst.__spec?.typeId === typeId && inst.__spec?.seed === seed && inst.isComplete?.());
+    };
+
+    const getDiagnostics = () => ({
+      rendererName: engine.glu?.rendererName || '',
+      slowCompiler: !!engine.glu?.slowCompiler,
+      shaders: engine.glu?.compileStats?.() || null,
+      stashCount: engine.stash?.length || 0,
+    });
 
     const setQuality = (q) => {
       if (disposed) return;
@@ -61515,6 +61534,9 @@ void main() {
       load,
       start,
       stop,
+      clearStash,
+      isStashed,
+      getDiagnostics,
       setQuality,
       setSun,
       capture: () => engine.capture(),

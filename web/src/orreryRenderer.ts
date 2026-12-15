@@ -5,15 +5,18 @@ import type { ProceduralTarget } from './systemRenderer';
 import {
   bakeWorldsmithEquirect,
   cancelWorldsmithBackgroundBakes,
+  getCachedAtlasImage,
   getCachedWorldsmithEquirect,
   getWorldsmithSwatch,
   isWorldsmithBody,
+  loadWorldsmithAtlasImage,
   WorldsmithPreviewHost,
 } from './worldsmithBridge';
 import type {
   BodyType,
   FleetClass,
   FleetView,
+  MoonView,
   StarKind,
   StarSystemView,
   StarView,
@@ -1988,26 +1991,6 @@ function seededRand(seed: number): () => number {
   };
 }
 
-function bodyFallbackColor(bodyType: BodyType, atmoRgb: [number, number, number]): number {
-  switch (bodyType) {
-    case 'Oceanic':
-      return 0x38bdf8;
-    case 'Terrestrial':
-      return 0x4ade80;
-    case 'Desert':
-      return 0xe2a35a;
-    case 'Ice':
-      return 0xbae6fd;
-    case 'Volcanic':
-      return 0xf97316;
-    case 'GasGiant':
-    case 'IceGiant':
-      return new THREE.Color(atmoRgb[0], atmoRgb[1], atmoRgb[2]).getHex();
-    default:
-      return 0x94a3b8;
-  }
-}
-
 /**
  * Interactive 3D Living Star System Orrery powered by Three.js.
  * Combines procedural planet equirectangular textures, animated stars/black holes/pulsars,
@@ -3567,37 +3550,45 @@ export class SystemOrreryRenderer {
         return;
       }
 
-      // Bake 100% Worldsmith equirectangular surface+cloud texture (cached or streamed async; no old-shader fallback)
+      // Tier 1 (<15ms): Pre-baked Worldsmith atlas WebP if present; else async Worldsmith GPU equirect bake
       const geo = this.trackGeo(new THREE.SphereGeometry(visualRadius, 36, 28));
       const cachedCanvas = getCachedWorldsmithEquirect(body, sys.star, 512, 256);
-      const initCanvas = cachedCanvas ?? (() => {
+      const cachedAtlas = getCachedAtlasImage('equirect', body.worldType);
+      const initSource: HTMLCanvasElement | HTMLImageElement = cachedCanvas ?? cachedAtlas ?? (() => {
         const c = document.createElement('canvas');
         c.width = 64;
         c.height = 32;
         const c2d = c.getContext('2d');
         if (c2d) {
-          const hex = '#' + bodyFallbackColor(body.bodyType, body.atmoColorRgb).toString(16).padStart(6, '0');
-          c2d.fillStyle = hex;
+          c2d.fillStyle = getWorldsmithSwatch(body.worldType, body.bodyType);
           c2d.fillRect(0, 0, c.width, c.height);
         }
         return c;
       })();
-      const tex = this.trackTex(new THREE.CanvasTexture(initCanvas));
+      const tex = this.trackTex(new THREE.Texture(initSource));
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.wrapS = THREE.RepeatWrapping;
       tex.needsUpdate = true;
 
-      if (!cachedCanvas) {
+      if (!cachedCanvas && !cachedAtlas) {
         const gen = this.buildGeneration;
-        bakeWorldsmithEquirect(body, sys.star, 512, 256, 'orrery')
-          .then((baked) => {
-            if (!baked || gen !== this.buildGeneration) return;
-            tex.image = baked;
+        loadWorldsmithAtlasImage('equirect', body.worldType).then((atlasImg) => {
+          if (gen !== this.buildGeneration) return;
+          if (atlasImg) {
+            tex.image = atlasImg;
             tex.needsUpdate = true;
-          })
-          .catch((err) => {
-            console.error(`[Worldsmith] Orrery planet texture bake failed for "${body.name}" (${body.worldType}):`, err);
-          });
+            return;
+          }
+          bakeWorldsmithEquirect(body, sys.star, 512, 256, 'orrery')
+            .then((baked) => {
+              if (!baked || gen !== this.buildGeneration) return;
+              tex.image = baked;
+              tex.needsUpdate = true;
+            })
+            .catch((err) => {
+              console.error(`[Worldsmith] Orrery planet texture bake failed for "${body.name}" (${body.worldType}):`, err);
+            });
+        });
       }
 
       planetMat = this.trackMat(
@@ -3688,15 +3679,30 @@ export class SystemOrreryRenderer {
           );
           mMesh = new THREE.Mesh(mGeo, mShaderMat);
         } else {
-          // Tiny orbiting moons in wide Orrery use Worldsmith swatch color (clicking any moon opens full live Worldsmith in System View)
+          // Moons in wide Orrery: use pre-baked Worldsmith atlas WebP if present, else Worldsmith swatch color (0ms GPU cost)
           const swatchHex = getWorldsmithSwatch(m.worldType, m.bodyType);
           const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
+          const mAtlas = getCachedAtlasImage('equirect', m.worldType);
           const mMat = this.trackMat(
             new THREE.MeshStandardMaterial({
-              color: new THREE.Color(swatchHex),
+              color: mAtlas ? new THREE.Color(0xffffff) : new THREE.Color(swatchHex),
+              map: mAtlas ? (() => { const t = this.trackTex(new THREE.Texture(mAtlas)); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; t.needsUpdate = true; return t; })() : null,
               roughness: 0.85,
             }),
           );
+          if (!mAtlas) {
+            const gen = this.buildGeneration;
+            loadWorldsmithAtlasImage('equirect', m.worldType).then((img) => {
+              if (!img || gen !== this.buildGeneration) return;
+              const t = this.trackTex(new THREE.Texture(img));
+              t.colorSpace = THREE.SRGBColorSpace;
+              t.wrapS = THREE.RepeatWrapping;
+              t.needsUpdate = true;
+              mMat.map = t;
+              mMat.color.setHex(0xffffff);
+              mMat.needsUpdate = true;
+            });
+          }
           mMesh = new THREE.Mesh(mGeo, mMat);
         }
         mPivot.add(mMesh);
@@ -4305,6 +4311,14 @@ export class IsolatedObject3DRenderer {
     this.orbitingMoons = [];
   }
 
+  private pauseThreeLoopOnly(): void {
+    this.active = false;
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+  }
+
   public setTarget(target: ProceduralTarget | null, animate = true): void {
     this.currentTarget = target;
     this.clearScene();
@@ -4315,16 +4329,28 @@ export class IsolatedObject3DRenderer {
       return;
     }
 
-    // 100% Worldsmith live WebGL2 renderer for all planets, dwarfs, regular moons, and belts.
-    // Stars, Comets, MinorAsteroids, and irregular moons remain on SI-Stars' Three.js renderer.
-    if (target.kind === 'body' && isWorldsmithBody(target.body)) {
-      this.stop();
-      this.wsPreview.show(target.body, target.star);
-      return;
-    }
-    if (target.kind === 'moon' && isWorldsmithBody(target.moon)) {
-      this.stop();
-      this.wsPreview.show(target.moon, target.star);
+    // 3-Tier Progressive LOD for all Worldsmith bodies (planets, dwarfs, regular moons, belts):
+    //   Stage 1 (0ms):  Interactive 3D sphere on Three.js using Worldsmith atlas WebP / swatch + rings
+    //   Stage 2 (auto): Full live Worldsmith WebGL2 cross-fading in seamlessly (0ms if already in system stash!)
+    const isWsBody = target.kind === 'body' && isWorldsmithBody(target.body);
+    const isWsMoon = target.kind === 'moon' && isWorldsmithBody(target.moon);
+    if (isWsBody || isWsMoon) {
+      const wsBody = target.kind === 'body' ? target.body : target.moon;
+      if (this.ensureRenderer()) {
+        this.buildWorldsmithStage1Scene(wsBody, target.star);
+        this.active = animate;
+        this.lastFrameMs = performance.now();
+        this.resizeIfNeeded();
+        this.updateScene(this.simTime, 0.016);
+        this.renderer?.render(this.scene, this.camera);
+        if (animate && this.rafId === null) {
+          this.rafId = requestAnimationFrame(this.tick);
+        }
+      }
+      this.wsPreview.show(wsBody, target.star, () => {
+        // Once live Worldsmith has cross-faded in, pause Three.js Stage 1 loop so Worldsmith owns 100% GPU
+        this.pauseThreeLoopOnly();
+      });
       return;
     }
 
@@ -4343,6 +4369,100 @@ export class IsolatedObject3DRenderer {
     } else if (!animate) {
       this.stop();
     }
+  }
+
+  private buildWorldsmithStage1Scene(body: SystemBodyView | MoonView, star: StarView): void {
+    const keyStarPos = new THREE.Vector3(16, 6.5, 14);
+    const starColVec = new THREE.Vector3(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
+    const starCol = new THREE.Color(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
+    const light = new THREE.PointLight(starCol, 4.4, 120, 0.15);
+    light.position.copy(keyStarPos);
+    this.root.add(light);
+
+    const pRad = 1.18;
+    const pGeo = this.trackGeo(new THREE.SphereGeometry(pRad, 48, 36));
+    const cachedAtlas = getCachedAtlasImage('equirect', body.worldType);
+    const cachedBake = getCachedWorldsmithEquirect(body, star, 512, 256);
+    const initSource: HTMLCanvasElement | HTMLImageElement = cachedBake ?? cachedAtlas ?? (() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 32;
+      const c2d = c.getContext('2d');
+      if (c2d) {
+        c2d.fillStyle = getWorldsmithSwatch(body.worldType, body.bodyType);
+        c2d.fillRect(0, 0, c.width, c.height);
+      }
+      return c;
+    })();
+    const tex = this.trackTex(new THREE.Texture(initSource));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.needsUpdate = true;
+
+    if (!cachedBake && !cachedAtlas) {
+      loadWorldsmithAtlasImage('equirect', body.worldType).then((img) => {
+        if (!img || !this.currentTarget) return;
+        tex.image = img;
+        tex.needsUpdate = true;
+      });
+    }
+
+    const ls = 'liveState' in body ? body.liveState : null;
+    const pMat = this.trackMat(
+      new THREE.ShaderMaterial({
+        vertexShader: PLANET_3D_VERT,
+        fragmentShader: PLANET_3D_FRAG,
+        uniforms: {
+          uMap: { value: tex },
+          uStarPos: { value: keyStarPos.clone() },
+          uStarColor: { value: starColVec.clone() },
+          uAtmoColor: {
+            value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
+          },
+          uAtmoDensity: { value: body.atmoDensity },
+          uPopNorm: { value: ls?.popNorm ?? 0 },
+          uWaterPct: { value: body.waterPct },
+          uCraterStrength: { value: 0.0 },
+          uSeed: { value: body.seed },
+        },
+      }),
+    );
+    const pMesh = new THREE.Mesh(pGeo, pMat);
+    this.root.add(pMesh);
+    this.spinMesh = pMesh;
+
+    if ('hasRings' in body && body.hasRings) {
+      const inner = pRad * Math.max(1.28, body.ringInner);
+      const outer = pRad * Math.min(2.65, Math.max(body.ringOuter, 1.9));
+      const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 96, 1));
+      const ringMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: RING_3D_VERT,
+          fragmentShader: RING_3D_FRAG,
+          uniforms: {
+            uInner: { value: inner },
+            uOuter: { value: outer },
+            uColor: {
+              value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
+            },
+            uStarPos: { value: keyStarPos.clone() },
+            uPlanetPos: { value: new THREE.Vector3(0, 0, 0) },
+            uPlanetRad: { value: pRad },
+            uSeed: { value: body.seed },
+          },
+          transparent: true,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = Math.PI * 0.5 + 0.32;
+      ringMesh.rotation.y = 0.2;
+      this.root.add(ringMesh);
+    }
+
+    const hasRings = 'hasRings' in body && body.hasRings;
+    this.setCameraPreset(0.32, 0.24, hasRings ? 6.0 : 4.1, 2.0, 18);
   }
 
   public stop(): void {

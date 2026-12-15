@@ -1,9 +1,11 @@
 import type { BodyType, MoonView, StarView, SystemBodyView } from './types';
 import {
   bakeWorldsmithEquirect,
+  getCachedAtlasImage,
   getCachedWorldsmithThumbnail,
   getWorldsmithSwatch,
   isWorldsmithBody,
+  loadWorldsmithAtlasImage,
 } from './worldsmithBridge';
 
 // Procedural GPU Planet & Star Renderer (WebGL2 ray-sphere + 3D Simplex fBm)
@@ -1103,16 +1105,30 @@ function paintWorldsmithThumbAsync(
 ): void {
   const w = destCanvas.width;
   const h = destCanvas.height;
-  // If we already have a cached Worldsmith 3D thumbnail, draw it immediately.
+  // 1. Live cached Worldsmith 3D thumbnail or pre-baked Worldsmith atlas 128x128 WebP (0ms, 100% consistent)
   const cached = getCachedWorldsmithThumbnail(body, star);
   if (cached) {
     ctx.clearRect(0, 0, w, h);
     ctx.drawImage(cached, 0, 0, w, h);
     return;
   }
+  const atlasImg = getCachedAtlasImage('thumb', body.worldType);
+  if (atlasImg) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(atlasImg, 0, 0, w, h);
+    return;
+  }
 
-  // Otherwise draw an instant (<0.1ms) shaded globe using Worldsmith's own 101-type swatch color.
-  // Never spawn 10-16 simultaneous WebGL2 shader compiles just for sidebar list icons!
+  // Try loading pre-baked Worldsmith atlas thumbnail asynchronously (if atlas is present)
+  const token = `${body.worldType ?? body.bodyType}:${body.seed}`;
+  destCanvas.dataset.wsThumbToken = token;
+  loadWorldsmithAtlasImage('thumb', body.worldType).then((img) => {
+    if (!img || destCanvas.dataset.wsThumbToken !== token) return;
+    ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
+    ctx.drawImage(img, 0, 0, destCanvas.width, destCanvas.height);
+  });
+
+  // Immediate frame-0 shaded globe using Worldsmith's own 101-type swatch color.
   const swatch = getWorldsmithSwatch(body.worldType, body.bodyType);
   const cx = w * 0.5;
   const cy = h * 0.5;

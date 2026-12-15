@@ -12,7 +12,7 @@ import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
-import { formatWorldTypeTitle } from './worldsmithBridge';
+import { formatWorldTypeTitle, setActiveWorldsmithSystem } from './worldsmithBridge';
 import {
   formatAstrophysicalMass,
   formatAstrophysicalRadius,
@@ -2065,6 +2065,7 @@ export class UiController {
     if (seq !== this.modalReqSeq || !sys) return;
 
     this.activeModalSystem = sys;
+    setActiveWorldsmithSystem(sys.planetId);
     this.activeModalOrbitFleets = orbitFleets;
     this.activeModalStarbaseTier = pl?.starbaseTier ?? 0;
     this.activeModalSelection = { bodyIdx: sys.primaryIndex, moonIdx: null };
@@ -2453,6 +2454,7 @@ export class UiController {
         return;
       }
       this.activeModalSystem = sys;
+    setActiveWorldsmithSystem(sys.planetId);
       // Update colony badges in-place on sysOrbitStrip without rebuilding thumbnails
       const strip = getEl('sysOrbitStrip');
       sys.bodies.forEach((body, idx) => {
