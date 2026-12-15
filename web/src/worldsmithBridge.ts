@@ -49,7 +49,7 @@ interface WorldsmithGlobal {
       typeId: string,
       seed: number,
       overrides?: Record<string, unknown> | null,
-      opts?: { width?: number; height?: number; quality?: 'low' | 'medium' | 'high'; clouds?: boolean; cancellable?: boolean; waitForViewer?: boolean },
+      opts?: { width?: number; height?: number; quality?: 'orrery' | 'low' | 'medium' | 'high'; clouds?: boolean; cancellable?: boolean; waitForViewer?: boolean },
     ) => Promise<HTMLCanvasElement | null>;
     renderThumbnail: (
       typeId: string,
@@ -178,7 +178,7 @@ export function bakeWorldsmithEquirect(
   star: StarView,
   width = 512,
   height = 256,
-  quality: 'low' | 'medium' | 'high' = 'low',
+  quality: 'orrery' | 'low' | 'medium' | 'high' = 'orrery',
 ): Promise<HTMLCanvasElement | null> {
   const { typeId, seed, overrides } = resolveWorldsmithParams(body, star);
   const key = `${typeId}:${body.seed >>> 0}:${Math.round(star.tempK)}:${width}x${height}`;
@@ -227,6 +227,37 @@ export function renderWorldsmithThumbnail(
   return job;
 }
 
+export function getCachedWorldsmithThumbnail(
+  body: SystemBodyView | MoonView,
+  star: StarView,
+): HTMLCanvasElement | null {
+  if (!body.worldType) return null;
+  const prefix = `${body.worldType}:${body.seed >>> 0}:${Math.round(star.tempK)}:`;
+  for (const [k, v] of thumbCache.entries()) {
+    if (k.startsWith(prefix)) return v;
+  }
+  return null;
+}
+
+export function getWorldsmithSwatch(worldType: string | undefined, fallbackBodyType: BodyType): string {
+  if (worldType) {
+    const info = window.WS?.embed?.getType(worldType);
+    if (info?.swatch) return info.swatch;
+  }
+  switch (fallbackBodyType) {
+    case 'Terrestrial': return '#3f86c4';
+    case 'Oceanic': return '#1f5f9e';
+    case 'Desert': return '#d6a05a';
+    case 'Ice': return '#a9d4e8';
+    case 'Volcanic': return '#e2561c';
+    case 'GasGiant': return '#d8b48a';
+    case 'IceGiant': return '#4a8fd4';
+    case 'AsteroidBelt':
+    case 'KuiperBelt': return '#9a8a7a';
+    default: return '#8c8884';
+  }
+}
+
 export function cancelWorldsmithBackgroundBakes(): void {
   window.WS?.embed?.cancelBackgroundBakes?.();
 }
@@ -238,6 +269,7 @@ export function cancelWorldsmithBackgroundBakes(): void {
 export class WorldsmithPreviewHost {
   private readonly hostCanvas: HTMLCanvasElement;
   private wsCanvas: HTMLCanvasElement | null = null;
+  private statusPill: HTMLDivElement | null = null;
   private errorBox: HTMLDivElement | null = null;
   private viewer: WorldsmithViewer | null = null;
   private active = false;
@@ -269,6 +301,24 @@ export class WorldsmithPreviewHost {
       parent.appendChild(c);
       this.wsCanvas = c;
 
+      const status = document.createElement('div');
+      status.className = 'worldsmith-status-pill';
+      status.style.position = 'absolute';
+      status.style.left = '12px';
+      status.style.bottom = '12px';
+      status.style.zIndex = '3';
+      status.style.display = 'none';
+      status.style.padding = '5px 10px';
+      status.style.borderRadius = '6px';
+      status.style.background = 'rgba(8, 12, 22, 0.82)';
+      status.style.border = '1px solid rgba(148, 163, 184, 0.25)';
+      status.style.color = '#cbd5e1';
+      status.style.fontFamily = 'monospace';
+      status.style.fontSize = '11px';
+      status.style.pointerEvents = 'none';
+      parent.appendChild(status);
+      this.statusPill = status;
+
       const err = document.createElement('div');
       err.className = 'worldsmith-error-overlay';
       err.style.position = 'absolute';
@@ -296,6 +346,16 @@ export class WorldsmithPreviewHost {
     }
   }
 
+  private setStatus(msg: string | null): void {
+    if (!this.statusPill) return;
+    if (msg) {
+      this.statusPill.textContent = msg;
+      this.statusPill.style.display = 'block';
+    } else {
+      this.statusPill.style.display = 'none';
+    }
+  }
+
   private clearError(): void {
     if (this.errorBox) {
       this.errorBox.style.display = 'none';
@@ -312,6 +372,7 @@ export class WorldsmithPreviewHost {
     const seq = ++this.loadSeq;
     const canvas = this.ensureElements();
     this.clearError();
+    this.setStatus(`Worldsmith: loading ${formatWorldTypeTitle(body.worldType, body.bodyType)}…`);
     canvas.style.display = 'block';
     this.hostCanvas.style.visibility = 'hidden';
 
@@ -319,6 +380,7 @@ export class WorldsmithPreviewHost {
     try {
       params = resolveWorldsmithParams(body, star);
     } catch (err) {
+      this.setStatus(null);
       this.showError(err instanceof Error ? err.message : String(err));
       return;
     }
@@ -329,9 +391,23 @@ export class WorldsmithPreviewHost {
         if (!this.viewer || this.viewer.engine.lost) {
           this.viewer?.dispose();
           this.viewer = ws.embed.createViewer(canvas, {
-            quality: 'medium',
+            quality: 'low',
             animate: true,
+            onProgress: (p) => {
+              if (!this.active) return;
+              if (p >= 0.995) {
+                this.setStatus(null);
+              } else {
+                const pct = Math.max(1, Math.round(p * 100));
+                this.setStatus(`Worldsmith: baking GPU shaders (${pct}%)…`);
+              }
+            },
+            onShown: () => {
+              if (!this.active) return;
+              this.setStatus(null);
+            },
             onError: (err, phase) => {
+              this.setStatus(null);
               const text = err instanceof Error ? err.message : String(err);
               this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
             },
@@ -342,6 +418,7 @@ export class WorldsmithPreviewHost {
       })
       .catch((err) => {
         if (!this.active || seq !== this.loadSeq) return;
+        this.setStatus(null);
         this.showError(err instanceof Error ? err.message : String(err));
       });
   }
@@ -351,6 +428,7 @@ export class WorldsmithPreviewHost {
     this.loadSeq++;
     this.viewer?.stop();
     cancelWorldsmithBackgroundBakes();
+    this.setStatus(null);
     if (this.wsCanvas) this.wsCanvas.style.display = 'none';
     this.clearError();
     this.hostCanvas.style.visibility = 'visible';
@@ -371,6 +449,8 @@ export class WorldsmithPreviewHost {
     this.viewer = null;
     this.wsCanvas?.remove();
     this.wsCanvas = null;
+    this.statusPill?.remove();
+    this.statusPill = null;
     this.errorBox?.remove();
     this.errorBox = null;
   }

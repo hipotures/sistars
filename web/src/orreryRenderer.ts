@@ -3585,7 +3585,7 @@ export class SystemOrreryRenderer {
 
       if (!cachedCanvas) {
         const gen = this.buildGeneration;
-        bakeWorldsmithEquirect(body, sys.star, 512, 256, 'low')
+        bakeWorldsmithEquirect(body, sys.star, 512, 256, 'orrery')
           .then((baked) => {
             if (!baked || gen !== this.buildGeneration) return;
             tex.image = baked;
@@ -3702,7 +3702,7 @@ export class SystemOrreryRenderer {
           mTex.needsUpdate = true;
           if (!cachedMoon) {
             const gen = this.buildGeneration;
-            bakeWorldsmithEquirect(m, sys.star, 256, 128, 'low')
+            bakeWorldsmithEquirect(m, sys.star, 256, 128, 'orrery')
               .then((baked) => {
                 if (!baked || gen !== this.buildGeneration) return;
                 mTex.image = baked;

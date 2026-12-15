@@ -1,8 +1,9 @@
 import type { BodyType, MoonView, StarView, SystemBodyView } from './types';
 import {
   bakeWorldsmithEquirect,
+  getCachedWorldsmithThumbnail,
+  getWorldsmithSwatch,
   isWorldsmithBody,
-  renderWorldsmithThumbnail,
 } from './worldsmithBridge';
 
 // Procedural GPU Planet & Star Renderer (WebGL2 ray-sphere + 3D Simplex fBm)
@@ -1102,27 +1103,67 @@ function paintWorldsmithThumbAsync(
 ): void {
   const w = destCanvas.width;
   const h = destCanvas.height;
-  // Clean neutral loading disc while Worldsmith GPU thumbnail renders (no old-shader fallback)
-  ctx.fillStyle = '#070b14';
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(w * 0.5, h * 0.5, Math.min(w, h) * 0.34, 0, Math.PI * 2);
-  ctx.stroke();
+  // If we already have a cached Worldsmith 3D thumbnail, draw it immediately.
+  const cached = getCachedWorldsmithThumbnail(body, star);
+  if (cached) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(cached, 0, 0, w, h);
+    return;
+  }
 
-  const token = `${body.worldType ?? body.bodyType}:${body.seed}`;
-  destCanvas.dataset.wsThumbToken = token;
-  const size = Math.max(64, Math.min(160, Math.max(w, h)));
-  renderWorldsmithThumbnail(body, star, size)
-    .then((thumb) => {
-      if (!thumb || destCanvas.dataset.wsThumbToken !== token) return;
-      ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
-      ctx.drawImage(thumb, 0, 0, destCanvas.width, destCanvas.height);
-    })
-    .catch((err) => {
-      console.error(`[Worldsmith] Thumbnail failed for "${body.name}" (${body.worldType}):`, err);
-    });
+  // Otherwise draw an instant (<0.1ms) shaded globe using Worldsmith's own 101-type swatch color.
+  // Never spawn 10-16 simultaneous WebGL2 shader compiles just for sidebar list icons!
+  const swatch = getWorldsmithSwatch(body.worldType, body.bodyType);
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const hasRings = 'hasRings' in body && body.hasRings;
+  const r = Math.min(w, h) * (hasRings ? 0.27 : 0.36);
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#060912';
+  ctx.fillRect(0, 0, w, h);
+
+  if (hasRings) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.32);
+    ctx.strokeStyle = 'rgba(215, 200, 175, 0.55)';
+    ctx.lineWidth = Math.max(1.5, r * 0.22);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.65, r * 0.42, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const grad = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.32, r * 0.12, cx, cy, r * 1.08);
+  grad.addColorStop(0, swatch);
+  grad.addColorStop(0.72, swatch);
+  grad.addColorStop(1, '#090d16');
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  // Terminator shadow
+  const sh = ctx.createRadialGradient(cx - r * 0.4, cy - r * 0.3, r * 0.45, cx - r * 0.1, cy - r * 0.1, r * 1.15);
+  sh.addColorStop(0, 'rgba(0,0,0,0)');
+  sh.addColorStop(0.65, 'rgba(4,8,18,0.18)');
+  sh.addColorStop(1, 'rgba(2,5,14,0.82)');
+  ctx.fillStyle = sh;
+  ctx.fill();
+  ctx.restore();
+
+  if (hasRings) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.32);
+    ctx.strokeStyle = 'rgba(225, 212, 188, 0.68)';
+    ctx.lineWidth = Math.max(1.5, r * 0.22);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.65, r * 0.42, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.restore();
+  }
 }
 
 /**

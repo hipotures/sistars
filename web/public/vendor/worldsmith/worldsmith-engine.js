@@ -61525,17 +61525,36 @@ void main() {
   let bakerQueue = Promise.resolve();
   let bakeGeneration = 0;
 
+  const ORRERY_QUALITY = {
+    id: 'low',
+    label: 'Orrery',
+    cubeSize: 128,
+    previewSize: 64,
+    hydroSize: 64,
+    gasSize: 256,
+    marchSteps: 24,
+    shadowSteps: 8,
+    atmoSteps: 10,
+    cloudDetail: 0,
+    maxPixels: 5e5,
+    meshDetail: 0.35,
+    aaFrames: 1,
+  };
+
   function ensureBaker(quality = 'low') {
     if (!bakerEngine || bakerEngine.lost) {
       bakerPrograms.clear();
       bakerCanvas = document.createElement('canvas');
       bakerCanvas.width = 256;
       bakerCanvas.height = 256;
-      bakerEngine = new WS.render.Engine(bakerCanvas, { quality });
+      bakerEngine = new WS.render.Engine(bakerCanvas, { quality: quality === 'orrery' ? 'low' : quality });
+      if (quality === 'orrery') bakerEngine.quality = { ...ORRERY_QUALITY };
       bakerEngine.settings.hud = 'off';
       bakerEngine.settings.animate = false;
       bakerEngine.settings.dynamicResolution = false;
       bakerEngine.manual = true;
+    } else if (quality === 'orrery') {
+      bakerEngine.quality = { ...ORRERY_QUALITY };
     } else if (bakerEngine.quality.id !== quality) {
       bakerEngine.setQuality(quality);
     }
@@ -61624,7 +61643,8 @@ void main() {
         if (myGen !== null && !okWait) return null;
       }
       const engine = ensureBaker(quality);
-      const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
+      const bakeOverrides = { ...(overrides || {}), sky: { kind: 'classic' } };
+      const spec = WS.gen.createSpec(typeId, seed, bakeOverrides);
       const ok = await engine.load(spec, { hold: false, keepCamera: false });
       if (!ok) {
         throw new Error(`Worldsmith failed to load "${typeId}" (seed ${seed})`);
@@ -61700,7 +61720,8 @@ void main() {
       if (myGen !== null && !okWait) return null;
 
       const engine = ensureBaker(quality);
-      const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
+      const bakeOverrides = { ...(overrides || {}), sky: { kind: 'classic' } };
+      const spec = WS.gen.createSpec(typeId, seed, bakeOverrides);
       const ok = await engine.load(spec, { hold: false, keepCamera: false });
       if (!ok) {
         throw new Error(`Worldsmith failed to load "${typeId}" (seed ${seed})`);
