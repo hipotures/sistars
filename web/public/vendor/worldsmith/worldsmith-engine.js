@@ -623,8 +623,11 @@ void main() {
       this.done = 0;
     }
     /** run: () => void issuing GL commands. opts: {cost=1, owner, barrier=false} */
-    push(run, { cost = 1, owner = null, barrier = false, fenceBefore = false } = {}) {
-      this.tasks.push({ run, cost, owner, barrier, fenceBefore });
+    push(run, { cost = 1, owner = null, barrier = false, fenceBefore = false, beforeOwner = null } = {}) {
+      const item = { run, cost, owner, barrier, fenceBefore };
+      const index = beforeOwner ? this.tasks.findIndex(t => t.owner === beforeOwner) : -1;
+      if (index < 0) this.tasks.push(item);
+      else this.tasks.splice(index, 0, item);
     }
     clear(owner) {
       this.tasks = owner ? this.tasks.filter((t) => t.owner !== owner) : [];
@@ -1350,7 +1353,11 @@ void main() {
 
     /** resolves (with the manager) once every needed pass is compiled and checked; rejects with the error of a pass that
      *  is not optional. Replaces glu.compileAll for the bakes: their programs come through the manager like the rest. */
-    whenReady(state = {}, { pollMs = 16 } = {}) {
+    whenReady(state = {}, { pollMs = 16, ids = null } = {}) {
+      // Keep compilation moving for all passes, but allow a consumer to wait
+      // only for its immediate dependencies. Unknown IDs are programming errors.
+      const required = ids ? ids.map(id => this.entries.get(id)) : this.order;
+      if (required.includes(undefined)) return Promise.reject(new Error('Unknown pass in whenReady'));
       return new Promise((resolve, reject) => {
         const poll = () => {
           try {
@@ -1361,7 +1368,7 @@ void main() {
             }
             this.sync(state);
             if (this.glu.pumpCompiles) this.glu.pumpCompiles();   // the queue also moves when no frame loop pumps it (tiled export)
-            if (this.order.every((e) => !e.needed || e.degraded || (e.readyProgram && !e.pendingProgram))) { resolve(this); return; }
+            if (required.every((e) => !e.needed || e.degraded || (e.readyProgram && !e.pendingProgram))) { resolve(this); return; }
           } catch (e) { reject(e); return; }
           setTimeout(poll, pollMs);
         };
@@ -12099,6 +12106,9 @@ void main() {
     bake(program, targets, uniforms, { cost = 1, tile = 512, mips = false, weight = 0, stage = null } = {}) {
       const gl = this.gl, glu = this.glu, size = targets.find((t) => t).width, step = Math.min(tile, size);
       const tiles = 6 * Math.ceil(size / step) ** 2;
+      // A tiny coarse cube unlocks CPU hydrology. Allow it to precede the
+      // independent full sky tiles, retaining FIFO order within each batch.
+      const beforeOwner = stage === 'base' && this.queue.fenceTerrain ? this.ctx.engine?.sky : null;
       return new Promise((resolve, reject) => {
         for (let face = 0; face < 6; face++) for (let y = 0; y < size; y += step) for (let x = 0; x < size; x += step) {
           this.queue.push(() => {
@@ -12120,13 +12130,13 @@ void main() {
               if (stage && face === 5 && x + step >= size && y + step >= size) this.mark(stage + 'Draw' + size);
               this.step(weight / tiles);
             } catch (e) { reject(e); }
-          }, { cost: Math.max(0.02, (cost * step * step) / (512 * 512)), owner: this.owner });
+          }, { cost: Math.max(0.02, (cost * step * step) / (512 * 512)), owner: this.owner, beforeOwner });
         }
         this.queue.push(() => {
           if (this.disposed) { reject(CANCEL); return; }
           if (mips) targets.forEach((t) => { if (t) t.generateMipmaps(); });
           resolve(targets);
-        }, { cost: 0.1, owner: this.owner, barrier: true, fenceBefore: !!stage && !!this.queue.fenceTerrain });
+        }, { cost: 0.1, owner: this.owner, beforeOwner, barrier: true, fenceBefore: !!stage && !!this.queue.fenceTerrain });
       });
     }
 
@@ -12245,11 +12255,22 @@ void main() {
       this.check();
       this.layout = layout;                    // renderers reuse it (storm placement: T.cloudStorms(spec, layout))
       this.mark('layout');
-      await Promise.all([set.manager.whenReady(), extraSet ? extraSet.manager.whenReady() : null]);
+      // In the embedded single-program path, the coarse pass only needs elevation.
+      // Keep the original all-pass barrier for chains, offline exports and baked files.
+      const staged = this.queue.fenceTerrain && glu.ext.parallel && !glu.slowCompiler && !extra && !this.bakedSource;
+      const manager = set.manager;
+      if (staged) {
+        manager.sync({});
+        this.info.pendingAtLayout = manager.inspect().passes.filter(p => p.status !== 'ready').map(p => p.id);
+        await manager.whenReady({}, { ids: ['elevation'] });
+        this.stageManager = manager;
+      } else {
+        await Promise.all([manager.whenReady(), extraSet ? extraSet.manager.whenReady() : null]);
+      }
       this.check();
       this.programs = set.finish();
       const more = extraSet ? extraSet.finish() : null;
-      this.mark('compile');
+      this.mark(staged ? 'elevationReady' : 'compile');
 
       // static data textures
       const lists = this.own(glu.texture2D({ width: layout.listWidth, height: layout.listHeight, format: 'rgba32f', filter: 'nearest', data: layout.listData }));
@@ -12265,6 +12286,15 @@ void main() {
       const pluginTextures = [];
       const featureOwned = { push: (t) => pluginTextures.push(this.own(t)) };
       return { features, layout, modules, lists, tec, featureOwned, pluginTextures, programs: more };
+    }
+
+    async requirePrograms(ids, marker) {
+      const manager = this.stageManager;
+      if (!manager || ids.every(id => this.programs[id])) return;
+      await manager.whenReady({}, { ids });
+      this.check();
+      for (const id of ids) this.programs[id] = manager.programOf(id);
+      this.mark(marker);
     }
 
     // -------- pipeline
@@ -12370,6 +12400,7 @@ void main() {
       const elev = this.cube('r32f', H);
       // same attachment layout as the final pass, so the driver builds only one pipeline for this large shader
       const scratch = [0, 1, 2, 3, 4].map(() => this.cube('rgba8', H));
+      this.info.queuedBeforeBase = this.queue.pending?.() ?? 0;
       this.mark(`baseStart${H}`);
       await this.bake(this.programs.elevation, [elev, ...scratch], this.elevationUniforms(shared, 0, H), { stage: 'base', cost: 2.5, tile: 256, weight: weight * 0.3 });
       this.check();
@@ -12415,6 +12446,7 @@ void main() {
         }
         hydroA.upload(a, { face: f }); hydroB.upload(b, { face: f });
       }
+      await this.requirePrograms(['base'], 'baseReady');
       const base = this.cube('rgba16f', H);
       await this.bake(this.programs.base, [base], { uElev: elev, uHydroA: hydroA, uSeaLevel: out.seaLevel }, { cost: 0.3 });
       this.check();
@@ -12490,6 +12522,9 @@ void main() {
     async bakeStage(shared, climate, size, weight) {
       const spec = this.spec, programs = this.programs;
       const { features, lists } = shared;
+      const early = ['segments', 'normal', 'resample'];
+      if (this.geology) early.push('down');
+      await this.requirePrograms(early, 'geometryReady');
       const softSize = Math.min(size, 4096);
       const useEmissive = T.surfaceHasEmissive(spec, features);
       const useLights = T.surfaceHasLights(spec, features);
@@ -12558,6 +12593,7 @@ void main() {
       // null entries keep the output locations: the framebuffer sets those draw buffers to NONE
       const surfaceTargets = [out.albedo, out.material, useEmissive ? out.emissive : null, useLights ? out.lights : null]
         .concat(out.bed ? [out.bed] : []);
+      await this.requirePrograms(['surface'], 'surfaceReady');
       this.mark(`surfStart${size}`);
       await this.bake(programs.surface, surfaceTargets, surfaceUniforms, { stage: 'surf', cost: 2.2, tile: 256, mips: true, weight: weight * 0.32 });
       this.check();
@@ -12588,6 +12624,8 @@ void main() {
       const cloudUniforms = Object.assign(T.cloudUniforms(spec, shared.layout), {
         uFootprint: 1.65 / softSize, uBaseSurf: climate.base, uHydroB: climate.hydroB, uHydroSize: climate.H, uLists: lists,
       }, T.featureUniforms(features, spec, 'clouds', { baker: this, layout: shared.layout, climate, size: softSize }, shared.featureOwned));
+      await this.requirePrograms(['clouds'], 'cloudsReady');
+      this.stageManager = null;
       await this.bake(programs.clouds, out.cloudTint ? [out.clouds, out.cloudTint] : [out.clouds], cloudUniforms, { stage: 'clouds', cost: 1.6, tile: 256, mips: true, weight: weight * 0.18 });
       this.check();
       this.mark(`clouds${size}`);
@@ -61581,6 +61619,8 @@ void main() {
       rendererName: engine.glu?.rendererName || '',
       slowCompiler: !!engine.glu?.slowCompiler,
       bakerTimings: engine.instance?.baker?.info?.timings || null,
+      pendingAtLayout: engine.instance?.baker?.info?.pendingAtLayout,
+      queuedBeforeBase: engine.instance?.baker?.info?.queuedBeforeBase,
       shaders: engine.glu?.compileStats?.() || null,
       warmDraws: completedDraws.slice(),
       newShaders: [...engine.glu.programs.values()].filter(p => !existingPrograms.has(p)).map(p => p.name),

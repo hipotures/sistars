@@ -41,6 +41,8 @@ export interface WorldsmithViewer {
     bakerTimings: Record<string, number> | null;
     shaders: unknown;
     warmDraws: string[];
+    pendingAtLayout?: string[];
+    queuedBeforeBase?: number;
     newShaders: string[];
     stashCount: number;
   };
@@ -676,7 +678,9 @@ export class WorldsmithPreviewHost {
       slowCompiler: d.slowCompiler,
       stashCount: d.stashCount,
       bakerTimings: this.fromStash ? null : d.bakerTimings,
-      warmDraws: d.warmDraws,
+      pendingAtLayout: this.fromStash ? undefined : d.pendingAtLayout,
+      queuedBeforeBase: this.fromStash ? undefined : d.queuedBeforeBase,
+      warmDraws: d.warmDraws.filter(label => label.startsWith(`${spec?.typeId}#${spec?.seed}/`) || !label.includes('#')),
       newShaders: d.newShaders,
     });
     const history = window.worldsmithLog ??= [];
