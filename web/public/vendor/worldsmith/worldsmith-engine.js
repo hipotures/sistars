@@ -6496,6 +6496,11 @@ uniform sampler2D uLists;
 uniform vec3 uSubstellar; uniform float uTidal;
 uniform vec4 uClimate;       // equatorTemp, poleTemp, lapse, humidity
 uniform vec4 uMesa;          // mesas, terraces, step, strata
+uniform vec4 uElevMods0;     // tecTex, continents, tectonics, volcanoes
+uniform vec4 uElevMods1;     // craters, mesas, rifts, iceShell
+uniform vec4 uElevMods2;     // convection, lava, dunes, rivers
+uniform vec4 uCont;          // coast roughness, shelf width, ocean depth, polar bias
+uniform vec4 uRelief;        // hills, highlands, dichotomy, roughness
 layout(location = 0) out vec4 oHeight;
 layout(location = 1) out vec4 oA;   // mountain, volcanic, ejecta, plains
 layout(location = 2) out vec4 oB;   // sand, dune, strata, ice
@@ -6526,8 +6531,6 @@ vec2 phacelle(vec3 x, vec3 dir, uint seed) {
 
   // --------------------------------------------------------------------------------------- base crust shapes
   const ELEV_CONTINENTS = `
-uniform vec4 uCont;   // coast roughness, shelf width, ocean depth, polar bias
-uniform vec4 uRelief; // hills, highlands, dichotomy, roughness
 uniform vec2 uIslands;
 void baseContinents(Geo g, inout Terrain t, out float cd) {
   vec3 p = g.p;
@@ -6588,8 +6591,9 @@ void baseContinents(Geo g, inout Terrain t, out float cd) {
 `;
 
   const ELEV_ROCKY = `
-uniform vec4 uCont; uniform vec4 uRelief; uniform vec3 uDichoAxis;
+uniform vec3 uDichoAxis;
 float rockyBroad(vec3 d) {
+  if (uElevMods0.y > 0.5) return tfbm(d, 1.3, 5, 0.55, uSeed + 51u) * 0.4;
   float b = tfbm(d, 1.3, 5, 0.55, uSeed + 51u) * 0.9;
   b += uRelief.z * (0.42 * smoothstep(-0.35, 0.35, dot(d, uDichoAxis) + 0.35 * tfbm(d, 2.5, 4, 0.55, uSeed + 52u)) - 0.22);
   return b * uRelief.y;
@@ -6763,11 +6767,11 @@ void volcanoes(Geo g, inout Terrain t) {
       if (live > 0.0) {
         float lake = 1.0 - smoothstep(0.5, 1.0, r / max(cal, 0.05) * (1.0 + 0.4 * gul));
         float streak = smoothstep(0.28, 0.5, gnoise(vec3(cos(ang) * 5.0, sin(ang) * 5.0, r * 1.5 + 9.0 + float(i)), uSeed + 75u)) * (1.0 - smoothstep(0.2, 0.85, r));
-#ifdef HAS_LAVA
-        t.heat = max(t.heat, live * max(lake * 0.95, streak * 0.8));
-#else
-        t.heat = max(t.heat, live * max(lake * 0.62, streak * 0.5));
-#endif
+        if (uElevMods2.y > 0.5) {
+          t.heat = max(t.heat, live * max(lake * 0.95, streak * 0.8));
+        } else {
+          t.heat = max(t.heat, live * max(lake * 0.62, streak * 0.5));
+        }
       }
     }
   }
@@ -7451,9 +7455,7 @@ void seaIce(Geo g, inout Terrain t) {
 `;
 
   const ELEV_MAIN = `
-#ifdef HAS_TEC_TEXTURE
 uniform float uPlateWarp;
-#endif
 void main() {
   vec3 p = cubeDir(uFace, BAKE_PIXEL / uFaceSize);
   Geo g;
@@ -7461,8 +7463,7 @@ void main() {
   g.q = normalize(p + uWarp * (0.2 * twarp(p, 1.8, 3, uSeed + 11u) + 0.07 * twarp(p, 5.5, 3, uSeed + 12u) + 0.022 * twarp(p, 17.0, 3, uSeed + 13u)));
   g.crust = 0.2; g.convergent = 10.0; g.convSide = 0.0; g.convRate = 0.0; g.collision = 0.0; g.divergent = 10.0; g.divRate = 0.0;
   g.transformD = 10.0; g.plate = 0.0; g.orogen = 10.0; g.seaAge = 0.6;
-#ifdef HAS_TEC_TEXTURE
-  {
+  if (uElevMods0.x > 0.5) {
     vec3 meander = 0.075 * twarp(p, 2.6, 4, uSeed + 14u) + 0.028 * twarp(p, 9.0, 4, uSeed + 15u) + 0.008 * twarp(p, 31.0, 3, uSeed + 16u);
     vec3 tw = normalize(p + uWarp * uPlateWarp * meander);
     vec4 a = cubeBicubic(uTec0, tw, uTecSize), b = cubeBicubic(uTec1, tw, uTecSize), c = cubeBicubic(uTec2, tw, uTecSize);
@@ -7474,7 +7475,6 @@ void main() {
       g.crust = cubeBicubic(uTec0, tc, uTecSize).x; g.orogen = cubeBicubic(uTec2, tc, uTecSize).x;
     }
   }
-#endif
   // climate: latitude estimate in stage 0, simulated fields in stage 1
   vec3 east, north; tangentFrame(p, east, north);
   float latw = uTidal > 0.5 ? 1.0 - smoothstep(-0.35, 1.0, dot(p, uSubstellar)) : pow(abs(p.y), 2.2);
@@ -7507,23 +7507,13 @@ void main() {
   t.ice = 0.0; t.heat = 0.0; t.water = 0.0; t.depth = 0.0; t.salt = 0.0; t.reef = 0.0; t.lineae = 0.0; t.ridge = 0.5; t.canyon = 0.0;
   t.custom = vec4(0.0);
   float cd;
-#ifdef HAS_CONTINENTS
-  baseContinents(g, t, cd);
-#else
-  baseRocky(g, t, cd);
-#endif
+  if (uElevMods0.y > 0.5) baseContinents(g, t, cd);
+  else baseRocky(g, t, cd);
   g.crust = cd;
-#ifdef HAS_TECTONICS
-  tectonics(g, t, cd);
-#endif
-#ifdef HAS_VOLCANOES
-  volcanoes(g, t);
-#endif
-#ifdef HAS_MESAS
-  mesas(g, t);
-#endif
-#ifdef HAS_CRATERS
-  {
+  if (uElevMods0.z > 0.5) tectonics(g, t, cd);
+  if (uElevMods0.w > 0.5) volcanoes(g, t);
+  if (uElevMods1.y > 0.5) mesas(g, t);
+  if (uElevMods1.x > 0.5) {
     float rel = 0.0, ej = 0.0;
     listCraters(g, 0, rel, ej);
     t.h += rel;
@@ -7535,19 +7525,10 @@ void main() {
     t.ejecta = saturate(ej);
     t.mountain = max(t.mountain, saturate(abs(rel2) * 2.0));
   }
-#endif
-#ifdef HAS_RIFTS
-  rifts(g, t);
-#endif
-#ifdef HAS_ICESHELL
-  iceShell(g, t);
-#endif
-#ifdef HAS_CONVECTION
-  convection(g, t);
-#endif
-#ifdef HAS_LAVA
-  lavaCrust(g, t);
-#endif
+  if (uElevMods1.z > 0.5) rifts(g, t);
+  if (uElevMods1.w > 0.5) iceShell(g, t);
+  if (uElevMods2.x > 0.5) convection(g, t);
+  if (uElevMods2.y > 0.5) lavaCrust(g, t);
   if (uCont.w != 0.0) t.h -= uCont.w * smoothstep(0.5, 0.92, abs(p.y) + 0.12 * tfbm(g.q, 4.0, 4, 0.55, uSeed + 19u));
 
   if (uStage == 1) {
@@ -7555,21 +7536,15 @@ void main() {
     if (uMesa.w > 0.0) t.strata = max(t.strata, uMesa.w * smoothstep(1.0, 5.0, length(g.slope)) * smoothstep(0.004, 0.03, t.h));
     gullyErosion(g, t);
     glaciers(g, t);
-#ifdef HAS_DUNES
-    dunes(g, t);
-#endif
+    if (uElevMods2.z > 0.5) dunes(g, t);
     saltFlats(g, t);
     atolls(g, t);
     lakes(g, t, lake, p);
-#ifdef HAS_RIVERS
-    rivers(g, t);
-#endif
+    if (uElevMods2.w > 0.5) rivers(g, t);
   }
   featuresElevation(t, g);
   if (uStage == 1) {
-#ifdef HAS_LAVA
-    if (uLava.z > 0.5 && t.h < 0.0) lavaSea(g, t, -t.h);
-#endif
+    if (uElevMods2.y > 0.5 && uLava.z > 0.5 && t.h < 0.0) lavaSea(g, t, -t.h);
     seaIce(g, t);
     // never leave stray sub-sea-level pits on dry ground without an ocean: keep them (basins) but clamp extremes
     t.h = clamp(t.h, -1.9, 1.9);
@@ -7604,29 +7579,29 @@ void main() {
     };
   };
 
-  T.elevationSource = function (modules, featureCode) {
-    const m = modules;
-    let src = ELEV_HEAD + `
-vec4 saturate4(vec4 x) { return clamp(x, 0.0, 1.0); }
-` + ELEV_PHACELLE;
-    src += m.HAS_CONTINENTS ? ELEV_CONTINENTS : ELEV_ROCKY;
-    if (m.HAS_TECTONICS) src += ELEV_TECTONICS;
-    if (m.HAS_VOLCANOES) src += ELEV_VOLCANO;
-    if (m.HAS_MESAS) src += ELEV_MESAS;
-    if (m.HAS_CRATERS) {
-      if (m.HAS_CONTINENTS) src += 'float rockyBroad(vec3 d) { return tfbm(d, 1.3, 5, 0.55, uSeed + 51u) * 0.4; }\n';
-      src += ELEV_CRATERS;
-    }
-    if (m.HAS_RIFTS) src += ELEV_RIFTS;
-    if (m.HAS_ICESHELL) src += ELEV_ICESHELL;
-    if (m.HAS_CONVECTION) src += ELEV_CONVECTION;
-    if (m.HAS_LAVA) src += ELEV_LAVA;
-    src += ELEV_HYDRO;
-    src += ELEV_WATER;
-    if (m.HAS_DUNES) src += ELEV_DUNES;
-    else src += 'uniform vec4 uDune;\n' + ELEV_SALT_ONLY;
-    src += featureCode + ELEV_MAIN;
-    return src;
+  T.elevationSource = function (_modules, featureCode) {
+    // Unified uber-elevation source: all 12 terrain modules compiled once and switched via uElevMods0/1/2 uniforms
+    // so switching between terrestrial planet types reuses the already-compiled GPU program (0ms SASS recompile!).
+    return (
+      ELEV_HEAD +
+      '\nvec4 saturate4(vec4 x) { return clamp(x, 0.0, 1.0); }\n' +
+      ELEV_PHACELLE +
+      ELEV_CONTINENTS +
+      ELEV_ROCKY +
+      ELEV_TECTONICS +
+      ELEV_VOLCANO +
+      ELEV_MESAS +
+      ELEV_CRATERS +
+      ELEV_RIFTS +
+      ELEV_ICESHELL +
+      ELEV_CONVECTION +
+      ELEV_LAVA +
+      ELEV_HYDRO +
+      ELEV_WATER +
+      ELEV_DUNES +
+      featureCode +
+      ELEV_MAIN
+    );
   };
 
   const ELEV_SALT_ONLY = ELEV_DUNES.slice(ELEV_DUNES.indexOf('void saltFlats'));
@@ -7659,8 +7634,7 @@ void main() {
   g.q = normalize(p + uWarp * (0.2 * twarp(p, 1.8, 3, uSeed + 11u) + 0.07 * twarp(p, 5.5, 3, uSeed + 12u) + 0.022 * twarp(p, 17.0, 3, uSeed + 13u)));
   g.crust = 0.2; g.convergent = 10.0; g.convSide = 0.0; g.convRate = 0.0; g.collision = 0.0; g.divergent = 10.0; g.divRate = 0.0;
   g.transformD = 10.0; g.plate = 0.0; g.orogen = 10.0; g.seaAge = 0.6;
-#ifdef HAS_TEC_TEXTURE
-  {
+  if (uElevMods0.x > 0.5) {
     vec3 meander = 0.075 * twarp(p, 2.6, 4, uSeed + 14u) + 0.028 * twarp(p, 9.0, 4, uSeed + 15u) + 0.008 * twarp(p, 31.0, 3, uSeed + 16u);
     vec3 tw = normalize(p + uWarp * uPlateWarp * meander);
     vec4 a = cubeBicubic(uTec0, tw, uTecSize), b = cubeBicubic(uTec1, tw, uTecSize), c = cubeBicubic(uTec2, tw, uTecSize);
@@ -7672,7 +7646,6 @@ void main() {
       g.crust = cubeBicubic(uTec0, tc, uTecSize).x; g.orogen = cubeBicubic(uTec2, tc, uTecSize).x;
     }
   }
-#endif
   // climate: latitude estimate in stage 0, simulated fields in stage 1
   vec3 east, north; tangentFrame(p, east, north);
   float latw = uTidal > 0.5 ? 1.0 - smoothstep(-0.35, 1.0, dot(p, uSubstellar)) : pow(abs(p.y), 2.2);
@@ -7860,7 +7833,11 @@ void main() {
     const depthRef = Number.isFinite(rp.depthRef) && rp.depthRef > 0 ? rp.depthRef : rp.depth;
     const dichoRng = WS.core.rng.create((spec.noiseSeed ^ 0xd1c0) >>> 0);
     const cell = Math.max(0.012, tp.craters.maxRadius / 0.3);
+    const mods = T.elevationModules(spec);
     return {
+      uElevMods0: [mods.HAS_TEC_TEXTURE ? 1 : 0, mods.HAS_CONTINENTS ? 1 : 0, mods.HAS_TECTONICS ? 1 : 0, mods.HAS_VOLCANOES ? 1 : 0],
+      uElevMods1: [mods.HAS_CRATERS ? 1 : 0, mods.HAS_MESAS ? 1 : 0, mods.HAS_RIFTS ? 1 : 0, mods.HAS_ICESHELL ? 1 : 0],
+      uElevMods2: [mods.HAS_CONVECTION ? 1 : 0, mods.HAS_LAVA ? 1 : 0, mods.HAS_DUNES ? 1 : 0, mods.HAS_RIVERS ? 1 : 0],
       uSeed: spec.noiseSeed >>> 0,
       uCorners: 8,
       uWarp: tp.warp,
@@ -12162,7 +12139,7 @@ void main() {
       const cloudSrc = T.cloudSource(spec, T.composeFeatures(features, 'clouds'));
       const elevationFeatures = T.composeFeatures(features, 'elevation');
       const elevation = split ? T.elevationChain(modules, elevationFeatures, defines)
-        : single(T.elevationSource(modules, elevationFeatures), { ...modules, ...defines });
+        : single(T.elevationSource(modules, elevationFeatures), { ...defines });
       const surface = split ? T.surfaceChain(spec, T.composeFeatures(features, 'surface'), defines)
         : single(surfaceSrc.source, { ...surfaceSrc.defines, ...defines });
       const clouds = split ? T.cloudChain(spec, T.composeFeatures(features, 'clouds'), defines)
