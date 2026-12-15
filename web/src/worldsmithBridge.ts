@@ -40,6 +40,7 @@ export interface WorldsmithViewer {
     slowCompiler: boolean;
     bakerTimings: Record<string, number> | null;
     shaders: unknown;
+    newShaders: string[];
     stashCount: number;
   };
   pumpPrewarm: () => boolean;
@@ -685,6 +686,7 @@ export class WorldsmithPreviewHost {
                 slowCompiler: d.slowCompiler,
                 stashCount: d.stashCount,
                 bakerTimings: d.bakerTimings,
+                newShaders: d.newShaders,
               });
             }
           },
@@ -777,6 +779,7 @@ export class WorldsmithPreviewHost {
                     slowCompiler: d.slowCompiler,
                     stashCount: d.stashCount,
                     bakerTimings: d.bakerTimings,
+                    newShaders: d.newShaders,
                   });
                 }
               },
