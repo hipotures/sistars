@@ -10,7 +10,6 @@ import {
 import { ShipPreviewRenderer, type ShipViewMode } from './shipRenderer';
 import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
-  ProceduralBodyRenderer,
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
 import {
@@ -269,7 +268,6 @@ export class UiController {
   private lastNonZeroContourOpacity = 22;
 
   // Procedural 3D globe (Inspector) & Star System View modal state
-  private readonly inspGlobeRenderer: ProceduralBodyRenderer;
   private readonly sysPreviewRenderer: IsolatedObject3DRenderer;
   private readonly sysOrreryRenderer: SystemOrreryRenderer;
   private activeModalSystem: StarSystemView | null = null;
@@ -305,9 +303,6 @@ export class UiController {
 
     this.customRaces = this.loadCustomRaces();
     this.selectedRaceIds = new Set(this.catalog.classicRaces.map((r) => r.id));
-    this.inspGlobeRenderer = new ProceduralBodyRenderer(
-      getEl<HTMLCanvasElement>('inspPlanetCanvas'),
-    );
     this.sysPreviewRenderer = new IsolatedObject3DRenderer(
       getEl<HTMLCanvasElement>('sysPreviewCanvas'),
     );
@@ -548,7 +543,6 @@ export class UiController {
       getEl('inspDebrisInboundWrap').style.display = 'none';
       getEl('inspDebrisHistoryWrap').style.display = 'none';
       getEl('inspPlanetFleetsWrap').style.display = 'none';
-      this.inspGlobeRenderer.stop();
       this.inspShipRenderer.stop();
     } else if (this.lastHud) {
       void this.updateInspector(this.lastHud);
@@ -3145,7 +3139,6 @@ export class UiController {
       debrisInboundWrap.style.display = 'none';
       debrisHistWrap.style.display = 'none';
       planetFleetsWrap.style.display = 'none';
-      this.inspGlobeRenderer.stop();
       this.inspShipRenderer.stop();
       return;
     }
@@ -3169,7 +3162,6 @@ export class UiController {
         insp.classList.remove('system-drawer');
         sysWrap.style.display = 'none';
         getEl('inspGlobeWrap').style.display = 'none';
-        this.inspGlobeRenderer.stop();
         return;
       }
       const [pl, sys, orbitFleets] = await Promise.all([
@@ -3183,7 +3175,6 @@ export class UiController {
         insp.classList.remove('system-drawer');
         sysWrap.style.display = 'none';
         getEl('inspGlobeWrap').style.display = 'none';
-        this.inspGlobeRenderer.stop();
         return;
       }
 
@@ -3193,7 +3184,6 @@ export class UiController {
       insp.classList.add('system-drawer');
       sysWrap.style.display = 'flex';
       getEl('inspGlobeWrap').style.display = 'none';
-      this.inspGlobeRenderer.stop();
       if (inspGrid) inspGrid.style.display = 'none';
       minWrap.style.display = 'none';
 
@@ -3391,7 +3381,6 @@ export class UiController {
 
     if (sel.kind === 'fleet') {
       getEl('inspGlobeWrap').style.display = 'none';
-      this.inspGlobeRenderer.stop();
       const fl = await this.callbacks.getFleetById(sel.id);
       if (reqSeq !== this.inspectorReqSeq || !this.selection) return;
       if (!fl) {
@@ -3507,7 +3496,6 @@ export class UiController {
 
     getEl('inspGlobeWrap').style.display = 'none';
     getEl('inspShipWrap').style.display = 'none';
-    this.inspGlobeRenderer.stop();
     this.inspShipRenderer.stop();
 
     if (sel.kind === 'wormhole') {
