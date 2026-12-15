@@ -112,7 +112,7 @@ export class GalaxyRenderer {
   private readonly bgStars: BgStarSpec[];
   private readonly startTimeMs = performance.now();
   private readonly glowSpriteCache = new Map<string, HTMLCanvasElement>();
-  private combatFx: CombatFxView[] = [];
+  private combatFx: (CombatFxView & { maxTtl: number })[] = [];
   private jumpFx: JumpFxView[] = [];
   private hasSelectionPulse = false;
   private zoom = 1.0;
@@ -225,9 +225,12 @@ export class GalaxyRenderer {
 
   public ingestFx(hud: HudSnapshot): void {
     if (hud.newCombatFx.length > 0) {
-      this.combatFx.push(...hud.newCombatFx);
-      if (this.combatFx.length > 35) {
-        this.combatFx.splice(0, this.combatFx.length - 35);
+      for (const fx of hud.newCombatFx) {
+        const ttl = Math.max(fx.ttl, 26);
+        this.combatFx.push({ ...fx, ttl, maxTtl: ttl });
+      }
+      if (this.combatFx.length > 50) {
+        this.combatFx.splice(0, this.combatFx.length - 50);
       }
     }
     if (hud.newJumpFx.length > 0) {
@@ -1125,6 +1128,91 @@ export class GalaxyRenderer {
         ctx.setLineDash([]);
       }
       drawSelectionBeacon(fx, fy, 10, '255,255,255');
+    }
+
+    // 6b. Dynamic battle shockwaves, plasma flashes & spark bursts (WebGPU + 2D overlay)
+    if (this.combatFx.length > 0) {
+      ctx.save();
+      for (let i = 0; i < this.combatFx.length; i++) {
+        const fx = this.combatFx[i];
+        const x1 = sx(fx.x1);
+        const y1 = sy(fx.y1);
+        const x2 = sx(fx.x2);
+        const y2 = sy(fx.y2);
+        if (
+          Math.max(x1, x2) < -30 ||
+          Math.min(x1, x2) > W + 30 ||
+          Math.max(y1, y2) < -30 ||
+          Math.min(y1, y2) > H + 30
+        ) {
+          continue;
+        }
+        const progress = Math.max(0, Math.min(1, 1 - fx.ttl / Math.max(1, fx.maxTtl)));
+        const fade = Math.pow(1 - progress, 1.35);
+
+        // Glowing plasma beam during initial exchange
+        if (progress < 0.58) {
+          const beamAlpha = (1 - progress / 0.58) * 0.92;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = `rgba(255, 168, 76, ${(beamAlpha * 0.45).toFixed(3)})`;
+          ctx.lineWidth = 3.4;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = `rgba(255, 250, 235, ${beamAlpha.toFixed(3)})`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
+
+        // Expanding fiery shockwave ring at impact point
+        const shockR = 3.5 + progress * 20.0;
+        ctx.beginPath();
+        ctx.arc(x2, y2, shockR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 152, 62, ${(fade * 0.85).toFixed(3)})`;
+        ctx.lineWidth = Math.max(0.8, 2.0 * (1 - progress * 0.6));
+        ctx.stroke();
+
+        // Secondary inner electric-white shock ring
+        const innerR = 2.0 + progress * 11.5;
+        ctx.beginPath();
+        ctx.arc(x2, y2, innerR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(196, 238, 255, ${(fade * 0.7).toFixed(3)})`;
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+
+        // Incandescent impact flash & radial sparks
+        if (progress < 0.48) {
+          const flashFade = 1 - progress / 0.48;
+          const flashR = 9.0 * (0.45 + 0.55 * flashFade);
+          const grad = ctx.createRadialGradient(x2, y2, 0, x2, y2, flashR);
+          grad.addColorStop(0, `rgba(255, 252, 238, ${(flashFade * 0.95).toFixed(3)})`);
+          grad.addColorStop(0.45, `rgba(255, 168, 68, ${(flashFade * 0.55).toFixed(3)})`);
+          grad.addColorStop(1, 'rgba(255, 90, 20, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x2, y2, flashR, 0, Math.PI * 2);
+          ctx.fill();
+
+          const sparkIn = 2.5 + progress * 8.0;
+          const sparkOut = sparkIn + 5.0 * flashFade;
+          ctx.strokeStyle = `rgba(255, 232, 175, ${(flashFade * 0.88).toFixed(3)})`;
+          ctx.lineWidth = 1.1;
+          for (let s = 0; s < 4; s++) {
+            const ang = (s * Math.PI) / 2 + 0.42 + (i % 5) * 0.25;
+            const ca = Math.cos(ang);
+            const sa = Math.sin(ang);
+            ctx.beginPath();
+            ctx.moveTo(x2 + ca * sparkIn, y2 + sa * sparkIn);
+            ctx.lineTo(x2 + ca * sparkOut, y2 + sa * sparkOut);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
     }
 
     // 7. Cartographic scale bar

@@ -28,6 +28,15 @@ export interface OrreryCallbacks {
   onHoverChange?: (text: string | null) => void;
 }
 
+interface IntraMissionVisual {
+  originPlanet: OrbitingPlanetEntry;
+  targetPlanet: OrbitingPlanetEntry;
+  line: THREE.Line;
+  linePositions: Float32Array;
+  shipGroup: THREE.Group;
+  phaseOffset: number;
+}
+
 interface OrbitingPlanetEntry {
   bodyIndex: number;
   body: SystemBodyView;
@@ -1840,6 +1849,7 @@ export class SystemOrreryRenderer {
   private planets: OrbitingPlanetEntry[] = [];
   private belts: OrbitingBeltEntry[] = [];
   private loneAsteroids: OrbitingLoneAsteroidEntry[] = [];
+  private intraMissionVisuals: IntraMissionVisual[] = [];
   private majorOrbitLines: THREE.Object3D[] = [];
   private minorOrbitLines: THREE.Object3D[] = [];
   private orbitPathsMode: OrreryOrbitPathsMode = 'major';
@@ -2305,6 +2315,7 @@ export class SystemOrreryRenderer {
     this.planets = [];
     this.belts = [];
     this.loneAsteroids = [];
+    this.intraMissionVisuals = [];
     this.majorOrbitLines = [];
     this.minorOrbitLines = [];
     this.focusedLoneIdx = null;
@@ -3479,6 +3490,83 @@ export class SystemOrreryRenderer {
       });
     });
 
+    // Build visible 3D Hohmann transfer arcs & flying expedition ships for active intra-system missions
+    const primaryEntry = this.planets.find((p) => p.bodyIndex === sys.primaryIndex);
+    if (primaryEntry) {
+      let mIdx = 0;
+      for (const targetEntry of this.planets) {
+        const ls = targetEntry.body.liveState;
+        if (!ls || !ls.inboundMissionOwner || ls.inboundMissionOwner <= 0) continue;
+        const empHex = ctx.empireColors[ls.inboundMissionOwner - 1] ?? '#38bdf8';
+        const empCol = new THREE.Color(empHex);
+
+        // Curved transfer arc geometry (32 segments updated dynamically each frame)
+        const segs = 32;
+        const linePositions = new Float32Array((segs + 1) * 3);
+        const arcGeo = this.trackGeo(new THREE.BufferGeometry());
+        arcGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+        const arcMat = this.trackMat(
+          new THREE.LineBasicMaterial({
+            color: empCol,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        const arcLine = new THREE.Line(arcGeo, arcMat);
+        this.systemRoot.add(arcLine);
+
+        // Sleek 3D colonizer / expedition craft with glowing thruster plume
+        const shipGroup = new THREE.Group();
+        const hullGeo = this.trackGeo(new THREE.ConeGeometry(0.16, 0.56, 8));
+        hullGeo.rotateX(Math.PI * 0.5); // Nose points along +Z for lookAt()
+        const hullMat = this.trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xe2e8f0,
+            emissive: empCol,
+            emissiveIntensity: 0.55,
+            roughness: 0.35,
+            metalness: 0.65,
+          }),
+        );
+        shipGroup.add(new THREE.Mesh(hullGeo, hullMat));
+
+        const collarGeo = this.trackGeo(new THREE.TorusGeometry(0.15, 0.035, 8, 16));
+        const collarMat = this.trackMat(new THREE.MeshBasicMaterial({ color: empCol }));
+        const collar = new THREE.Mesh(collarGeo, collarMat);
+        collar.position.z = -0.14;
+        shipGroup.add(collar);
+
+        const thrustTex = this.trackTex(createRadialGlowTexture([0.55, 0.92, 1.0], true));
+        const thrustSprite = new THREE.Sprite(
+          this.trackMat(
+            new THREE.SpriteMaterial({
+              map: thrustTex,
+              blending: THREE.AdditiveBlending,
+              transparent: true,
+              depthWrite: false,
+              opacity: 0.95,
+            }),
+          ),
+        );
+        thrustSprite.position.z = -0.34;
+        thrustSprite.scale.set(0.75, 0.75, 1);
+        shipGroup.add(thrustSprite);
+
+        this.systemRoot.add(shipGroup);
+        this.intraMissionVisuals.push({
+          originPlanet: primaryEntry,
+          targetPlanet: targetEntry,
+          line: arcLine,
+          linePositions,
+          shipGroup,
+          phaseOffset: (mIdx * 0.31) % 1.0,
+        });
+        mIdx++;
+      }
+    }
+
     this.applyOrbitPathsVisibility();
   }
 
@@ -3593,6 +3681,54 @@ export class SystemOrreryRenderer {
         if (m.mat) {
           m.mat.uniforms.uStarPos.value.copy(primaryStarPos);
         }
+      }
+    }
+
+    // 3b. Animate active intra-system Hohmann transfer arcs & expedition ships
+    if (this.intraMissionVisuals.length > 0) {
+      const p0 = new THREE.Vector3();
+      const p1 = new THREE.Vector3();
+      const ctrl = new THREE.Vector3();
+      const tmpA = new THREE.Vector3();
+      const tmpB = new THREE.Vector3();
+      const evalBez = (u: number, out: THREE.Vector3): THREE.Vector3 => {
+        const inv = 1 - u;
+        out.set(
+          inv * inv * p0.x + 2 * inv * u * ctrl.x + u * u * p1.x,
+          inv * inv * p0.y + 2 * inv * u * ctrl.y + u * u * p1.y,
+          inv * inv * p0.z + 2 * inv * u * ctrl.z + u * u * p1.z,
+        );
+        return out;
+      };
+      for (const mv of this.intraMissionVisuals) {
+        p0.copy(mv.originPlanet.pivot.position);
+        p1.copy(mv.targetPlanet.pivot.position);
+        const dir0 = tmpA.copy(p0).normalize();
+        const dir1 = tmpB.copy(p1).normalize();
+        ctrl.copy(dir0).add(dir1);
+        if (ctrl.lengthSq() < 0.02) {
+          ctrl.set(-dir0.z, 0, dir0.x);
+        }
+        ctrl.normalize().multiplyScalar((p0.length() + p1.length()) * 0.56);
+        ctrl.y = (p0.y + p1.y) * 0.5 + 0.85;
+
+        const posArr = mv.linePositions;
+        const segs = posArr.length / 3 - 1;
+        for (let k = 0; k <= segs; k++) {
+          evalBez(k / segs, tmpA);
+          posArr[k * 3] = tmpA.x;
+          posArr[k * 3 + 1] = tmpA.y;
+          posArr[k * 3 + 2] = tmpA.z;
+        }
+        const posAttr = mv.line.geometry.getAttribute('position') as THREE.BufferAttribute;
+        posAttr.needsUpdate = true;
+
+        // Smoothly cruise the expedition craft along the transfer arc toward the target planet
+        const u = 0.08 + ((t * 0.18 + mv.phaseOffset) % 0.86);
+        evalBez(u, tmpA);
+        evalBez(Math.min(0.99, u + 0.02), tmpB);
+        mv.shipGroup.position.copy(tmpA);
+        mv.shipGroup.lookAt(tmpB);
       }
     }
 
