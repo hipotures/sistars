@@ -52,6 +52,28 @@ export interface WorldsmithViewer {
 
 interface WorldsmithGlobal {
   VERSION: string;
+  gen?: {
+    createSpec: (
+      typeId: string,
+      seed: number,
+      overrides?: Record<string, unknown>,
+    ) => {
+      description?: string;
+      physical?: {
+        density?: number;
+        pressureBar?: number;
+        dayHours?: number;
+        tidallyLocked?: boolean;
+        atmosphere?: Array<{ gas: string; formula?: string; pct: number }>;
+      };
+      game?: {
+        summary?: string;
+        habitability?: number;
+        hazards?: Array<string | { name?: string; label?: string; severity?: number | string; level?: number | string }>;
+        resources?: Array<string | { name?: string; abundance?: number }>;
+      };
+    };
+  };
   embed: {
     createViewer: (
       canvas: HTMLCanvasElement,
@@ -372,6 +394,107 @@ export function getWorldsmithSwatch(worldType: string | undefined, fallbackBodyT
     case 'KuiperBelt': return '#9a8a7a';
     default: return '#8c8884';
   }
+}
+
+export interface WorldsmithSurveyData {
+  summary: string;
+  density: number | null;
+  pressureBar: number | null;
+  dayHours: number | null;
+  tidallyLocked: boolean;
+  atmosphere: Array<{ gas: string; formula: string | null; pct: number }>;
+  hazards: Array<{ name: string; severe: boolean }>;
+  resources: Array<{ name: string; abundance: number | null }>;
+}
+
+const GAS_NAMES: Record<string, string> = {
+  N2: 'Nitrogen', O2: 'Oxygen', CO2: 'Carbon dioxide', Ar: 'Argon', H2O: 'Water vapour',
+  CH4: 'Methane', H2: 'Hydrogen', He: 'Helium', NH3: 'Ammonia', SO2: 'Sulfur dioxide',
+  H2S: 'Hydrogen sulfide', CO: 'Carbon monoxide', Ne: 'Neon', Na: 'Sodium', K: 'Potassium',
+  C2H6: 'Ethane', C2H2: 'Acetylene', C2H4: 'Ethylene', C3H8: 'Propane', HCN: 'Hydrogen cyanide',
+  SiO: 'Silicon monoxide', SiO2: 'Silica vapour', TiO: 'Titanium oxide', VO: 'Vanadium oxide',
+  Xe: 'Xenon', Kr: 'Krypton', NO: 'Nitric oxide', NO2: 'Nitrogen dioxide', N2O: 'Nitrous oxide',
+  O3: 'Ozone', HCl: 'Hydrogen chloride', HF: 'Hydrogen fluoride', Cl2: 'Chlorine',
+  H2SO4: 'Sulfuric acid', PH3: 'Phosphine', Fe: 'Iron vapour', Mg: 'Magnesium',
+  S2: 'Sulfur', S8: 'Sulfur', NH4SH: 'Ammonium hydrosulfide',
+};
+
+const surveyCache = new Map<string, WorldsmithSurveyData>();
+
+function subDigits(s: string): string {
+  return s.replace(/(?<=[A-Za-z)])\d+/g, (d) =>
+    [...d].map((c) => '₀₁₂₃₄₅₆₇₈₉'[Number(c)] ?? c).join(''),
+  );
+}
+
+/**
+ * Generates Worldsmith's full planetary survey (summary, atmosphere chemistry, hazards, exotic resources,
+ * pressure/density/day length) deterministically on CPU (<1ms, cached).
+ */
+export async function getWorldsmithSurvey(
+  body: SystemBodyView | MoonView,
+  star: StarView,
+): Promise<WorldsmithSurveyData | null> {
+  if (!body.worldType || !isWorldsmithBody(body)) return null;
+  const { typeId, seed, overrides } = resolveWorldsmithParams(body, star);
+  const key = `${typeId}:${seed}:${Math.round(star.tempK)}`;
+  const cached = surveyCache.get(key);
+  if (cached) return cached;
+
+  const ws = await ensureWorldsmithLoaded();
+  if (!ws.gen?.createSpec) return null;
+  const spec = ws.gen.createSpec(typeId, seed, overrides);
+  const phys = spec.physical ?? {};
+  const game = spec.game ?? {};
+
+  const atmosphere = Array.isArray(phys.atmosphere)
+    ? phys.atmosphere
+        .filter((g) => g && Number.isFinite(+g.pct) && +g.pct > 0)
+        .sort((a, b) => +b.pct - +a.pct)
+        .slice(0, 6)
+        .map((g) => {
+          const raw = String(g.gas);
+          const name = GAS_NAMES[raw] ?? raw;
+          const formula = g.formula ? subDigits(String(g.formula)) : GAS_NAMES[raw] ? subDigits(raw) : null;
+          return { gas: name, formula, pct: +g.pct };
+        })
+    : [];
+
+  const hazards = Array.isArray(game.hazards)
+    ? game.hazards.map((z) => {
+        const name = typeof z === 'string' ? z : z?.name || z?.label || String(z);
+        const lvl = typeof z === 'object' && z ? z.severity ?? z.level : null;
+        const severe =
+          (typeof lvl === 'number' && lvl >= 4) ||
+          /^(severe|extreme|lethal|critical)$/i.test(String(lvl ?? ''));
+        return { name, severe };
+      })
+    : [];
+
+  const resources = Array.isArray(game.resources)
+    ? game.resources.map((r) => {
+        const name = typeof r === 'string' ? r : r?.name || String(r);
+        const ab =
+          typeof r === 'object' && r && typeof r.abundance === 'number' && Number.isFinite(r.abundance)
+            ? Math.max(0, Math.min(5, Math.round(r.abundance)))
+            : null;
+        return { name, abundance: ab };
+      })
+    : [];
+
+  const out: WorldsmithSurveyData = {
+    summary: game.summary || spec.description || '',
+    density: typeof phys.density === 'number' && Number.isFinite(phys.density) ? phys.density : null,
+    pressureBar: typeof phys.pressureBar === 'number' && Number.isFinite(phys.pressureBar) ? phys.pressureBar : null,
+    dayHours: typeof phys.dayHours === 'number' && Number.isFinite(phys.dayHours) ? phys.dayHours : null,
+    tidallyLocked: !!phys.tidallyLocked,
+    atmosphere,
+    hazards,
+    resources,
+  };
+  if (surveyCache.size > 160) surveyCache.clear();
+  surveyCache.set(key, out);
+  return out;
 }
 
 export function cancelWorldsmithBackgroundBakes(): void {

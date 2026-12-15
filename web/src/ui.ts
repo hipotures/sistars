@@ -12,7 +12,11 @@ import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
-import { formatWorldTypeTitle, setActiveWorldsmithSystem } from './worldsmithBridge';
+import {
+  formatWorldTypeTitle,
+  getWorldsmithSurvey,
+  setActiveWorldsmithSystem,
+} from './worldsmithBridge';
 import {
   formatAstrophysicalMass,
   formatAstrophysicalRadius,
@@ -33,11 +37,14 @@ import {
   HudSnapshot,
   MapSelection,
   PlanetView,
+  MoonView,
   RaceDef,
   RangeContourMode,
   ReportsSnapshot,
   SimConfig,
   StarSystemView,
+  StarView,
+  SystemBodyView,
   TechCatalogView,
   TournamentResult,
   TransportMode,
@@ -2991,6 +2998,108 @@ export class UiController {
       <div class="insp-stat"><span>Minerals</span><b>${minStr}</b></div>
       ${liveCells}
     `;
+    const curSys = this.activeModalSystem;
+    if (curSys) this.appendWorldsmithSurveyBlock(statsEl, body, curSys.star);
+  }
+
+  private appendWorldsmithSurveyBlock(
+    statsEl: HTMLElement,
+    body: SystemBodyView | MoonView,
+    star: StarView,
+  ): void {
+    if (!body.worldType) return;
+    const token = `${body.worldType}:${body.seed}`;
+    statsEl.dataset.wsSurveyToken = token;
+    void getWorldsmithSurvey(body, star).then((s) => {
+      if (!s || statsEl.dataset.wsSurveyToken !== token) return;
+      const old = statsEl.querySelector('.ws-survey-block');
+      if (old) old.remove();
+
+      const physBits: string[] = [];
+      if (s.pressureBar !== null) {
+        physBits.push(
+          s.pressureBar < 1e-4
+            ? 'Vacuum'
+            : s.pressureBar < 0.1
+              ? `${(s.pressureBar * 1000).toFixed(1)} mbar`
+              : `${s.pressureBar.toFixed(2)} bar`,
+        );
+      }
+      if (s.density !== null) physBits.push(`${s.density.toFixed(2)} g/cm³`);
+      if (s.tidallyLocked) physBits.push('Day: Locked');
+      else if (s.dayHours !== null) {
+        physBits.push(
+          Math.abs(s.dayHours) > 200
+            ? `Day: ${(s.dayHours / 24).toFixed(1)}d`
+            : `Day: ${s.dayHours.toFixed(1)}h`,
+        );
+      }
+
+      const atmoHtml = s.atmosphere.length
+        ? `<div style="margin-top:6px;">
+            <div style="font-size:0.6rem;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;margin-bottom:3px;">Atmosphere</div>
+            ${s.atmosphere
+              .map((g) => {
+                const pctStr = g.pct >= 10 ? g.pct.toFixed(1) : g.pct >= 0.1 ? g.pct.toFixed(2) : g.pct.toFixed(3);
+                return `<div style="display:grid;grid-template-columns:1fr 64px 42px;gap:6px;align-items:center;font-size:0.67rem;margin:2px 0;">
+                  <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.formula ? `<b style="color:#e2e8f0;margin-right:4px;">${g.formula}</b>` : ''}<span style="color:var(--muted);">${g.gas}</span></span>
+                  <div style="height:4px;background:rgba(148,163,184,0.16);border-radius:2px;overflow:hidden;"><div style="height:100%;width:${Math.max(2, Math.min(100, g.pct))}%;background:linear-gradient(90deg,#f59e0b,#38bdf8);"></div></div>
+                  <span style="text-align:right;font-family:monospace;color:#cbd5e1;">${pctStr}%</span>
+                </div>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+      const hazardsHtml = s.hazards.length
+        ? `<div style="margin-top:6px;">
+            <div style="font-size:0.6rem;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;margin-bottom:4px;">Hazards</div>
+            <div style="display:flex;flex-wrap:wrap;gap:4px;">
+              ${s.hazards
+                .map(
+                  (h) =>
+                    `<span style="font-size:0.64rem;padding:2px 6px;border-radius:999px;border:1px solid ${h.severe ? 'rgba(248,113,113,0.55)' : 'rgba(251,191,36,0.45)'};color:${h.severe ? '#fca5a5' : '#fde68a'};background:${h.severe ? 'rgba(127,29,29,0.28)' : 'rgba(120,53,15,0.22)'};">⚠ ${h.name}</span>`,
+                )
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+      const resHtml = s.resources.length
+        ? `<div style="margin-top:6px;">
+            <div style="font-size:0.6rem;letter-spacing:0.06em;color:var(--muted);text-transform:uppercase;margin-bottom:3px;">Planetary Resources</div>
+            ${s.resources
+              .map((r) => {
+                const pips =
+                  r.abundance !== null
+                    ? [1, 2, 3, 4, 5]
+                        .map(
+                          (i) =>
+                            `<i style="display:inline-block;width:10px;height:4px;border-radius:1px;background:${i <= r.abundance! ? '#f59e0b' : 'rgba(148,163,184,0.2)'};"></i>`,
+                        )
+                        .join('')
+                    : '';
+                return `<div style="display:flex;justify-content:space-between;align-items:center;font-size:0.67rem;margin:2px 0;color:#e2e8f0;">
+                  <span>${r.name}</span>
+                  <span style="display:inline-flex;gap:2px;">${pips}</span>
+                </div>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
+      const wrap = document.createElement('div');
+      wrap.className = 'insp-stat ws-survey-block';
+      wrap.style.gridColumn = '1 / -1';
+      wrap.innerHTML = `
+        <span>Planetary Survey${physBits.length ? ` · ${physBits.join(' • ')}` : ''}</span>
+        ${s.summary ? `<div style="font-size:0.68rem;line-height:1.4;color:#cbd5e1;margin-top:3px;font-weight:400;">${s.summary}</div>` : ''}
+        ${atmoHtml}
+        ${hazardsHtml}
+        ${resHtml}
+      `;
+      statsEl.appendChild(wrap);
+    });
   }
 
   private getBodyHabClass(
@@ -3133,6 +3242,7 @@ export class UiController {
         <div class="insp-stat"><span>Ice / Water</span><b>${Math.round(moon.icePct * 100)}% ice · ${Math.round(moon.waterPct * 100)}% water</b></div>
         <div class="insp-stat"><span>Atmo / Clouds</span><b>${Math.round(moon.atmoDensity * 100)}% atmo · ${Math.round(moon.cloudPct * 100)}% clouds</b></div>
       `;
+      this.appendWorldsmithSurveyBlock(statsEl, moon, sys.star);
       return;
     }
 
