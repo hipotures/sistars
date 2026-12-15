@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { configureGltfLoaderRenderer, loadRacePbrShip } from './shipRenderer';
 import { renderPlanetEquirectCanvas, type ProceduralTarget } from './systemRenderer';
 import type {
   BodyType,
@@ -2101,6 +2102,7 @@ export class SystemOrreryRenderer {
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
+      configureGltfLoaderRenderer(r);
       // Subtle IBL reflections so metallic titanium & gold thermal foil gleam realistically in space
       const pmrem = new THREE.PMREMGenerator(r);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -3127,6 +3129,17 @@ export class SystemOrreryRenderer {
       );
       shipGroup.add(built.group);
 
+      // Upgrade seamlessly to the sculpted multi-material PBR .glb model when available
+      const pbrScale =
+        fl.type === 'battleship' ? 0.36 : fl.type === 'col' ? 0.28 : fl.type === 'cruiser' || fl.type === 'freight' ? 0.25 : 0.21;
+      const genAtStart = this.buildGeneration;
+      void loadRacePbrShip(fl.type, 'humanoids').then((pbrModel) => {
+        if (!pbrModel || genAtStart !== this.buildGeneration) return;
+        shipGroup.remove(built.group);
+        pbrModel.scale.setScalar(pbrScale);
+        shipGroup.add(pbrModel);
+      });
+
       // Soft volumetric additive plasma thruster plume (no sharp opaque cone!)
       const pLen = 0.20 * built.plumeScale;
       const pRad = 0.036 * built.plumeScale;
@@ -4144,6 +4157,7 @@ export class IsolatedObject3DRenderer {
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
+      configureGltfLoaderRenderer(r);
       // Subtle IBL reflections so metallic titanium & gold thermal foil gleam realistically in space
       const pmrem = new THREE.PMREMGenerator(r);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;

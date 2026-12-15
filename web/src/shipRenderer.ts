@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { FleetClass } from './types';
 
 export type ShipViewMode = 'solid' | 'blueprint';
@@ -11,6 +14,18 @@ export interface ShipRenderState {
   cloakPct: number; // 0..1
   jammerPct: number; // 0..1
   cargoMineralType?: number; // 0=Iron, 1=Bora, 2=Germ (only used for freight)
+  raceId?: string;
+}
+
+const KNOWN_RACES = ['humanoids', 'rabbitoids', 'insectoids', 'nucleids', 'silicanoids', 'antethereals'] as const;
+
+export function raceSlugFromName(name?: string): string {
+  if (!name) return 'humanoids';
+  const low = name.toLowerCase();
+  for (const r of KNOWN_RACES) {
+    if (low.includes(r)) return r;
+  }
+  return 'humanoids';
 }
 
 export const SHIP_MODEL_PATHS: Record<FleetClass, string> = {
@@ -30,7 +45,86 @@ export interface CachedShipAsset {
 }
 
 const gltfLoader = new GLTFLoader();
+gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+const ktx2Loader = new KTX2Loader();
+ktx2Loader.setTranscoderPath('/basis/');
+let ktx2Detected = false;
+
+export function configureGltfLoaderRenderer(renderer: THREE.WebGLRenderer): void {
+  if (!ktx2Detected) {
+    ktx2Loader.detectSupport(renderer);
+    gltfLoader.setKTX2Loader(ktx2Loader);
+    ktx2Detected = true;
+  }
+}
+
 const assetCache = new Map<FleetClass, Promise<CachedShipAsset>>();
+const pbrSceneCache = new Map<string, Promise<THREE.Group | null>>();
+
+/**
+ * Loads a multi-material PBR .glb model (preserving all original albedo, normal, roughness & metalness maps),
+ * centers it at (0,0,0), and normalizes its longest dimension to 1.0.
+ * Returns null cleanly on 404 so callers can fall back to default models.
+ */
+export function loadPbrGlbScene(url: string): Promise<THREE.Group | null> {
+  let cached = pbrSceneCache.get(url);
+  if (!cached) {
+    cached = new Promise<THREE.Group | null>((resolve) => {
+      gltfLoader.load(
+        url,
+        (gltf) => {
+          const root = new THREE.Group();
+          const sceneObj = gltf.scene;
+          sceneObj.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(sceneObj);
+          if (box.isEmpty()) {
+            resolve(null);
+            return;
+          }
+          const center = new THREE.Vector3();
+          const size = new THREE.Vector3();
+          box.getCenter(center);
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+          const normScale = 1.0 / maxDim;
+          sceneObj.position.sub(center).multiplyScalar(normScale);
+          sceneObj.scale.multiplyScalar(normScale);
+          sceneObj.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) {
+              const m = obj as THREE.Mesh;
+              const mats = Array.isArray(m.material) ? m.material : [m.material];
+              for (const mat of mats) {
+                const std = mat as THREE.MeshStandardMaterial;
+                if (std && std.isMeshStandardMaterial) {
+                  if (std.map) {
+                    std.map.colorSpace = THREE.SRGBColorSpace;
+                    std.map.needsUpdate = true;
+                  }
+                  std.needsUpdate = true;
+                }
+              }
+            }
+          });
+          root.add(sceneObj);
+          resolve(root);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+    pbrSceneCache.set(url, cached);
+  }
+  return cached.then((tpl) => (tpl ? tpl.clone(true) : null));
+}
+
+export async function loadRacePbrShip(fleetClass: FleetClass, raceId = 'humanoids'): Promise<THREE.Group | null> {
+  const specific = await loadPbrGlbScene(`/models/ships/${raceId}/${fleetClass}.glb`);
+  if (specific) return specific;
+  if (raceId !== 'humanoids') {
+    return loadPbrGlbScene(`/models/ships/humanoids/${fleetClass}.glb`);
+  }
+  return null;
+}
 
 export function loadShipAsset(fleetClass: FleetClass): Promise<CachedShipAsset> {
   const existing = assetCache.get(fleetClass);
@@ -266,6 +360,7 @@ export class ShipPreviewRenderer {
   private readonly shipRoot = new THREE.Group();
 
   private solidMesh: THREE.Mesh | null = null;
+  private pbrGroup: THREE.Group | null = null;
   private solidMat: THREE.ShaderMaterial;
   private cloakMesh: THREE.Mesh | null = null;
   private cloakMat: THREE.ShaderMaterial;
@@ -287,7 +382,7 @@ export class ShipPreviewRenderer {
     cloakPct: 0,
     jammerPct: 0,
   };
-  private loadedClass: FleetClass | null = null;
+  private loadedKey: string | null = null;
   private loadSeq = 0;
   private mode: ShipViewMode = 'solid';
 
@@ -316,9 +411,25 @@ export class ShipPreviewRenderer {
       });
       this.renderer.setClearColor(0x050814, 1);
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.15;
+      configureGltfLoaderRenderer(this.renderer);
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.85;
+      pmrem.dispose();
     } catch {
       this.renderer = null;
     }
+
+    // 3-point studio lighting for sculpted multi-material PBR .glb ships
+    const keyLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    keyLight.position.set(4, 5, 4);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 1.1);
+    fillLight.position.set(-5, 2, -3);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    rimLight.position.set(0, -3, -5);
+    this.scene.add(keyLight, fillLight, rimLight);
 
     // Subtle deep-space starfield
     const starCount = interactive ? 180 : 75;
@@ -515,21 +626,34 @@ export class ShipPreviewRenderer {
   }
 
   public setState(next: ShipRenderState): void {
-    const classChanged = this.loadedClass !== next.fleetClass;
-    this.state = { ...next };
+    const raceId = next.raceId || 'humanoids';
+    const key = `${raceId}:${next.fleetClass}`;
+    const changed = this.loadedKey !== key;
+    this.state = { ...next, raceId };
     this.applyUniforms();
 
-    if (classChanged) {
+    if (changed) {
       const seq = ++this.loadSeq;
-      void loadShipAsset(next.fleetClass)
-        .then((asset) => {
-          if (seq !== this.loadSeq) return;
-          this.loadedClass = next.fleetClass;
-          this.attachGeometry(asset);
-        })
-        .catch(() => {
-          // Keep previous geometry if a load fails
-        });
+      void Promise.all([
+        loadRacePbrShip(next.fleetClass, raceId),
+        loadShipAsset(next.fleetClass).catch(() => null),
+      ]).then(([pbrModel, fallbackAsset]) => {
+        if (seq !== this.loadSeq) return;
+        this.loadedKey = key;
+        if (this.pbrGroup) {
+          this.shipRoot.remove(this.pbrGroup);
+          this.pbrGroup = null;
+        }
+        if (fallbackAsset) {
+          this.attachGeometry(fallbackAsset);
+        }
+        if (pbrModel) {
+          pbrModel.scale.setScalar(2.45);
+          this.pbrGroup = pbrModel;
+          this.shipRoot.add(pbrModel);
+        }
+        this.syncModeVisibility();
+      });
     }
   }
 
@@ -594,7 +718,10 @@ export class ShipPreviewRenderer {
 
   private syncModeVisibility(): void {
     const isBlueprint = this.mode === 'blueprint';
-    if (this.solidMesh) this.solidMesh.visible = !isBlueprint;
+    if (this.pbrGroup) {
+      this.pbrGroup.visible = !isBlueprint;
+    }
+    if (this.solidMesh) this.solidMesh.visible = !isBlueprint && !this.pbrGroup;
     if (this.cloakMesh) this.cloakMesh.visible = !isBlueprint && this.state.cloakPct > 0.01;
     if (this.wireMesh) this.wireMesh.visible = isBlueprint;
     if (this.holoMesh) this.holoMesh.visible = isBlueprint;

@@ -1,0 +1,74 @@
+{
+  "global_prefix": "Ultra-detailed hard sci-fi 3D spacecraft model render, clean 3/4 isometric product view, centered with full silhouette visible and generous margin, isolated on a solid uniform matte dark-grey studio background, even neutral studio lighting, crisp PBR metallic and ceramic surface details, beveled armor panels, panel seams, micro greebles, no text, no labels, no UI, no background stars, no flames, no smoke, no motion blur",
+  "global_negative": "text, watermark, hud, ui, labels, annotations, stars, nebula, background planets, fire, exhaust flames, smoke, motion blur, cartoon, low-poly toy, blurry, cropped, multiple ships",
+  "classes": {
+    "battleship": {
+      "label": "Heavy Dreadnought Battleship",
+      "prompt": "massive heavy dreadnought capital battleship, long spinal dual-barrel railgun running along the bow, tiered armored command citadel tower, multiple heavy triple-barrel gun turrets, recessed hangar bays, lateral propellant tanks, external heat-dissipation radiator wings, quad heavy rear drive nozzles",
+      "target_tris": 14000,
+      "game_scale": 0.42
+    },
+    "cruiser": {
+      "label": "Fast Strike Cruiser",
+      "prompt": "sleek elongated fast strike cruiser warship, narrow needle-like forward hull with dorsal sensor spine, twin forward-swept radiator and weapon pylons, dual kinetic autocannon pods, armored bridge slit, twin rear ion drive nacelles",
+      "target_tris": 8500,
+      "game_scale": 0.30
+    },
+    "bomber": {
+      "label": "Orbital Siege Bomber",
+      "prompt": "compact heavily armored twin-boom orbital siege bomber spacecraft, thick forward ablative heat shield, large ventral rotary ordnance bomb bay pod, stubby stabilizer fins, reinforced dual rear thruster nacelles",
+      "target_tris": 7000,
+      "game_scale": 0.24
+    },
+    "freight": {
+      "label": "Bulk Interstellar Freighter",
+      "prompt": "industrial interstellar bulk freighter cargo vessel, long exposed structural truss spine carrying modular rectangular armored cargo containers along both flanks, forward command module, spherical lateral propellant tanks, heavy rear cargo drive",
+      "target_tris": 7500,
+      "game_scale": 0.30
+    },
+    "col": {
+      "label": "Colony Ark Ship",
+      "prompt": "elongated interstellar colony ark spacecraft, long central truss spine with a large armored rotating centrifuge habitat ring amidships, forward biosphere command dome, cryo-pod bays, wide rear thermal radiator panels and main fusion drive",
+      "target_tris": 9000,
+      "game_scale": 0.34
+    },
+    "starbase": {
+      "label": "Orbital Starbase Citadel",
+      "prompt": "massive modular orbital space station starbase citadel, tall central armored command spire, concentric rotating centrifuge habitat rings with tiny lit viewport strips, four extended shipyard docking arms, external thermal radiator wings, heavy point-defense turrets",
+      "target_tris": 14000,
+      "game_scale": 0.55
+    },
+    "stargate": {
+      "label": "Interstellar Stargate Ring",
+      "prompt": "monumental circular interstellar stargate ring structure with completely empty hollow open center, heavy industrial armored ring frame, eight radial magnetic accelerator clamp pylons, external sensor arrays and cooling fins, symmetrical engineering",
+      "target_tris": 10000,
+      "game_scale": 0.50
+    }
+  },
+  "races": {
+    "humanoids": {
+      "name": "Humanoids",
+      "style_prompt": "hard sci-fi industrial human naval engineering inspired by The Expanse and Homeworld, dark brushed titanium hull plating, matte slate-grey ceramic armor plates, gleaming gold Kapton thermal foil radiator panels, exposed structural steel trusses, crisp pale-cyan emissive sensor slits and bridge windows"
+    },
+    "rabbitoids": {
+      "name": "Rabbitoids",
+      "style_prompt": "agile high-speed aerospace sci-fi engineering, sleek aerodynamic silver-titanium and pearl-white composite hull, swept magnetic-sail stabilizer fins, precision recessed emerald-green energy conduits and navigation slits, lightweight streamlined silhouette"
+    },
+    "insectoids": {
+      "name": "Insectoids",
+      "style_prompt": "predatory biomechanical alien warship engineering, overlapping segmented dark-bronze and gunmetal-olive chitinous armor plates, sharp forward mandible-like prow prongs, ribbed exo-skeletal spine, menacing recessed crimson-red glowing vents"
+    },
+    "nucleids": {
+      "name": "Nucleids",
+      "style_prompt": "ultra-stealth angular warship engineering, sharply faceted matte-black and dark-graphite radar-absorbent stealth armor plates like a stealth frigate, recessed low-observable weapon bays, sharp chined edges, narrow amber-gold emissive optical slits"
+    },
+    "silicanoids": {
+      "name": "Silicanoids",
+      "style_prompt": "monolithic crystalline alien spacecraft architecture, sharp geometric dark-obsidian and basalt polyhedral hull facets, heavy angular stone-metal armor slabs, recessed glowing violet-purple internal plasma seams"
+    },
+    "antethereals": {
+      "name": "Antethereals",
+      "style_prompt": "enigmatic ancient sci-fi vessel engineering, smooth elongated spindle hull of dark patinated brass and deep charcoal metal, encircled by precision concentric gyroscopic stabilizing rings, subtle magenta-rose emissive energy arcs"
+    }
+  }
+}

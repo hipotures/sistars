@@ -22,3 +22,8 @@ __pycache__/
 
 # Arena server runtime output (anomaly logs, match replays)
 /logs
+
+# Asset pipeline build/intermediate artifacts
+/tools/asset_pipeline/node_modules
+/tools/asset_pipeline/out_2d
+/tools/asset_pipeline/out_raw_3d
