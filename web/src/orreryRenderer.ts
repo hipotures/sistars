@@ -175,14 +175,21 @@ const STAR_FRAG = /* glsl */ `
       return;
     }
 
-    // White Dwarf: ultra-compact, dazzling smooth white-blue degenerate surface (no convective sunspots)
+    // White Dwarf: ultra-compact, dazzling white-blue degenerate star with 3D sapphire limb falloff & radiant bloom
     if (uStarKind > 1.5 && uStarKind < 2.5) {
-      float shimmer = fbm(n * 4.5 + seedOff + vec3(0.0, uTime * 0.05, 0.0));
-      vec3 core = mix(vec3(0.76, 0.89, 1.0), vec3(0.98, 0.99, 1.0), 0.55 + 0.45 * shimmer);
-      float limb = pow(max(1e-4, ndv), 0.35);
-      vec3 col = core * (0.72 + 0.36 * limb);
-      col += vec3(0.55, 0.82, 1.0) * pow(max(1e-4, 1.0 - ndv), 3.2) * 0.55;
-      col = col / (1.0 + col * 0.22);
+      float shimmer1 = fbm(n * 5.0 + seedOff + vec3(0.0, uTime * 0.06, 0.0));
+      float shimmer2 = fbm(n * 14.0 - seedOff * 0.7 + vec3(uTime * 0.09, 0.0, -uTime * 0.07));
+      float surf = shimmer1 * 0.65 + shimmer2 * 0.35;
+      float limb = pow(max(1e-4, ndv), 0.56);
+      vec3 edgeBlue = vec3(0.42, 0.72, 1.00);
+      vec3 midIce   = vec3(0.84, 0.94, 1.00);
+      vec3 hotWhite = vec3(1.00, 1.00, 1.00);
+      vec3 col = mix(edgeBlue, midIce, smoothstep(0.05, 0.65, limb));
+      col = mix(col, hotWhite, smoothstep(0.45, 0.96, limb * 0.85 + surf * 0.25));
+      col *= (0.76 + 0.38 * limb);
+      // Soft incandescent atmospheric rim glow
+      col += vec3(0.58, 0.84, 1.00) * pow(max(1e-4, 1.0 - ndv), 2.4) * 0.65;
+      col = col / (1.0 + col * 0.18);
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
       return;
     }
@@ -499,12 +506,12 @@ function attachStarCoronaAndProminences(
   // 1. 3D Volumetric Chromosphere / Magnetosphere Shell (BackSide sphere with animated radial streamers)
   const shellScale =
     star.starKind === 'BrownDwarf'
-      ? 1.10
+      ? 1.12
       : star.starKind === 'WhiteDwarf'
-        ? 1.12
+        ? 1.44
         : star.starKind === 'Pulsar'
-          ? 1.15
-          : 1.28;
+          ? 1.34
+          : 1.32;
   const shellGeo = trackGeo(new THREE.SphereGeometry(radius * shellScale, 32, 24));
   const shellMat = trackMat(
     new THREE.ShaderMaterial({
@@ -3848,19 +3855,31 @@ export class IsolatedObject3DRenderer {
         this.animatedMats,
       );
 
-      const haloTex = this.trackTex(createRadialGlowTexture(star.colorRgb, true));
+      const haloRgb: [number, number, number] =
+        star.starKind === 'WhiteDwarf' || star.starKind === 'Pulsar'
+          ? [0.68, 0.88, 1.0]
+          : star.colorRgb;
+      const haloTex = this.trackTex(createRadialGlowTexture(haloRgb, true));
       const haloSprite = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
             map: haloTex,
-            blending: THREE.NormalBlending,
+            blending: THREE.AdditiveBlending,
             transparent: true,
             depthWrite: false,
-            opacity: star.starKind === 'BrownDwarf' ? 0.20 : 0.34,
+            opacity:
+              star.starKind === 'WhiteDwarf'
+                ? 0.78
+                : star.starKind === 'Pulsar'
+                  ? 0.62
+                  : star.starKind === 'BrownDwarf'
+                    ? 0.22
+                    : 0.46,
           }),
         ),
       );
-      haloSprite.scale.set(radius * 4.0, radius * 4.0, 1);
+      const haloScale = star.starKind === 'WhiteDwarf' ? 5.2 : 4.2;
+      haloSprite.scale.set(radius * haloScale, radius * haloScale, 1);
       group.add(haloSprite);
 
       if (star.starKind === 'Pulsar') {
