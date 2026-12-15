@@ -175,22 +175,75 @@ const STAR_FRAG = /* glsl */ `
       return;
     }
 
+    // White Dwarf: ultra-compact, dazzling smooth white-blue degenerate surface (no convective sunspots)
+    if (uStarKind > 1.5 && uStarKind < 2.5) {
+      float shimmer = fbm(n * 4.5 + seedOff + vec3(0.0, uTime * 0.05, 0.0));
+      vec3 core = mix(vec3(0.76, 0.89, 1.0), vec3(0.98, 0.99, 1.0), 0.55 + 0.45 * shimmer);
+      float limb = pow(max(1e-4, ndv), 0.35);
+      vec3 col = core * (0.72 + 0.36 * limb);
+      col += vec3(0.55, 0.82, 1.0) * pow(max(1e-4, 1.0 - ndv), 3.2) * 0.55;
+      col = col / (1.0 + col * 0.22);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      return;
+    }
+
+    // Pulsar / Neutron Star: smooth iron-crust sphere with magnetospheric shimmer & blazing polar hot spots
+    if (uStarKind > 2.5) {
+      float magLines = 0.5 + 0.5 * sin(atan(n.z, n.x) * 10.0 + n.y * 6.0 + uTime * 2.2);
+      float crust = fbm(n * 6.0 + seedOff + vec3(0.0, uTime * 0.15, 0.0));
+      float polarSpot = smoothstep(0.82, 0.985, abs(n.y));
+      vec3 baseCol = mix(vec3(0.38, 0.68, 0.98), vec3(0.84, 0.95, 1.0), 0.48 + 0.36 * crust + 0.16 * magLines);
+      float limb = pow(max(1e-4, ndv), 0.42);
+      vec3 col = baseCol * (0.58 + 0.52 * limb);
+      col += vec3(0.88, 0.97, 1.0) * polarSpot * 1.15;
+      col += vec3(0.32, 0.78, 1.0) * pow(max(1e-4, 1.0 - ndv), 2.8) * 0.75;
+      col = col / (1.0 + col * 0.28);
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      return;
+    }
+
     // Subtle differential shear (equator gently outpaces poles; rigid-body rotation is driven by spinGroup so prominences co-rotate!)
     float rotAng = -uTime * 0.022 * (1.0 - n.y * n.y);
     float cr = cos(rotAng), sr = sin(rotAng);
     vec3 rn = vec3(n.x * cr - n.z * sr, n.y, n.x * sr + n.z * cr);
 
-    // Spectral temperature normalization: 0 = M-dwarf (~2600K), ~0.23 = G-type Sun (~5800K), 1 = O/B (~17000K+)
-    float tNorm = clamp((uTempK - 2600.0) / 14500.0, 0.0, 1.0);
-    float hotBias = smoothstep(0.36, 0.85, tNorm);
-    if (uStarKind > 1.5) hotBias = max(hotBias, 0.85);
+    // Real astrophysical spectral color separation across M -> K -> G -> F -> A -> B/O
+    float kMix = smoothstep(3200.0, 4400.0, uTempK); // M -> K
+    float gMix = smoothstep(4600.0, 5800.0, uTempK); // K -> G
+    float fMix = smoothstep(5900.0, 7200.0, uTempK); // G -> F (cream-white)
+    float aMix = smoothstep(7400.0, 10200.0, uTempK); // F -> A (cool white)
+    float bMix = smoothstep(10500.0, 18000.0, uTempK); // A -> B/O (electric sapphire-cyan)
 
-    // 5-stop incandescent solar plasma palette (luminous & fiery like NASA SDO / Dyson reference)
-    vec3 umbraCol   = mix(vec3(0.22, 0.025, 0.005), uColor * vec3(0.12, 0.20, 0.42), hotBias);
-    vec3 deepRed    = mix(vec3(0.78, 0.11, 0.012),  uColor * vec3(0.32, 0.56, 1.10), hotBias);
-    vec3 midOrange  = mix(vec3(1.00, 0.46, 0.04),   mix(uColor, vec3(0.68, 0.86, 1.0), hotBias * 0.45), smoothstep(0.18, 0.72, tNorm));
-    vec3 brightGold = mix(vec3(1.00, 0.88, 0.36),   vec3(0.88, 0.95, 1.00), smoothstep(0.38, 0.86, tNorm));
-    vec3 whiteCore  = mix(vec3(1.00, 0.99, 0.84),   vec3(0.96, 0.99, 1.00), hotBias);
+    // 5-stop spectral plasma palette
+    vec3 umbraCol = vec3(0.14, 0.012, 0.004);
+    umbraCol = mix(umbraCol, vec3(0.22, 0.032, 0.006), kMix);
+    umbraCol = mix(umbraCol, vec3(0.32, 0.090, 0.015), gMix);
+    umbraCol = mix(umbraCol, vec3(0.54, 0.34, 0.16), fMix);
+    umbraCol = mix(umbraCol, vec3(0.36, 0.56, 0.84), aMix);
+    umbraCol = mix(umbraCol, vec3(0.12, 0.30, 0.72), bMix);
+
+    vec3 deepRed = vec3(0.68, 0.06, 0.008);
+    deepRed = mix(deepRed, vec3(0.86, 0.20, 0.02), kMix);
+    deepRed = mix(deepRed, vec3(0.92, 0.42, 0.07), gMix);
+    deepRed = mix(deepRed, vec3(0.92, 0.74, 0.48), fMix);
+    deepRed = mix(deepRed, vec3(0.64, 0.80, 0.98), aMix);
+    deepRed = mix(deepRed, vec3(0.26, 0.54, 0.98), bMix);
+
+    vec3 midOrange = vec3(0.95, 0.24, 0.03);
+    midOrange = mix(midOrange, vec3(1.00, 0.50, 0.07), kMix);
+    midOrange = mix(midOrange, vec3(1.00, 0.76, 0.22), gMix);
+    midOrange = mix(midOrange, vec3(1.00, 0.92, 0.76), fMix);
+    midOrange = mix(midOrange, vec3(0.86, 0.93, 1.00), aMix);
+    midOrange = mix(midOrange, vec3(0.54, 0.78, 1.00), bMix);
+
+    vec3 brightGold = vec3(1.00, 0.58, 0.18);
+    brightGold = mix(brightGold, vec3(1.00, 0.82, 0.36), kMix);
+    brightGold = mix(brightGold, vec3(1.00, 0.94, 0.64), gMix);
+    brightGold = mix(brightGold, vec3(1.00, 0.98, 0.91), fMix);
+    brightGold = mix(brightGold, vec3(0.95, 0.98, 1.00), aMix);
+    brightGold = mix(brightGold, vec3(0.82, 0.93, 1.00), bMix);
+
+    vec3 whiteCore = mix(vec3(1.00, 0.94, 0.78), vec3(0.98, 0.99, 1.00), max(gMix * 0.7, fMix));
 
     // Fine turbulent magnetic flow warp (crisp fibrous swirls, not giant smooth blobs)
     vec3 flowCoord = rn * 4.2 + seedOff;
@@ -201,27 +254,27 @@ const STAR_FRAG = /* glsl */ `
     ) * 2.0 - 1.0;
 
     // Multi-scale photospheric structure:
-    // 1) Broad active thermal regions (warm crimson valleys vs blazing gold zones)
+    // 1) Broad active thermal regions
     float broad = fbm(rn * 2.8 + q * 0.55 + seedOff + vec3(0.0, 0.0, uTime * 0.045));
     // 2) Medium fibrous convective supergranulation
     float granules = fbm(rn * 11.5 + q * 1.35 - seedOff * 0.6 + vec3(uTime * 0.07, -uTime * 0.05, uTime * 0.08));
-    // 3) High-frequency crisp boiling solar cells (gives that razor-sharp crackling surface texture!)
+    // 3) High-frequency crisp boiling solar cells
     float microCells = fbm(rn * 28.0 + q * 2.1 + seedOff * 0.8 + vec3(0.0, uTime * 0.14, -uTime * 0.11));
-    // 4) Fine ridged magnetic plasma filaments / spicules across the surface
+    // 4) Fine ridged magnetic plasma filaments across the surface
     float ridge1 = 1.0 - abs(noise3(rn * 14.5 + q * 2.2 + seedOff * 1.2 + vec3(0.0, 0.0, uTime * 0.12)) * 2.0 - 1.0);
     float ridge2 = 1.0 - abs(noise3(rn * 32.0 + q * 2.8 - seedOff * 0.9 + vec3(uTime * 0.15, 0.0, 0.0)) * 2.0 - 1.0);
     float filaments = pow(clamp(ridge1, 0.0, 1.0), 3.0) * 0.65 + pow(clamp(ridge2, 0.0, 1.0), 3.4) * 0.35;
 
-    // Compact, realistic sunspot clusters nestled inside cooler active crimson belts (NO giant black eyes!)
+    // Convective starspot activity drops naturally for hot radiative-envelope stars (F/A/B/O)
     float activeBelt = smoothstep(0.46, 0.24, broad);
     float spotNoise = fbm(rn * 7.8 + q * 0.65 + seedOff * 2.1 + vec3(0.0, 0.0, uTime * 0.02));
-    float spotActivity = mix(1.0, 0.35, hotBias);
+    float spotActivity = mix(1.12, 0.10, smoothstep(4200.0, 8200.0, uTempK));
     float tinyUmbra = smoothstep(0.29, 0.16, spotNoise) * activeBelt * spotActivity;
-    float faculae   = smoothstep(0.54, 0.42, broad) * smoothstep(0.28, 0.42, broad) * (0.45 + 0.55 * filaments);
+    float faculae   = smoothstep(0.54, 0.42, broad) * smoothstep(0.28, 0.42, broad) * (0.45 + 0.55 * filaments) * (0.35 + 0.65 * spotActivity);
 
-    // Luminous heat balance: predominantly bright incandescent gold/white with crisp fiery crimson valleys
-    float heat = 0.20 + broad * 0.44 + granules * 0.28 + microCells * 0.20 + filaments * 0.28;
-    heat = heat - activeBelt * 0.24 - tinyUmbra * 0.42 + faculae * 0.26;
+    // Luminous heat balance: hotter stars have smoother, brighter photospheres; cool M/K stars show stronger convective contrast
+    float heat = mix(0.18, 0.34, fMix) + broad * 0.42 + granules * 0.28 + microCells * 0.20 + filaments * 0.26;
+    heat = heat - activeBelt * (0.24 * (0.35 + 0.65 * spotActivity)) - tinyUmbra * 0.42 + faculae * 0.26;
     heat = clamp(heat, 0.0, 1.38);
 
     vec3 col = mix(umbraCol, deepRed, smoothstep(0.04, 0.26, heat));
@@ -358,6 +411,26 @@ const CORONA_SHELL_FRAG = /* glsl */ `
   }
 `;
 
+const PULSAR_JET_FRAG = /* glsl */ `
+  uniform float uTime;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+
+  void main() {
+    // ConeGeometry UV: vUv.y = 1 at apex (magnetic pole), 0 at outer mouth
+    float along = 1.0 - vUv.y;
+    float radial = pow(max(1e-4, abs(dot(normalize(vNormalW), normalize(vViewDir)))), 1.65);
+    float baseFade = smoothstep(0.0, 0.08, along);
+    float tipFade = pow(max(1e-4, 1.0 - along), 1.55);
+    float pulse1 = 0.72 + 0.28 * sin(along * 26.0 - uTime * 11.0);
+    float pulse2 = 0.84 + 0.16 * sin(along * 52.0 - uTime * 18.0 + vUv.x * 6.2831);
+    vec3 col = mix(vec3(0.94, 0.99, 1.0), vec3(0.28, 0.74, 1.0), smoothstep(0.04, 0.52, along));
+    float alpha = clamp(radial * baseFade * tipFade * pulse1 * pulse2 * 0.82, 0.0, 1.0);
+    gl_FragColor = vec4(col * (1.15 + 0.55 * (1.0 - along)), alpha);
+  }
+`;
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -376,22 +449,38 @@ function starKindToFloat(k: StarKind): number {
 }
 
 function starPlasmaColors(star: StarView): { cool: THREE.Color; hot: THREE.Color } {
-  const tNorm = Math.max(0, Math.min(1, (star.tempK - 2600) / 14500));
-  const hotBias = star.starKind === 'WhiteDwarf' || star.starKind === 'Pulsar'
-    ? 0.9
-    : Math.max(0, Math.min(1, (tNorm - 0.34) / 0.51));
-  const c = star.colorRgb;
-  const cool = new THREE.Color(
-    0.92 * (1 - hotBias) + c[0] * 0.42 * hotBias,
-    0.18 * (1 - hotBias) + c[1] * 0.66 * hotBias,
-    0.02 * (1 - hotBias) + Math.min(1, c[2] * 1.15) * hotBias,
-  );
-  const hot = new THREE.Color(
-    1.0 * (1 - hotBias) + 0.90 * hotBias,
-    0.84 * (1 - hotBias) + 0.96 * hotBias,
-    0.34 * (1 - hotBias) + 1.00 * hotBias,
-  );
-  return { cool, hot };
+  if (star.starKind === 'Pulsar' || star.starKind === 'WhiteDwarf') {
+    return {
+      cool: new THREE.Color(0.28, 0.72, 1.0),
+      hot: new THREE.Color(0.92, 0.98, 1.0),
+    };
+  }
+  const T = star.tempK;
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const lerp3 = (
+    a: [number, number, number],
+    b: [number, number, number],
+    t: number,
+  ): [number, number, number] => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  let c: [number, number, number] = [0.78, 0.10, 0.015]; // M-dwarf deep red
+  c = lerp3(c, [0.96, 0.34, 0.03], smooth(3200, 4400, T)); // K-dwarf orange
+  c = lerp3(c, [1.00, 0.62, 0.12], smooth(4600, 5800, T)); // G-star golden
+  c = lerp3(c, [0.96, 0.86, 0.64], smooth(5900, 7200, T)); // F-star warm white
+  c = lerp3(c, [0.64, 0.82, 1.00], smooth(7400, 10200, T)); // A-star cool white
+  c = lerp3(c, [0.28, 0.60, 1.00], smooth(10500, 18000, T)); // B/O-star sapphire
+
+  let h: [number, number, number] = [1.00, 0.56, 0.16];
+  h = lerp3(h, [1.00, 0.82, 0.36], smooth(3200, 4400, T));
+  h = lerp3(h, [1.00, 0.94, 0.66], smooth(4600, 5800, T));
+  h = lerp3(h, [1.00, 0.98, 0.92], smooth(5900, 7200, T));
+  h = lerp3(h, [0.94, 0.98, 1.00], smooth(7400, 10200, T));
+  h = lerp3(h, [0.84, 0.94, 1.00], smooth(10500, 18000, T));
+
+  return { cool: new THREE.Color(c[0], c[1], c[2]), hot: new THREE.Color(h[0], h[1], h[2]) };
 }
 
 function attachStarCoronaAndProminences(
@@ -407,8 +496,15 @@ function attachStarCoronaAndProminences(
   if (star.starKind === 'BlackHole') return;
   const { cool, hot } = starPlasmaColors(star);
 
-  // 1. 3D Volumetric Chromosphere / Inner Corona Shell (BackSide sphere with animated radial streamers)
-  const shellScale = star.starKind === 'BrownDwarf' ? 1.10 : 1.28;
+  // 1. 3D Volumetric Chromosphere / Magnetosphere Shell (BackSide sphere with animated radial streamers)
+  const shellScale =
+    star.starKind === 'BrownDwarf'
+      ? 1.10
+      : star.starKind === 'WhiteDwarf'
+        ? 1.12
+        : star.starKind === 'Pulsar'
+          ? 1.15
+          : 1.28;
   const shellGeo = trackGeo(new THREE.SphereGeometry(radius * shellScale, 32, 24));
   const shellMat = trackMat(
     new THREE.ShaderMaterial({
@@ -430,7 +526,8 @@ function attachStarCoronaAndProminences(
   group.add(new THREE.Mesh(shellGeo, shellMat));
 
   // 2. True 3D Wispy Magnetic Solar Prominences & Sweeping Coronal Arches
-  if (star.starKind === 'BrownDwarf') return;
+  // Physically only Main Sequence stars with convective envelopes produce solar prominences (NOT Pulsars, White Dwarfs, or Brown Dwarfs!)
+  if (star.starKind !== 'MainSequence') return;
   const rng = mulberry32((star.seed ^ 0x51a7c3) >>> 0);
   const loopCount = detailed ? 6 : 2;
   const tNorm = Math.max(0, Math.min(1, (star.tempK - 2600) / 14500));
@@ -2196,24 +2293,26 @@ export class SystemOrreryRenderer {
 
       if (star.starKind === 'Pulsar') {
         const jets = new THREE.Group();
-        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.52, radius * 8.0, 24, 1, true));
+        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.56, radius * 8.0, 28, 1, true));
         const jetMat = this.trackMat(
-          new THREE.MeshBasicMaterial({
-            color: 0x7dd3fc,
+          new THREE.ShaderMaterial({
+            vertexShader: PROMINENCE_VERT,
+            fragmentShader: PULSAR_JET_FRAG,
+            uniforms: { uTime: { value: 0 } },
             transparent: true,
-            opacity: 0.42,
             blending: THREE.AdditiveBlending,
             side: THREE.DoubleSide,
             depthWrite: false,
           }),
         );
+        this.starShaderMats.push(jetMat);
         const topJet = new THREE.Mesh(coneGeo, jetMat);
         topJet.position.y = radius * 4.0;
         topJet.rotation.x = Math.PI;
         const botJet = new THREE.Mesh(coneGeo, jetMat);
         botJet.position.y = -radius * 4.0;
         jets.add(topJet, botJet);
-        jets.rotation.z = 0.45;
+        jets.rotation.z = 0.42;
         group.add(jets);
         this.pulsarJets = jets;
       }
@@ -3766,24 +3865,26 @@ export class IsolatedObject3DRenderer {
 
       if (star.starKind === 'Pulsar') {
         const jets = new THREE.Group();
-        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.45, radius * 6.5, 24, 1, true));
+        const coneGeo = this.trackGeo(new THREE.ConeGeometry(radius * 0.50, radius * 6.5, 28, 1, true));
         const jetMat = this.trackMat(
-          new THREE.MeshBasicMaterial({
-            color: 0x7dd3fc,
+          new THREE.ShaderMaterial({
+            vertexShader: PROMINENCE_VERT,
+            fragmentShader: PULSAR_JET_FRAG,
+            uniforms: { uTime: { value: 0 } },
             transparent: true,
-            opacity: 0.42,
             blending: THREE.AdditiveBlending,
             side: THREE.DoubleSide,
             depthWrite: false,
           }),
         );
+        this.animatedMats.push(jetMat);
         const topJet = new THREE.Mesh(coneGeo, jetMat);
         topJet.position.y = radius * 3.25;
         topJet.rotation.x = Math.PI;
         const botJet = new THREE.Mesh(coneGeo, jetMat);
         botJet.position.y = -radius * 3.25;
         jets.add(topJet, botJet);
-        jets.rotation.z = 0.42;
+        jets.rotation.z = 0.38;
         group.add(jets);
         this.pulsarJets = jets;
       }
