@@ -2,10 +2,7 @@ import type { BodyType, MoonView, StarView, SystemBodyView } from './types';
 
 // Bridge between SI-Stars and the vendored headless Worldsmith engine
 // (Upstream: https://github.com/ovidiuvio/worldsmith, MIT License, Copyright (c) 2026 Ovidiu Ionescu).
-// Implements 3-tier progressive LOD:
-//   Tier 1 (<15ms): Pre-baked Worldsmith 101-world atlas WebP (equirect + thumb) or swatch preview
-//   Tier 2 (auto):  Live interactive Worldsmith WebGL2 scene cross-fading in seamlessly (no HD button)
-//   Tier 3 (0ms):   Per-system VRAM stash (kept resident while browsing the same star system, cleared on switch)
+// The atlas is for thumbnails and the orrery. System View shows only the selected live world.
 
 export interface WorldsmithTypeInfo {
   id: string;
@@ -525,15 +522,12 @@ export function setActiveWorldsmithSystem(systemId: number | null): void {
   }
 }
 
-/**
- * Progressive live Worldsmith WebGL2 viewer overlay mounted next to IsolatedObject3DRenderer.
- * Stage 1 (0ms) remains visible on the host canvas while Stage 2 (live Worldsmith) compiles/bakes
- * in the background; once ready, Worldsmith smoothly cross-fades in and caches in the system stash.
- */
 export class WorldsmithPreviewHost {
   private readonly hostCanvas: HTMLCanvasElement;
   private wsCanvas: HTMLCanvasElement | null = null;
-  private statusPill: HTMLDivElement | null = null;
+  private loader: HTMLDivElement | null = null;
+  private progress = document.createElement('progress');
+  private percentage = document.createElement('span');
   private errorBox: HTMLDivElement | null = null;
   private viewer: WorldsmithViewer | null = null;
   private active = false;
@@ -545,7 +539,6 @@ export class WorldsmithPreviewHost {
   private requestedAt = 0;
   private fromStash = false;
   private debounceTimer: number | null = null;
-  private onLiveReadyCb: (() => void) | null = null;
 
   constructor(hostCanvas: HTMLCanvasElement) {
     this.hostCanvas = hostCanvas;
@@ -570,30 +563,23 @@ export class WorldsmithPreviewHost {
       c.style.height = '100%';
       c.style.display = 'none';
       c.style.opacity = '0';
-      c.style.transition = 'opacity 280ms ease';
       c.style.pointerEvents = 'none';
       c.style.zIndex = '2';
       c.style.borderRadius = 'inherit';
       parent.appendChild(c);
       this.wsCanvas = c;
 
-      const status = document.createElement('div');
-      status.className = 'worldsmith-status-pill';
-      status.style.position = 'absolute';
-      status.style.right = '12px';
-      status.style.top = '12px';
-      status.style.zIndex = '3';
-      status.style.display = 'none';
-      status.style.padding = '5px 10px';
-      status.style.borderRadius = '6px';
-      status.style.background = 'rgba(8, 12, 22, 0.82)';
-      status.style.border = '1px solid rgba(148, 163, 184, 0.25)';
-      status.style.color = '#cbd5e1';
-      status.style.fontFamily = 'monospace';
-      status.style.fontSize = '11px';
-      status.style.pointerEvents = 'none';
-      parent.appendChild(status);
-      this.statusPill = status;
+      const loader = document.createElement('div');
+      loader.className = 'worldsmith-loader';
+      loader.hidden = true;
+      const label = document.createElement('span');
+      label.textContent = 'Generating world…';
+      this.progress.max = 1;
+      this.progress.setAttribute('aria-label', 'Generating world');
+      this.percentage.setAttribute('aria-hidden', 'true');
+      loader.append(label, this.percentage, this.progress);
+      parent.appendChild(loader);
+      this.loader = loader;
 
       const err = document.createElement('div');
       err.className = 'worldsmith-error-overlay';
@@ -622,15 +608,19 @@ export class WorldsmithPreviewHost {
     }
   }
 
-  private setStatus(msg: string | null): void {
-    if (!this.statusPill) return;
-    if (msg) {
-      this.statusPill.textContent = msg;
-      this.statusPill.style.display = 'block';
-    } else {
-      this.statusPill.style.display = 'none';
-    }
+  private setLoading(loading: boolean): void {
+    if (!this.loader) return;
+    this.loader.hidden = !loading;
+    this.progress.removeAttribute('value');
+    this.percentage.textContent = '';
   }
+
+  private readonly onProgress = (value: number): void => {
+    if (!this.active || this.liveRevealed || this.loader?.hidden || !Number.isFinite(value) || value <= 0) return;
+    // The engine can report completion before the live world is promoted.
+    this.progress.value = Math.min(1, value);
+    this.percentage.textContent = Math.floor(this.progress.value * 100) + '%';
+  };
 
   private clearError(): void {
     if (this.errorBox) {
@@ -640,7 +630,7 @@ export class WorldsmithPreviewHost {
   }
 
   public isActive(): boolean {
-    return this.active && this.liveRevealed;
+    return this.active;
   }
 
   public clearSystemStash(): void {
@@ -663,10 +653,9 @@ export class WorldsmithPreviewHost {
     if (!this.active || !this.viewer) return;
     const shownMs = Math.round(performance.now() - this.requestedAt);
     this.liveRevealed = true;
-    this.setStatus(null);
+    this.setLoading(false);
     canvas.style.opacity = '1';
     canvas.style.pointerEvents = 'auto';
-    this.onLiveReadyCb?.();
     const d = this.viewer.getDiagnostics();
     const spec = this.viewer.engine.spec;
     // Snapshot primitives now. DevTools collapses nested objects on bulk copy.
@@ -724,18 +713,10 @@ export class WorldsmithPreviewHost {
           keptWorlds: 6,
           animate: true,
           hidePrevious: true,
-          onProgress: (p) => {
-            if (!this.active || this.liveRevealed) return;
-            if (p >= 0.995) {
-              this.setStatus(null);
-            } else {
-              const pct = Math.max(1, Math.round(p * 100));
-              this.setStatus(`Worldsmith: refining 3D detail (${pct}%)…`);
-            }
-          },
+          onProgress: this.onProgress,
           onShown: () => this.reveal(canvas),
           onError: (err, phase) => {
-            this.setStatus(null);
+            this.setLoading(false);
             const text = err instanceof Error ? err.message : String(err);
             this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
           },
@@ -747,14 +728,13 @@ export class WorldsmithPreviewHost {
       });
   }
 
-  public show(body: SystemBodyView | MoonView, star: StarView, onLiveReady?: () => void): void {
+  public show(body: SystemBodyView | MoonView, star: StarView): void {
     this.warmTarget = null;
     this.requestedAt = performance.now();
     // Prevent a previous load revealing its canvas during the debounce interval.
     this.viewer?.stop();
     this.active = true;
     this.liveRevealed = false;
-    this.onLiveReadyCb = onLiveReady ?? null;
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -763,8 +743,7 @@ export class WorldsmithPreviewHost {
     const canvas = this.ensureElements();
     this.clearError();
 
-    // Keep Stage 1 hostCanvas visible & interactive until Stage 2 live Worldsmith finishes!
-    this.hostCanvas.style.visibility = 'visible';
+    this.hostCanvas.style.visibility = 'hidden';
     canvas.style.display = 'block';
     canvas.style.opacity = '0';
     canvas.style.pointerEvents = 'none';
@@ -773,7 +752,7 @@ export class WorldsmithPreviewHost {
     try {
       params = resolveWorldsmithParams(body, star);
     } catch (err) {
-      this.setStatus(null);
+      this.setLoading(false);
       this.showError(err instanceof Error ? err.message : String(err));
       return;
     }
@@ -781,11 +760,7 @@ export class WorldsmithPreviewHost {
     const alreadyStashed = !!this.viewer?.isStashed(params.typeId, params.seed);
     this.fromStash = alreadyStashed;
     const delayMs = alreadyStashed ? 0 : 90;
-    if (!alreadyStashed) {
-      this.setStatus(`Worldsmith: refining ${formatWorldTypeTitle(body.worldType, body.bodyType)}…`);
-    } else {
-      this.setStatus(null);
-    }
+    this.setLoading(!alreadyStashed);
 
     const startLoad = () => {
       if (!this.active || seq !== this.loadSeq) return;
@@ -799,18 +774,10 @@ export class WorldsmithPreviewHost {
               keptWorlds: 6,
               animate: true,
               hidePrevious: true,
-              onProgress: (p) => {
-                if (!this.active || this.liveRevealed) return;
-                if (p >= 0.995) {
-                  this.setStatus(null);
-                } else {
-                  const pct = Math.max(1, Math.round(p * 100));
-                  this.setStatus(`Worldsmith: refining 3D detail (${pct}%)…`);
-                }
-              },
+              onProgress: this.onProgress,
               onShown: () => this.reveal(canvas),
               onError: (err, phase) => {
-                this.setStatus(null);
+                this.setLoading(false);
                 const text = err instanceof Error ? err.message : String(err);
                 this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
               },
@@ -822,7 +789,7 @@ export class WorldsmithPreviewHost {
         })
         .catch((err) => {
           if (!this.active || seq !== this.loadSeq) return;
-          this.setStatus(null);
+          this.setLoading(false);
           this.showError(err instanceof Error ? err.message : String(err));
         });
     };
@@ -840,7 +807,6 @@ export class WorldsmithPreviewHost {
   public hide(): void {
     this.active = false;
     this.liveRevealed = false;
-    this.onLiveReadyCb = null;
     if (this.debounceTimer !== null) {
       window.clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -848,7 +814,7 @@ export class WorldsmithPreviewHost {
     this.loadSeq++;
     this.viewer?.stop();
     cancelWorldsmithBackgroundBakes();
-    this.setStatus(null);
+    this.setLoading(false);
     if (this.wsCanvas) {
       this.wsCanvas.style.opacity = '0';
       this.wsCanvas.style.pointerEvents = 'none';
@@ -875,8 +841,8 @@ export class WorldsmithPreviewHost {
     this.viewer = null;
     this.wsCanvas?.remove();
     this.wsCanvas = null;
-    this.statusPill?.remove();
-    this.statusPill = null;
+    this.loader?.remove();
+    this.loader = null;
     this.errorBox?.remove();
     this.errorBox = null;
   }

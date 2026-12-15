@@ -4336,28 +4336,10 @@ export class IsolatedObject3DRenderer {
       return;
     }
 
-    // 3-Tier Progressive LOD for all Worldsmith bodies (planets, dwarfs, regular moons, belts):
-    //   Stage 1 (0ms):  Interactive 3D sphere on Three.js using Worldsmith atlas WebP / swatch + rings
-    //   Stage 2 (auto): Full live Worldsmith WebGL2 cross-fading in seamlessly (0ms if already in system stash!)
-    const isWsBody = target.kind === 'body' && isWorldsmithBody(target.body);
-    const isWsMoon = target.kind === 'moon' && isWorldsmithBody(target.moon);
-    if (isWsBody || isWsMoon) {
-      const wsBody = target.kind === 'body' ? target.body : target.moon;
-      if (this.ensureRenderer()) {
-        this.buildWorldsmithStage1Scene(wsBody, target.star);
-        this.active = animate;
-        this.lastFrameMs = performance.now();
-        this.resizeIfNeeded();
-        this.updateScene(this.simTime, 0.016);
-        this.renderer?.render(this.scene, this.camera);
-        if (animate && this.rafId === null) {
-          this.rafId = requestAnimationFrame(this.tick);
-        }
-      }
-      this.wsPreview.show(wsBody, target.star, () => {
-        // Once live Worldsmith has cross-faded in, pause Three.js Stage 1 loop so Worldsmith owns 100% GPU
-        this.pauseThreeLoopOnly();
-      });
+    const world = target.kind === 'body' ? target.body : target.kind === 'moon' ? target.moon : null;
+    if (world && isWorldsmithBody(world)) {
+      this.pauseThreeLoopOnly();
+      this.wsPreview.show(world, target.star);
       return;
     }
 
@@ -4378,121 +4360,6 @@ export class IsolatedObject3DRenderer {
     }
   }
 
-  private buildWorldsmithStage1Scene(body: SystemBodyView | MoonView, star: StarView): void {
-    // Non-spherical Worldsmith families (belts, megastructures, shattered worlds) should not be wrapped onto a sphere in Stage 1
-    const NON_SPHERICAL = new Set([
-      'asteroids',
-      'ring-world',
-      'dyson-swarm',
-      'noetic-loom',
-      'crescent',
-      'broken',
-      'shattered',
-      'shrouded',
-    ]);
-    if (body.worldType && NON_SPHERICAL.has(body.worldType)) {
-      this.setCameraPreset(0.32, 0.24, 4.1, 2.0, 18);
-      return;
-    }
-
-    const keyStarPos = new THREE.Vector3(16, 6.5, 14);
-    const starColVec = new THREE.Vector3(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
-    const starCol = new THREE.Color(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
-    const light = new THREE.PointLight(starCol, 4.4, 120, 0.15);
-    light.position.copy(keyStarPos);
-    this.root.add(light);
-
-    const pRad = 1.18;
-    const pGeo = this.trackGeo(new THREE.SphereGeometry(pRad, 48, 36));
-    const cachedAtlas = getCachedAtlasImage('equirect', body.worldType);
-    const cachedBake = getCachedWorldsmithEquirect(body, star, 512, 256);
-    const initSource: HTMLCanvasElement | HTMLImageElement = cachedBake ?? cachedAtlas ?? (() => {
-      const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 32;
-      const c2d = c.getContext('2d');
-      if (c2d) {
-        c2d.fillStyle = getWorldsmithSwatch(body.worldType, body.bodyType);
-        c2d.fillRect(0, 0, c.width, c.height);
-      }
-      return c;
-    })();
-    const tex = this.trackTex(new THREE.Texture(initSource));
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.needsUpdate = true;
-
-    const ls = 'liveState' in body ? body.liveState : null;
-    const pMat = this.trackMat(
-      new THREE.ShaderMaterial({
-        vertexShader: PLANET_3D_VERT,
-        fragmentShader: PLANET_3D_FRAG,
-        uniforms: {
-          uMap: { value: tex },
-          uStarPos: { value: keyStarPos.clone() },
-          uStarColor: { value: starColVec.clone() },
-          uAtmoColor: {
-            value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
-          },
-          uAtmoDensity: { value: body.atmoDensity },
-          uPopNorm: { value: ls?.popNorm ?? 0 },
-          uWaterPct: { value: body.waterPct },
-          uCraterStrength: { value: 0.0 },
-          uSeed: { value: body.seed },
-        },
-      }),
-    );
-
-    if (!cachedBake && !cachedAtlas) {
-      const targetRef = this.currentTarget;
-      loadWorldsmithAtlasImage('equirect', body.worldType).then((img) => {
-        if (!img || this.currentTarget !== targetRef) return;
-        // WebGL2 immutable texStorage2D cannot resize 64x32 -> 512x256 in place; assign a fresh THREE.Texture!
-        const fresh = this.trackTex(new THREE.Texture(img));
-        fresh.colorSpace = THREE.SRGBColorSpace;
-        fresh.wrapS = THREE.RepeatWrapping;
-        fresh.needsUpdate = true;
-        pMat.uniforms.uMap.value = fresh;
-      });
-    }
-    const pMesh = new THREE.Mesh(pGeo, pMat);
-    this.root.add(pMesh);
-    this.spinMesh = pMesh;
-
-    if ('hasRings' in body && body.hasRings) {
-      const inner = pRad * Math.max(1.28, body.ringInner);
-      const outer = pRad * Math.min(2.65, Math.max(body.ringOuter, 1.9));
-      const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 96, 1));
-      const ringMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: RING_3D_VERT,
-          fragmentShader: RING_3D_FRAG,
-          uniforms: {
-            uInner: { value: inner },
-            uOuter: { value: outer },
-            uColor: {
-              value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
-            },
-            uStarPos: { value: keyStarPos.clone() },
-            uPlanetPos: { value: new THREE.Vector3(0, 0, 0) },
-            uPlanetRad: { value: pRad },
-            uSeed: { value: body.seed },
-          },
-          transparent: true,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-      ringMesh.rotation.x = Math.PI * 0.5 + 0.32;
-      ringMesh.rotation.y = 0.2;
-      this.root.add(ringMesh);
-    }
-
-    const hasRings = 'hasRings' in body && body.hasRings;
-    this.setCameraPreset(0.32, 0.24, hasRings ? 6.0 : 4.1, 2.0, 18);
-  }
-
   public prepareWorldsmithBody(body: SystemBodyView | MoonView, star: StarView): void {
     this.wsPreview.prepareBody(body, star);
   }
@@ -4511,11 +4378,7 @@ export class IsolatedObject3DRenderer {
   }
 
   public stop(): void {
-    this.active = false;
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.pauseThreeLoopOnly();
     this.wsPreview.hide();
   }
 
@@ -5027,7 +4890,6 @@ export class IsolatedObject3DRenderer {
       m.uniforms.uTime.value = t;
     }
     if (this.spinMesh && !this.spinPaused) {
-      // Match Worldsmith's calm planetary rotation speed (~0.05 rad/s) so Stage 1 -> Stage 2 has no speed jump
       this.spinMesh.rotation.y = t * 0.05;
     }
     if (this.starSpinGroup) {
