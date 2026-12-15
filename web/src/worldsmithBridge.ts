@@ -408,6 +408,7 @@ export class WorldsmithPreviewHost {
   private viewer: WorldsmithViewer | null = null;
   private active = false;
   private liveRevealed = false;
+  private spinPaused = false;
   private loadSeq = 0;
   private debounceTimer: number | null = null;
   private onLiveReadyCb: (() => void) | null = null;
@@ -510,6 +511,18 @@ export class WorldsmithPreviewHost {
 
   public clearSystemStash(): void {
     this.viewer?.clearStash();
+  }
+
+  public setSpinPaused(paused: boolean): void {
+    this.spinPaused = paused;
+    if (this.viewer) {
+      this.viewer.engine.settings.animate = !paused;
+      this.viewer.invalidate();
+    }
+  }
+
+  public isSpinPaused(): boolean {
+    return this.spinPaused;
   }
 
   /**
@@ -651,6 +664,7 @@ export class WorldsmithPreviewHost {
               },
             });
           }
+          this.viewer.engine.settings.animate = !this.spinPaused;
           this.viewer.start();
           return this.viewer.load(params.typeId, params.seed, params.overrides, { hold: false, stash: true });
         })

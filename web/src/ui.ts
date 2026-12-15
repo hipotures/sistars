@@ -1100,6 +1100,42 @@ export class UiController {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
       this.setSysPreviewExpanded(!isExp);
     });
+    getEl('btnToggleSysSpin').addEventListener('click', () => {
+      const next = !this.sysPreviewRenderer.isSpinPaused();
+      this.sysPreviewRenderer.setSpinPaused(next);
+      const btn = getEl('btnToggleSysSpin');
+      btn.textContent = next ? '▶ Spin' : '⏸ Pause';
+      btn.classList.toggle('active', next);
+    });
+    getEl('btnSysCleanShot').addEventListener('click', async () => {
+      const blob = await this.sysPreviewRenderer.capturePngBlob();
+      if (!blob) return;
+      const meta = this.getSelectedWorldBookmarkMeta();
+      const fname = meta
+        ? `sistars-${meta.worldType}-${meta.seed}.png`
+        : `sistars-object-${Date.now()}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    });
+    getEl('btnSysSaveWorld').addEventListener('click', () => {
+      void this.saveCurrentWorldToGallery();
+    });
+    getEl('btnSysOpenGallery').addEventListener('click', () => {
+      const box = getEl('sysWorldGallery');
+      const show = box.style.display === 'none';
+      box.style.display = show ? 'block' : 'none';
+      if (show) this.renderSavedWorldsGallery();
+    });
+    getEl('btnCloseSysGallery').addEventListener('click', () => {
+      getEl('sysWorldGallery').style.display = 'none';
+    });
+    this.updateSavedWorldsCount();
     getEl('btnCloseSysExpand').addEventListener('click', () => this.setSysPreviewExpanded(false));
     getEl('sysPreviewCanvas').addEventListener('dblclick', () => {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
@@ -2323,6 +2359,188 @@ export class UiController {
         this.selectModalItem(this.activeModalSelection);
       }
     }
+  }
+
+  private getSelectedWorldBookmarkMeta(): {
+    name: string;
+    worldType: string;
+    seed: number;
+    rawSeed: number;
+    starTempK: number;
+    hasRings: boolean;
+  } | null {
+    const sys = this.activeModalSystem;
+    const sel = this.activeModalSelection;
+    if (!sys || !sel || sel === 'star' || sel === 'star2') return null;
+    const body = sys.bodies[sel.bodyIdx];
+    if (!body) return null;
+    if (sel.moonIdx !== null) {
+      const moon = body.moons?.[sel.moonIdx];
+      if (!moon || !moon.worldType) return null;
+      return {
+        name: moon.name,
+        worldType: moon.worldType,
+        seed: Math.max(1, (moon.seed >>> 0) % 999_999),
+        rawSeed: moon.seed,
+        starTempK: Math.round(sys.star.tempK),
+        hasRings: false,
+      };
+    }
+    if (!body.worldType) return null;
+    return {
+      name: body.name,
+      worldType: body.worldType,
+      seed: Math.max(1, (body.seed >>> 0) % 999_999),
+      rawSeed: body.seed,
+      starTempK: Math.round(sys.star.tempK),
+      hasRings: body.hasRings,
+    };
+  }
+
+  private loadSavedWorlds(): Array<{
+    id: string;
+    name: string;
+    worldType: string;
+    seed: number;
+    rawSeed: number;
+    starTempK: number;
+    hasRings: boolean;
+    thumb: string;
+  }> {
+    try {
+      const raw = localStorage.getItem('sistars_world_gallery_v1');
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private storeSavedWorlds(list: ReturnType<UiController['loadSavedWorlds']>): void {
+    try {
+      localStorage.setItem('sistars_world_gallery_v1', JSON.stringify(list));
+    } catch {}
+    this.updateSavedWorldsCount(list.length);
+  }
+
+  private updateSavedWorldsCount(count?: number): void {
+    const n = count ?? this.loadSavedWorlds().length;
+    const btn = document.getElementById('btnSysOpenGallery');
+    if (btn) btn.textContent = `★ Gallery (${n})`;
+  }
+
+  private async saveCurrentWorldToGallery(): Promise<void> {
+    const meta = this.getSelectedWorldBookmarkMeta();
+    if (!meta) return;
+    let thumb = `/vendor/worldsmith/atlas/thumb/${meta.worldType}.webp`;
+    try {
+      const blob = await this.sysPreviewRenderer.capturePngBlob();
+      if (blob) {
+        const bmp = await createImageBitmap(blob);
+        const c = document.createElement('canvas');
+        c.width = 160;
+        c.height = 160;
+        const ctx = c.getContext('2d');
+        if (ctx) {
+          const s = Math.min(bmp.width, bmp.height);
+          ctx.drawImage(bmp, (bmp.width - s) * 0.5, (bmp.height - s) * 0.5, s, s, 0, 0, 160, 160);
+          thumb = c.toDataURL('image/webp', 0.8);
+        }
+        bmp.close();
+      }
+    } catch {}
+
+    const id = `${meta.worldType}:${meta.seed}`;
+    const list = this.loadSavedWorlds().filter((w) => w.id !== id);
+    list.unshift({ id, ...meta, thumb });
+    if (list.length > 40) list.length = 40;
+    this.storeSavedWorlds(list);
+
+    const btn = getEl('btnSysSaveWorld');
+    btn.textContent = '★ Saved!';
+    window.setTimeout(() => {
+      btn.textContent = '★ Save';
+    }, 1100);
+    if (getEl('sysWorldGallery').style.display !== 'none') {
+      this.renderSavedWorldsGallery();
+    }
+  }
+
+  private renderSavedWorldsGallery(): void {
+    const grid = getEl('sysWorldGalleryGrid');
+    const list = this.loadSavedWorlds();
+    if (!list.length) {
+      grid.innerHTML = `<div style="grid-column:1/-1;color:var(--muted);font-size:0.75rem;padding:24px;text-align:center;">No saved worlds yet. Click <b>★ Save</b> on any planet or moon you like!</div>`;
+      return;
+    }
+    grid.innerHTML = list
+      .map(
+        (w, i) => `
+      <div style="background:rgba(15,23,42,0.9);border:1px solid rgba(148,163,184,0.22);border-radius:8px;padding:7px;display:flex;flex-direction:column;gap:5px;">
+        <img src="${w.thumb}" alt="${w.worldType}" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:6px;background:#000;cursor:pointer;" data-gal-open="${i}" />
+        <div style="font-size:0.7rem;font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${w.name}">${w.name}</div>
+        <div style="font-size:0.62rem;font-family:monospace;color:var(--muted);">${formatWorldTypeTitle(w.worldType, 'Terrestrial')} #${w.seed}</div>
+        <div style="display:flex;gap:4px;margin-top:auto;">
+          <a href="https://ovidiuvio.github.io/worldsmith/?type=${encodeURIComponent(w.worldType)}&seed=${w.seed}" target="_blank" rel="noopener" class="hud-btn" style="flex:1;text-align:center;text-decoration:none;padding:2px 4px;font-size:0.6rem;">↗ WS</a>
+          <button class="hud-btn" data-gal-del="${w.id}" style="padding:2px 6px;font-size:0.6rem;color:#fca5a5;" title="Remove">✕</button>
+        </div>
+      </div>`,
+      )
+      .join('');
+
+    grid.querySelectorAll<HTMLElement>('[data-gal-open]').forEach((img) => {
+      img.addEventListener('click', () => {
+        const idx = Number(img.dataset.galOpen);
+        const w = list[idx];
+        const sys = this.activeModalSystem;
+        if (!w || !sys) return;
+        getEl('sysWorldGallery').style.display = 'none';
+        getEl('sysSelectedLabel').textContent = `${w.name} (${formatWorldTypeTitle(w.worldType, 'Terrestrial')} #${w.seed})`;
+        this.sysPreviewRenderer.setTarget(
+          {
+            kind: 'body',
+            body: {
+              name: w.name,
+              orbitAu: 1,
+              orbitAngleRad: 0,
+              inclinationRad: 0,
+              eccentricity: 0,
+              radiusEarth: 1,
+              massEarth: 1,
+              detailTier: 1,
+              mineralRichness: [0.5, 0.5, 0.5],
+              bodyType: 'Terrestrial',
+              worldType: w.worldType,
+              tempK: 288,
+              waterPct: 0.5,
+              icePct: 0.1,
+              atmoDensity: 0.7,
+              atmoColorRgb: [0.4, 0.7, 1.0],
+              cloudPct: 0.4,
+              hasRings: w.hasRings,
+              ringInner: 1.35,
+              ringOuter: 2.2,
+              ringColorRgb: [0.85, 0.8, 0.72],
+              moonsCount: 0,
+              moons: [],
+              seed: w.rawSeed,
+              liveState: null,
+            },
+            star: { ...sys.star, tempK: w.starTempK },
+          },
+          true,
+        );
+      });
+    });
+
+    grid.querySelectorAll<HTMLElement>('[data-gal-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delId = btn.dataset.galDel;
+        this.storeSavedWorlds(this.loadSavedWorlds().filter((w) => w.id !== delId));
+        this.renderSavedWorldsGallery();
+      });
+    });
   }
 
   public closeSystemView(): void {

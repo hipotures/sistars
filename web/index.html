@@ -1048,9 +1048,22 @@
             <button type="button" class="insp-close" id="btnCloseSysExpand" title="Exit expanded view (Esc)">✕</button>
           </div>
           <canvas id="sysPreviewCanvas" class="sys-preview-canvas"></canvas>
+          <div id="sysWorldGallery" style="display:none;position:absolute;inset:38px 12px 42px 12px;z-index:6;background:rgba(7,11,20,0.94);border:1px solid rgba(148,163,184,0.28);border-radius:10px;padding:12px;overflow:auto;backdrop-filter:blur(8px);">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <strong style="font-size:0.8rem;color:#e2e8f0;">★ Saved Worlds Gallery (Type + Seed)</strong>
+              <button class="hud-btn" id="btnCloseSysGallery" style="padding:2px 7px;font-size:0.65rem;">✕ Close</button>
+            </div>
+            <div id="sysWorldGalleryGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;"></div>
+          </div>
           <div class="sys-preview-bar" style="justify-content:space-between;align-items:center;">
             <span style="font-size:0.62rem;font-family:monospace;color:var(--muted);">Drag to orbit · Scroll to zoom</span>
-            <button class="hud-btn" id="btnToggleSysExpand" style="padding:3px 7px;font-size:0.65rem;" title="Expand full 3D view">⛶ Expand</button>
+            <div style="display:flex;gap:5px;align-items:center;">
+              <button class="hud-btn" id="btnToggleSysSpin" style="padding:3px 7px;font-size:0.65rem;" title="Pause/resume planet rotation (paused still frames refine sharper)">⏸ Pause</button>
+              <button class="hud-btn" id="btnSysCleanShot" style="padding:3px 7px;font-size:0.65rem;" title="Download clean PNG of 3D object only (no HUD)">📷 Clean PNG</button>
+              <button class="hud-btn" id="btnSysSaveWorld" style="padding:3px 7px;font-size:0.65rem;" title="Save this world (type + seed + snapshot) to your gallery">★ Save</button>
+              <button class="hud-btn" id="btnSysOpenGallery" style="padding:3px 7px;font-size:0.65rem;" title="Open saved worlds gallery">★ Gallery (0)</button>
+              <button class="hud-btn" id="btnToggleSysExpand" style="padding:3px 7px;font-size:0.65rem;" title="Expand full 3D view">⛶ Expand</button>
+            </div>
           </div>
         </div>
         <div class="sys-stats-pane">

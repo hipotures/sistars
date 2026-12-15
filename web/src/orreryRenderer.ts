@@ -4131,6 +4131,7 @@ export class IsolatedObject3DRenderer {
   private readonly root = new THREE.Group();
 
   private rafId: number | null = null;
+  private spinPaused = false;
   private lastFrameMs = 0;
   private simTime = 0;
   private active = false;
@@ -4494,6 +4495,15 @@ export class IsolatedObject3DRenderer {
 
   public prewarmWorldsmith(): void {
     this.wsPreview.prewarm();
+  }
+
+  public setSpinPaused(paused: boolean): void {
+    this.spinPaused = paused;
+    this.wsPreview.setSpinPaused(paused);
+  }
+
+  public isSpinPaused(): boolean {
+    return this.spinPaused;
   }
 
   public stop(): void {
@@ -5012,7 +5022,7 @@ export class IsolatedObject3DRenderer {
     for (const m of this.animatedMats) {
       m.uniforms.uTime.value = t;
     }
-    if (this.spinMesh) {
+    if (this.spinMesh && !this.spinPaused) {
       // Match Worldsmith's calm planetary rotation speed (~0.05 rad/s) so Stage 1 -> Stage 2 has no speed jump
       this.spinMesh.rotation.y = t * 0.05;
     }
