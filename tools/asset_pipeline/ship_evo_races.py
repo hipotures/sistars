@@ -302,52 +302,102 @@ def build_nucleids(vdir: Path):
 
 
 # ---------------------------------------------------------------------------
-# 5. Silicanoids (Faceted black obsidian crystal monolith + molten amber core)
+# 5. Silicanoids (Multi-crystal hexagonal obsidian geode warship + molten amber core)
 # ---------------------------------------------------------------------------
 def build_silicanoids(vdir: Path):
     root = bpy.data.objects.new("SilicanoidsRoot", None)
     bpy.context.collection.objects.link(root)
 
-    obsidian = make_solid_pbr("ObsidianCrystal", (0.045, 0.05, 0.065), 0.35, 0.14)
-    quartz = make_solid_pbr("SmokyQuartz", (0.14, 0.15, 0.20), 0.55, 0.20)
-    em_amber = make_solid_pbr("MoltenCrystal", (1.0, 0.42, 0.06), 0.1, 0.15, (1.0, 0.38, 0.04), 5.5)
+    tex = build_hull_panel_textures(vdir / "tex", 0.08, 0.68, seed=704)
+    g_mat = {"hull_darkness": 0.08, "hull_hue": 0.68, "gold_accent": 0.85, "emissive_hue": 0.07}
+    mats = make_materials(tex, g_mat)
+    obsidian = make_solid_pbr("ObsidianGlass", (0.04, 0.045, 0.06), 0.48, 0.16)
+    basalt = mats["hull"]
+    quartz = make_solid_pbr("SmokyQuartz", (0.14, 0.13, 0.18), 0.62, 0.22)
+    em_amber = make_solid_pbr("MoltenCrystal", (1.0, 0.40, 0.05), 0.1, 0.15, (1.0, 0.36, 0.03), 6.0)
 
     L = 13.8
-    # Sharp 4-sided diamond bipyramid crystal monolith (ZERO bevels — razor-sharp crystal edges!)
-    stations = [
-        (-L * 0.50, 0.08),
-        (-L * 0.34, 1.45),
-        (-L * 0.04, 1.85),
-        (L * 0.26,  1.25),
-        (L * 0.50,  0.06),
+    # Inner glowing molten magma crystal core running through the spine
+    add_axial_spindle(
+        "MagmaCore",
+        [(-L * 0.44, 0.45), (-L * 0.15, 0.96), (L * 0.18, 0.88), (L * 0.42, 0.26)],
+        6, em_amber, bevel=0.0, parent=root,
+    )
+
+    # Outer 6-sided faceted obsidian hull split into 3 stepped armored crystal segments (leaving glowing fissures!)
+    hull_segs = [
+        (-L * 0.46, -L * 0.20, 0.85, 1.48, 1.56),
+        (-L * 0.16,  L * 0.14, 1.62, 1.78, 1.48),
+        ( L * 0.18,  L * 0.46, 1.38, 0.92, 0.18),
     ]
-    add_axial_spindle("CrystalCore", stations, 4, obsidian, bevel=0.0, parent=root)
-
-    # Glowing molten amber internal crystal energy seams (4-sided recessed inner bands)
-    for si, (sy, sr) in enumerate(((-L * 0.18, 1.72), (L * 0.08, 1.66))):
-        add_axial_spindle(f"CrystalSeam_{si}", [(sy - 0.14, sr), (sy + 0.14, sr)], 4, em_amber, bevel=0.0, parent=root)
-
-    # 4 sharp crystalline resonance pylons + secondary crystal shards anchored symmetrically
-    for k in range(4):
-        ang = (2.0 * math.pi * k) / 4
-        # Swept faceted crystal fin blade
-        m_fin = radial_frame(ang, -L * 0.12, 1.65) @ Matrix.Rotation(math.radians(-26), 4, "X")
+    for si, (y0, y1, r0, rm, r1) in enumerate(hull_segs):
+        ym = (y0 + y1) * 0.5
         add_axial_spindle(
-            f"CrystalShard_{k}",
-            [(-2.2, 0.05), (-0.4, 0.46), (1.8, 0.04)],
-            4, quartz, bevel=0.0, parent=root,
+            f"ObsidianHullSeg_{si}",
+            [(y0, r0), (ym, rm), (y1, r1)],
+            6, basalt if si == 1 else obsidian, bevel=0.0, parent=root,
         )
-        shard = bpy.data.objects[f"CrystalShard_{k}"]
-        shard.matrix_basis = m_fin
 
-        # Forward crystal focusing prong
-        m_pr = radial_frame(ang + math.pi / 4.0, L * 0.22, 1.05) @ Matrix.Rotation(math.radians(14), 4, "X")
-        add_axial_spindle(
-            f"FocusProng_{k}",
-            [(-1.2, 0.05), (0.0, 0.28), (1.5, 0.03)],
+    # 3-fold (120 deg) layered crystalline geode cluster — 3 tiers of hexagonal crystal spires!
+    for k in range(3):
+        ang = (2.0 * math.pi * k) / 3.0
+        # Tier A: massive aft swept obsidian crystal wing-spire + twin flanking daughter crystals
+        m_main = radial_frame(ang, -L * 0.16, 1.85) @ Matrix.Rotation(math.radians(-28), 4, "X")
+        sh_main = add_axial_spindle(
+            f"GeodeMain_{k}",
+            [(-2.4, 0.10), (-0.8, 0.62), (1.4, 0.42), (2.8, 0.04)],
+            6, obsidian, bevel=0.0, parent=root,
+        )
+        sh_main.matrix_basis = m_main
+
+        for side_s, y_off, r_off, tilt_z in ((-1, -0.55, 1.55, -18), (1, 0.45, 1.62, 18)):
+            m_sub = (
+                radial_frame(ang + math.radians(tilt_z), -L * 0.16 + y_off, r_off)
+                @ Matrix.Rotation(math.radians(-34), 4, "X")
+            )
+            sh_sub = add_axial_spindle(
+                f"GeodeSub_{k}_{side_s}",
+                [(-1.6, 0.06), (-0.2, 0.38), (1.7, 0.03)],
+                6, quartz, bevel=0.0, parent=root,
+            )
+            sh_sub.matrix_basis = m_sub
+
+        # Tier B: midship crystalline armor ridge + glowing amber vein shard
+        m_mid = radial_frame(ang + math.pi / 3.0, L * 0.02, 1.58) @ Matrix.Rotation(math.radians(-14), 4, "X")
+        sh_mid = add_axial_spindle(
+            f"MidPrism_{k}",
+            [(-1.9, 0.08), (0.0, 0.46), (1.8, 0.06)],
+            6, basalt, bevel=0.0, parent=root,
+        )
+        sh_mid.matrix_basis = m_mid
+        m_vein = radial_frame(ang + math.pi / 3.0, L * 0.02, 1.42) @ Matrix.Rotation(math.radians(-14), 4, "X")
+        sh_vein = add_axial_spindle(
+            f"AmberVein_{k}",
+            [(-1.3, 0.04), (0.0, 0.18), (1.2, 0.03)],
+            6, em_amber, bevel=0.0, parent=root,
+        )
+        sh_vein.matrix_basis = m_vein
+
+        # Tier C: 3 forward crystal focusing lances framing the glowing bow aperture
+        m_bow = radial_frame(ang, L * 0.34, 0.86) @ Matrix.Rotation(math.radians(10), 4, "X")
+        sh_bow = add_axial_spindle(
+            f"BowCrystalLance_{k}",
+            [(-1.4, 0.08), (0.0, 0.34), (2.2, 0.03)],
+            6, quartz, bevel=0.0, parent=root,
+        )
+        sh_bow.matrix_basis = m_bow
+
+    # Stern 6-petal crystalline resonance crown around molten amber drive core
+    add_sphere_xform("SternMagmaDrive", 0.72, em_amber, Matrix.Translation((0, -L * 0.46, 0)), segs=18, rings=12, parent=root)
+    for p in range(6):
+        ang = (2.0 * math.pi * p) / 6.0
+        m_pet = radial_frame(ang, -L * 0.44, 1.02) @ Matrix.Rotation(math.radians(-22), 4, "X")
+        sh_pet = add_axial_spindle(
+            f"SternPetal_{p}",
+            [(-1.2, 0.04), (0.0, 0.28), (1.1, 0.06)],
             4, obsidian, bevel=0.0, parent=root,
         )
-        bpy.data.objects[f"FocusProng_{k}"].matrix_basis = m_pr
+        sh_pet.matrix_basis = m_pet
 
     root.rotation_euler = (0.0, 0.0, math.pi)
     bpy.context.view_layer.update()
