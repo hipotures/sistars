@@ -1016,9 +1016,15 @@
 <div id="systemModal" class="sys-modal" style="display:none;">
   <div class="sys-modal-card sys-modal-card-wide">
     <div class="drawer-head">
-      <div>
-        <div class="drawer-title" id="sysModalTitle">🌌 System #1</div>
-        <div id="sysStarMeta" style="font-size:0.69rem; font-family:monospace; color:var(--muted); margin-top:2px;">G2V • 5780 K • 1.00 Msol</div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <div style="display:flex; gap:4px; align-items:center;">
+          <button id="btnSysPrev" class="drawer-close" style="padding:2px 7px; font-size:0.75rem;" title="Previous System by ID (←)">◀</button>
+          <button id="btnSysNext" class="drawer-close" style="padding:2px 7px; font-size:0.75rem;" title="Next System by ID (→)">▶</button>
+        </div>
+        <div>
+          <div class="drawer-title" id="sysModalTitle">🌌 System #1</div>
+          <div id="sysStarMeta" style="font-size:0.69rem; font-family:monospace; color:var(--muted); margin-top:2px;">G2V • 5780 K • 1.00 Msol</div>
+        </div>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <div class="sys-scale-wrap" title="Mass Scale filter: 1=Planets (≥0.05 ME), 2=+Dwarfs/TNOs &amp; Moons, 3=+Minor &amp; Comets (≥10 Pt), 4=All (incl. small rocks &amp; captured moons)">

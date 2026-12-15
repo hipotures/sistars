@@ -1103,6 +1103,11 @@ export class UiController {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
       this.setSysPreviewExpanded(!isExp);
     });
+    getEl('btnSysPrev').addEventListener('click', () => this.stepSystemView(-1));
+    getEl('btnSysNext').addEventListener('click', () => this.stepSystemView(1));
+    getEl<HTMLInputElement>('sysMassScaleSlider').addEventListener('change', (e) => {
+      (e.currentTarget as HTMLInputElement).blur();
+    });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         if (getEl('fleetPreviewBox').classList.contains('expanded')) {
@@ -1118,6 +1123,19 @@ export class UiController {
         } else if (this.selection !== null) {
           this.closeOrBackInspector();
         }
+        return;
+      }
+      if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        getEl('systemModal').style.display !== 'none' &&
+        this.activeModalSystem !== null
+      ) {
+        const el = e.target as HTMLElement | null;
+        if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+          return;
+        }
+        e.preventDefault();
+        this.stepSystemView(e.key === 'ArrowRight' ? 1 : -1);
       }
     });
 
@@ -2014,6 +2032,21 @@ export class UiController {
     const v = getEl(`inspVal${idx}`);
     v.textContent = value;
     v.style.color = color;
+  }
+
+  private stepSystemView(delta: number): void {
+    if (!this.activeModalSystem) return;
+    const total = this.lastHud?.planetCount ?? this.lastConfig.planets ?? 0;
+    if (total <= 1) return;
+    const nextId = (this.activeModalSystem.planetId + delta + total) % total;
+    const currentTab: 'bodies' | 'orrery' = getEl('sysTabOrrery').classList.contains('active')
+      ? 'orrery'
+      : 'bodies';
+    const keepItem =
+      this.activeModalSelection === 'star' || this.activeModalSelection === 'star2'
+        ? 'star'
+        : undefined;
+    void this.openSystemView(nextId, undefined, keepItem, currentTab);
   }
 
   public async openSystemView(
