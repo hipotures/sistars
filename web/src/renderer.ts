@@ -288,7 +288,8 @@ export class GalaxyRenderer {
     const spanX = Math.max(140, (maxX - minX) * 2.6);
     const spanY = Math.max(140, (maxY - minY) * 2.6);
     const desiredScale = Math.min(visW / spanX, visH / spanY);
-    this.zoom = Math.max(1.2, Math.min(18.0, desiredScale / base.scale));
+    const maxZoom = this.getMaxZoom();
+    this.zoom = Math.max(1.2, Math.min(maxZoom * 0.5, desiredScale / base.scale));
 
     const newScale = base.scale * this.zoom;
     const cx = (minX + maxX) * 0.5;
@@ -300,6 +301,11 @@ export class GalaxyRenderer {
     this.panY = targetScreenY - cy * newScale - base.offY;
   }
 
+  private getMaxZoom(): number {
+    // Scale max zoom with galaxy physical span so 100k-star galaxies zoom to the same deep detail as small maps
+    return Math.max(40.0, (Math.max(this.worldW, this.worldH) / 800) * 40.0);
+  }
+
   public zoomAt(clientX: number, clientY: number, factor: number): void {
     const rect = this.canvas.getBoundingClientRect();
     const mx = clientX - rect.left;
@@ -308,7 +314,7 @@ export class GalaxyRenderer {
     const wx = (mx - before.offX) / before.scale;
     const wy = (my - before.offY) / before.scale;
 
-    this.zoom = Math.max(0.6, Math.min(40.0, this.zoom * factor));
+    this.zoom = Math.max(0.6, Math.min(this.getMaxZoom(), this.zoom * factor));
 
     const base = this.getBaseTransform();
     const newScale = base.scale * this.zoom;
