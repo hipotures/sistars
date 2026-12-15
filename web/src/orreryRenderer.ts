@@ -730,14 +730,15 @@ const BLACKHOLE_FRAG = /* glsl */ `
           float t = clamp((hr - R_INNER) / (R_OUTER - R_INNER), 0.0, 1.0);
           float ang = atan(dp.y, dp.x);
 
-          // Keplerian differential rotation + INWARD logarithmic spiral flow
+          // Keplerian differential rotation + INWARD logarithmic spiral flow (100% periodic, zero atan seam!)
           float omega = 1.9 / pow(hr, 1.15);
-          float swirlAng = ang - uTime * omega + log(hr) * 4.8;
+          float swirlAng1 = ang - uTime * omega + log(hr) * 4.8;
+          float swirlAng2 = ang * 2.0 - uTime * omega * 1.45 + log(hr) * 7.2;
           // Radial coordinate shifts OUTWARD in lookup (+uTime) so features visibly spiral INWARD into the horizon!
           float radCoord = hr * 2.4 + uTime * 0.42;
 
-          float n1 = fbm2(vec2(cos(swirlAng) * 1.8 + radCoord * 0.35, sin(swirlAng) * 1.8 + hr * 1.2));
-          float n2 = fbm2(vec2(ang * 2.5 - uTime * omega * 1.4, hr * 3.8 + uTime * 0.55));
+          float n1 = fbm2(vec2(cos(swirlAng1) * 1.8 + radCoord * 0.35, sin(swirlAng1) * 1.8 + hr * 1.2));
+          float n2 = fbm2(vec2(cos(swirlAng2) * 2.4 - hr * 1.4, sin(swirlAng2) * 2.4 + hr * 3.2 + uTime * 0.55));
           float rings = 0.62 + 0.38 * sin(hr * 9.5 + uTime * 1.6 + n1 * 4.2);
           float streaks = smoothstep(0.18, 0.88, n1 * 0.62 + n2 * 0.38) * rings;
 
