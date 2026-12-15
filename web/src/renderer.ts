@@ -977,7 +977,7 @@ export class GalaxyRenderer {
       const fx = this.combatFx[i];
       if (!isWorldPointScanned(fx.mx, fx.my)) continue;
       ctx.beginPath();
-      ctx.arc(sx(fx.mx), sy(fx.my), (11 - fx.ttl) * 2.1, 0, Math.PI * 2);
+      ctx.arc(sx(fx.mx), sy(fx.my), Math.max(0.5, (11 - fx.ttl) * 2.1), 0, Math.PI * 2);
       ctx.strokeStyle = fx.col;
       ctx.lineWidth = 1.6;
       ctx.stroke();

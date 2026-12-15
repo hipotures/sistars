@@ -240,9 +240,13 @@ export function resolveWorldsmithParams(
       // Disable heavy on-zoom close-up shader variant compilation (prevents GPU freeze when zooming in)
       closeup: false,
     },
+    // Skip Worldsmith's decorative terra-moons shader (68s compile stall on NVIDIA OpenGL ES 3.2;
+    // SI-Stars already lists and renders each real moon individually).
+    moons: [],
   };
   if ('hasRings' in body) {
     overrides.rings = { enabled: !!body.hasRings };
+    overrides.gas = { rings: { enabled: !!body.hasRings } };
   }
   return { typeId, seed, overrides };
 }
