@@ -3587,7 +3587,7 @@ export class SystemOrreryRenderer {
         const gen = this.buildGeneration;
         bakeWorldsmithEquirect(body, sys.star, 512, 256, 'low')
           .then((baked) => {
-            if (gen !== this.buildGeneration) return;
+            if (!baked || gen !== this.buildGeneration) return;
             tex.image = baked;
             tex.needsUpdate = true;
           })
@@ -3704,7 +3704,7 @@ export class SystemOrreryRenderer {
             const gen = this.buildGeneration;
             bakeWorldsmithEquirect(m, sys.star, 256, 128, 'low')
               .then((baked) => {
-                if (gen !== this.buildGeneration) return;
+                if (!baked || gen !== this.buildGeneration) return;
                 mTex.image = baked;
                 mTex.needsUpdate = true;
               })

@@ -49,14 +49,15 @@ interface WorldsmithGlobal {
       typeId: string,
       seed: number,
       overrides?: Record<string, unknown> | null,
-      opts?: { width?: number; height?: number; quality?: 'low' | 'medium' | 'high'; clouds?: boolean },
-    ) => Promise<HTMLCanvasElement>;
+      opts?: { width?: number; height?: number; quality?: 'low' | 'medium' | 'high'; clouds?: boolean; cancellable?: boolean; waitForViewer?: boolean },
+    ) => Promise<HTMLCanvasElement | null>;
     renderThumbnail: (
       typeId: string,
       seed: number,
       overrides?: Record<string, unknown> | null,
-      opts?: { size?: number; quality?: 'low' | 'medium' | 'high' },
-    ) => Promise<HTMLCanvasElement>;
+      opts?: { size?: number; quality?: 'low' | 'medium' | 'high'; cancellable?: boolean },
+    ) => Promise<HTMLCanvasElement | null>;
+    cancelBackgroundBakes: () => void;
     listTypes: () => WorldsmithTypeInfo[];
     getType: (id: string) => WorldsmithTypeInfo | null;
   };
@@ -148,9 +149,9 @@ export function resolveWorldsmithParams(
 const MAX_EQUIRECT_CACHE = 48;
 const MAX_THUMB_CACHE = 120;
 const equirectCache = new Map<string, HTMLCanvasElement>();
-const equirectInFlight = new Map<string, Promise<HTMLCanvasElement>>();
+const equirectInFlight = new Map<string, Promise<HTMLCanvasElement | null>>();
 const thumbCache = new Map<string, HTMLCanvasElement>();
-const thumbInFlight = new Map<string, Promise<HTMLCanvasElement>>();
+const thumbInFlight = new Map<string, Promise<HTMLCanvasElement | null>>();
 
 function lruSet<V>(map: Map<string, V>, key: string, val: V, max: number): void {
   if (map.has(key)) map.delete(key);
@@ -178,7 +179,7 @@ export function bakeWorldsmithEquirect(
   width = 512,
   height = 256,
   quality: 'low' | 'medium' | 'high' = 'low',
-): Promise<HTMLCanvasElement> {
+): Promise<HTMLCanvasElement | null> {
   const { typeId, seed, overrides } = resolveWorldsmithParams(body, star);
   const key = `${typeId}:${body.seed >>> 0}:${Math.round(star.tempK)}:${width}x${height}`;
   const cached = equirectCache.get(key);
@@ -187,9 +188,9 @@ export function bakeWorldsmithEquirect(
   if (pending) return pending;
 
   const job = ensureWorldsmithLoaded()
-    .then((ws) => ws.embed.bakeEquirect(typeId, seed, overrides, { width, height, quality }))
+    .then((ws) => ws.embed.bakeEquirect(typeId, seed, overrides, { width, height, quality, waitForViewer: false }))
     .then((canvas) => {
-      lruSet(equirectCache, key, canvas, MAX_EQUIRECT_CACHE);
+      if (canvas) lruSet(equirectCache, key, canvas, MAX_EQUIRECT_CACHE);
       return canvas;
     })
     .finally(() => {
@@ -204,7 +205,7 @@ export function renderWorldsmithThumbnail(
   body: SystemBodyView | MoonView,
   star: StarView,
   size = 96,
-): Promise<HTMLCanvasElement> {
+): Promise<HTMLCanvasElement | null> {
   const { typeId, seed, overrides } = resolveWorldsmithParams(body, star);
   const key = `${typeId}:${body.seed >>> 0}:${Math.round(star.tempK)}:${size}`;
   const cached = thumbCache.get(key);
@@ -213,9 +214,9 @@ export function renderWorldsmithThumbnail(
   if (pending) return pending;
 
   const job = ensureWorldsmithLoaded()
-    .then((ws) => ws.embed.renderThumbnail(typeId, seed, overrides, { size, quality: 'low' }))
+    .then((ws) => ws.embed.renderThumbnail(typeId, seed, overrides, { size, quality: 'low', cancellable: true }))
     .then((canvas) => {
-      lruSet(thumbCache, key, canvas, MAX_THUMB_CACHE);
+      if (canvas) lruSet(thumbCache, key, canvas, MAX_THUMB_CACHE);
       return canvas;
     })
     .finally(() => {
@@ -224,6 +225,10 @@ export function renderWorldsmithThumbnail(
 
   thumbInFlight.set(key, job);
   return job;
+}
+
+export function cancelWorldsmithBackgroundBakes(): void {
+  window.WS?.embed?.cancelBackgroundBakes?.();
 }
 
 /**
@@ -345,6 +350,7 @@ export class WorldsmithPreviewHost {
     this.active = false;
     this.loadSeq++;
     this.viewer?.stop();
+    cancelWorldsmithBackgroundBakes();
     if (this.wsCanvas) this.wsCanvas.style.display = 'none';
     this.clearError();
     this.hostCanvas.style.visibility = 'visible';

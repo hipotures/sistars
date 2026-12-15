@@ -61344,7 +61344,8 @@ void main() {
 //   - createViewer(canvas, opts): live interactive WebGL2 planet viewer
 //   - bakeEquirect(typeId, seed, overrides, opts): async GPU equirectangular albedo(+clouds) canvas baker
 //   - renderThumbnail(typeId, seed, overrides, opts): async GPU 3D thumbnail canvas renderer
-//   - listTypes(): all visible Worldsmith planet type descriptors
+//   - cancelBackgroundBakes(): aborts queued (not-yet-started) background bakes
+//   - listTypes() / getType(id): Worldsmith 101-world type catalog
 (function () {
   'use strict';
   const WS = window.WS;
@@ -61411,6 +61412,20 @@ void main() {
 }
 `;
 
+  // Track active live viewers so offscreen background bakes never compete with the main viewer's shader compiles/bakes
+  const activeViewers = new Set();
+
+  function isAnyViewerBusy() {
+    for (const v of activeViewers) {
+      if (!v.running) continue;
+      const e = v.engine;
+      if (!e || e.lost || e.broken) continue;
+      if (e.creating || e.pending || !e.instance || !e.instance.isComplete()) return true;
+      if (e.glu?.activeCompiles?.().length > 0) return true;
+    }
+    return false;
+  }
+
   function createViewer(canvas, opts = {}) {
     const quality = opts.quality || 'medium';
     const engine = new WS.render.Engine(canvas, { quality });
@@ -61424,31 +61439,30 @@ void main() {
     if (opts.onShown) engine.on('shown', (spec) => opts.onShown(spec));
 
     let rafId = 0;
-    let running = false;
-    let lastTs = 0;
     let disposed = false;
+    const state = { engine, running: false };
+    activeViewers.add(state);
 
     const frame = (ts) => {
-      if (!running || disposed) return;
+      if (!state.running || disposed) return;
       rafId = requestAnimationFrame(frame);
-      const dt = lastTs ? Math.min(0.1, (ts - lastTs) / 1000) : 1 / 60;
-      lastTs = ts;
       try {
-        engine.tick(dt);
+        // Engine.tick expects a performance.now() timestamp in ms (NOT dt!)
+        engine.tick(ts);
       } catch (err) {
         if (opts.onError) opts.onError(err, 'tick');
       }
     };
 
     const start = () => {
-      if (running || disposed) return;
-      running = true;
-      lastTs = 0;
+      if (state.running || disposed) return;
+      state.running = true;
+      engine.last = 0;
       rafId = requestAnimationFrame(frame);
     };
 
     const stop = () => {
-      running = false;
+      state.running = false;
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
@@ -61481,6 +61495,7 @@ void main() {
       if (disposed) return;
       disposed = true;
       stop();
+      activeViewers.delete(state);
       engine.clearStash();
       engine.drop('pending');
       engine.drop('instance');
@@ -61503,11 +61518,12 @@ void main() {
     };
   }
 
-  // ---- Shared offscreen baker (single WebGL2 context, serialized async queue) ----
+  // ---- Shared offscreen baker (single WebGL2 context, serialized rAF-paced queue) ----
   let bakerEngine = null;
   let bakerCanvas = null;
   let bakerPrograms = new Map();
   let bakerQueue = Promise.resolve();
+  let bakeGeneration = 0;
 
   function ensureBaker(quality = 'low') {
     if (!bakerEngine || bakerEngine.lost) {
@@ -61544,18 +61560,30 @@ void main() {
     return bakerPrograms.get(key);
   }
 
-  const nextFrame = () => new Promise((r) => setTimeout(r, 0));
+  const nextRaf = () => new Promise((r) => requestAnimationFrame(r));
 
-  async function waitBakeComplete(engine, maxSteps = 400) {
-    for (let i = 0; i < maxSteps; i++) {
+  async function waitUntilViewerIdle(gen, maxWaitMs = 15000) {
+    const start = performance.now();
+    while (isAnyViewerBusy() && performance.now() - start < maxWaitMs) {
+      if (gen !== bakeGeneration) return false;
+      await nextRaf();
+    }
+    return gen === bakeGeneration;
+  }
+
+  async function waitBakeComplete(engine, gen, timeoutMs = 25000) {
+    const start = performance.now();
+    while (performance.now() - start < timeoutMs) {
+      if (gen !== null && gen !== bakeGeneration) return null;
       if (engine.lost || engine.broken) {
         throw new Error(window.__ws?.fatal || 'Worldsmith offscreen WebGL2 context failed during bake');
       }
-      engine.tick(1 / 60);
+      // Pass real performance.now() timestamp AND force=true because bakerEngine.manual === true!
+      engine.tick(performance.now(), true);
       if (!engine.pending && !engine.creating && engine.instance && engine.instance.isComplete()) {
         return engine.instance;
       }
-      if ((i & 3) === 3) await nextFrame();
+      await nextRaf();
     }
     throw new Error('Worldsmith bake timed out before completing');
   }
@@ -61577,20 +61605,32 @@ void main() {
     return run;
   }
 
+  function cancelBackgroundBakes() {
+    bakeGeneration++;
+  }
+
   function bakeEquirect(typeId, seed, overrides = null, opts = {}) {
     const width = opts.width || 512;
     const height = opts.height || 256;
     const quality = opts.quality || 'low';
     const includeClouds = opts.clouds !== false;
+    const cancellable = opts.cancellable === true;
+    const myGen = cancellable ? bakeGeneration : null;
 
     return enqueue(async () => {
+      if (myGen !== null && myGen !== bakeGeneration) return null;
+      if (opts.waitForViewer !== false) {
+        const okWait = await waitUntilViewerIdle(myGen ?? bakeGeneration);
+        if (myGen !== null && !okWait) return null;
+      }
       const engine = ensureBaker(quality);
       const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
       const ok = await engine.load(spec, { hold: false, keepCamera: false });
       if (!ok) {
         throw new Error(`Worldsmith failed to load "${typeId}" (seed ${seed})`);
       }
-      const inst = await waitBakeComplete(engine);
+      const inst = await waitBakeComplete(engine, myGen);
+      if (!inst) return null;
       const maps = typeof inst.getMaps === 'function' ? inst.getMaps() : [];
       const albedo = maps.find((m) => m.name === 'albedo' && m.texture);
 
@@ -61649,16 +61689,24 @@ void main() {
   }
 
   function renderThumbnail(typeId, seed, overrides = null, opts = {}) {
-    const size = opts.size || 128;
+    const size = opts.size || 96;
     const quality = opts.quality || 'low';
+    const myGen = opts.cancellable === false ? null : bakeGeneration;
+
     return enqueue(async () => {
+      if (myGen !== null && myGen !== bakeGeneration) return null;
+      // Always wait until the live preview viewer has finished loading/compiling
+      const okWait = await waitUntilViewerIdle(myGen ?? bakeGeneration);
+      if (myGen !== null && !okWait) return null;
+
       const engine = ensureBaker(quality);
       const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
       const ok = await engine.load(spec, { hold: false, keepCamera: false });
       if (!ok) {
         throw new Error(`Worldsmith failed to load "${typeId}" (seed ${seed})`);
       }
-      await waitBakeComplete(engine);
+      const inst = await waitBakeComplete(engine, myGen);
+      if (!inst) return null;
       engine.sizeOverride = { width: size, height: size };
       engine.renderOffline({ samples: 2, index: 0, dt: 0 });
       engine.sizeOverride = null;
@@ -61674,6 +61722,7 @@ void main() {
     createViewer,
     bakeEquirect,
     renderThumbnail,
+    cancelBackgroundBakes,
     listTypes: () => WS.gen.visibleTypes(),
     getType: (id) => WS.gen.type(id),
   };

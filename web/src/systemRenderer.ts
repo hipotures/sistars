@@ -1116,7 +1116,7 @@ function paintWorldsmithThumbAsync(
   const size = Math.max(64, Math.min(160, Math.max(w, h)));
   renderWorldsmithThumbnail(body, star, size)
     .then((thumb) => {
-      if (destCanvas.dataset.wsThumbToken !== token) return;
+      if (!thumb || destCanvas.dataset.wsThumbToken !== token) return;
       ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
       ctx.drawImage(thumb, 0, 0, destCanvas.width, destCanvas.height);
     })
@@ -1134,6 +1134,7 @@ export function exportPlanetTexturePng(
 ): boolean {
   bakeWorldsmithEquirect(body, star, 2048, 1024, 'medium')
     .then((canvas) => {
+      if (!canvas) return;
       const url = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       const safeName = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
