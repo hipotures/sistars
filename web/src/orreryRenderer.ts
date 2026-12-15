@@ -4,7 +4,9 @@ import { configureGltfLoaderRenderer, loadRacePbrShip } from './shipRenderer';
 import type { ProceduralTarget } from './systemRenderer';
 import {
   bakeWorldsmithEquirect,
+  cancelWorldsmithBackgroundBakes,
   getCachedWorldsmithEquirect,
+  getWorldsmithSwatch,
   isWorldsmithBody,
   WorldsmithPreviewHost,
 } from './worldsmithBridge';
@@ -2498,10 +2500,12 @@ export class SystemOrreryRenderer {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    cancelWorldsmithBackgroundBakes();
   }
 
   private clearSystemScene(): void {
     this.buildGeneration++;
+    cancelWorldsmithBackgroundBakes();
     while (this.systemRoot.children.length > 0) {
       this.systemRoot.remove(this.systemRoot.children[0]);
     }
@@ -3684,38 +3688,12 @@ export class SystemOrreryRenderer {
           );
           mMesh = new THREE.Mesh(mGeo, mShaderMat);
         } else {
-          const cachedMoon = getCachedWorldsmithEquirect(m, sys.star, 256, 128);
-          const mInit = cachedMoon ?? (() => {
-            const c = document.createElement('canvas');
-            c.width = 32;
-            c.height = 16;
-            const c2d = c.getContext('2d');
-            if (c2d) {
-              c2d.fillStyle = '#64748b';
-              c2d.fillRect(0, 0, c.width, c.height);
-            }
-            return c;
-          })();
-          const mTex = this.trackTex(new THREE.CanvasTexture(mInit));
-          mTex.colorSpace = THREE.SRGBColorSpace;
-          mTex.wrapS = THREE.RepeatWrapping;
-          mTex.needsUpdate = true;
-          if (!cachedMoon) {
-            const gen = this.buildGeneration;
-            bakeWorldsmithEquirect(m, sys.star, 256, 128, 'orrery')
-              .then((baked) => {
-                if (!baked || gen !== this.buildGeneration) return;
-                mTex.image = baked;
-                mTex.needsUpdate = true;
-              })
-              .catch((err) => {
-                console.error(`[Worldsmith] Orrery moon texture bake failed for "${m.name}" (${m.worldType}):`, err);
-              });
-          }
+          // Tiny orbiting moons in wide Orrery use Worldsmith swatch color (clicking any moon opens full live Worldsmith in System View)
+          const swatchHex = getWorldsmithSwatch(m.worldType, m.bodyType);
           const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
           const mMat = this.trackMat(
             new THREE.MeshStandardMaterial({
-              map: mTex,
+              color: new THREE.Color(swatchHex),
               roughness: 0.85,
             }),
           );

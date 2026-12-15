@@ -138,6 +138,10 @@ export function resolveWorldsmithParams(
     star: {
       temperature: Math.round(Math.max(1800, Math.min(30000, star.tempK || 5778))),
     },
+    shading: {
+      // Disable heavy on-zoom close-up shader variant compilation (prevents GPU freeze when zooming in)
+      closeup: false,
+    },
   };
   if ('hasRings' in body) {
     overrides.rings = { enabled: !!body.hasRings };
@@ -188,7 +192,15 @@ export function bakeWorldsmithEquirect(
   if (pending) return pending;
 
   const job = ensureWorldsmithLoaded()
-    .then((ws) => ws.embed.bakeEquirect(typeId, seed, overrides, { width, height, quality, waitForViewer: false }))
+    .then((ws) =>
+      ws.embed.bakeEquirect(typeId, seed, overrides, {
+        width,
+        height,
+        quality,
+        cancellable: true,
+        waitForViewer: false,
+      }),
+    )
     .then((canvas) => {
       if (canvas) lruSet(equirectCache, key, canvas, MAX_EQUIRECT_CACHE);
       return canvas;

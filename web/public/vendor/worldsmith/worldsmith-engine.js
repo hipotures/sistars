@@ -61064,7 +61064,8 @@ void main() {
       const { state, goal } = this.camera;
       const steering = this.camera.pointers.size > 0 || this.camera.directed
         || Math.abs(goal.yaw - state.yaw) + Math.abs(goal.pitch - state.pitch) + Math.abs(goal.distance - state.distance) + v3.len(v3.sub(goal.target, state.target)) > 1e-3;
-      this.queue.frameTarget = steering ? 33 : 100;
+      const targetMs = steering ? 33 : 100;
+      this.queue.frameTarget = this.maxFrameTarget ? Math.min(this.maxFrameTarget, targetMs) : targetMs;
       this.queue.pump();
       if (window.__ws) {
         window.__ws.shaders = this.glu.compileStats();
@@ -61429,6 +61430,10 @@ void main() {
   function createViewer(canvas, opts = {}) {
     const quality = opts.quality || 'medium';
     const engine = new WS.render.Engine(canvas, { quality });
+    if (quality === 'low') {
+      engine.quality = { ...engine.quality, maxPixels: 9e5, aaFrames: 8 };
+    }
+    engine.maxFrameTarget = 24;
     engine.settings.hud = 'off';
     engine.settings.animate = opts.animate !== false;
     if (opts.exposure != null) engine.settings.exposure = opts.exposure;
@@ -61549,6 +61554,7 @@ void main() {
       bakerCanvas.height = 256;
       bakerEngine = new WS.render.Engine(bakerCanvas, { quality: quality === 'orrery' ? 'low' : quality });
       if (quality === 'orrery') bakerEngine.quality = { ...ORRERY_QUALITY };
+      bakerEngine.maxFrameTarget = 12;
       bakerEngine.settings.hud = 'off';
       bakerEngine.settings.animate = false;
       bakerEngine.settings.dynamicResolution = false;
@@ -61626,6 +61632,9 @@ void main() {
 
   function cancelBackgroundBakes() {
     bakeGeneration++;
+    if (bakerEngine && !bakerEngine.lost) {
+      bakerEngine.drop('pending');
+    }
   }
 
   function bakeEquirect(typeId, seed, overrides = null, opts = {}) {
