@@ -175,8 +175,8 @@ const STAR_FRAG = /* glsl */ `
       return;
     }
 
-    // Differential rotation (equator rotates faster than poles)
-    float rotAng = uTime * (0.065 + 0.035 * (1.0 - n.y * n.y));
+    // Subtle differential shear (equator gently outpaces poles; rigid-body rotation is driven by spinGroup so prominences co-rotate!)
+    float rotAng = -uTime * 0.022 * (1.0 - n.y * n.y);
     float cr = cos(rotAng), sr = sin(rotAng);
     vec3 rn = vec3(n.x * cr - n.z * sr, n.y, n.x * sr + n.z * cr);
 
@@ -396,6 +396,7 @@ function starPlasmaColors(star: StarView): { cool: THREE.Color; hot: THREE.Color
 
 function attachStarCoronaAndProminences(
   group: THREE.Group,
+  spinGroup: THREE.Group,
   star: StarView,
   radius: number,
   detailed: boolean,
@@ -507,7 +508,7 @@ function attachStarCoronaAndProminences(
         }),
       );
       animatedMats.push(loopMat);
-      group.add(new THREE.Mesh(tubeGeo, loopMat));
+      spinGroup.add(new THREE.Mesh(tubeGeo, loopMat));
     }
   }
 }
@@ -1594,6 +1595,7 @@ export class SystemOrreryRenderer {
 
   // Dynamic animated entities
   private starShaderMats: THREE.ShaderMaterial[] = [];
+  private starSpinGroups: THREE.Group[] = [];
   private starGroup: THREE.Group | null = null;
   private star1Pivot: THREE.Group | null = null;
   private star2Pivot: THREE.Group | null = null;
@@ -2064,6 +2066,7 @@ export class SystemOrreryRenderer {
     this.disposableGeos = [];
     this.disposableMats = [];
     this.starShaderMats = [];
+    this.starSpinGroups = [];
     this.planets = [];
     this.belts = [];
     this.loneAsteroids = [];
@@ -2159,10 +2162,14 @@ export class SystemOrreryRenderer {
         }),
       );
       this.starShaderMats.push(mat);
-      group.add(new THREE.Mesh(geo, mat));
+      const spinGroup = new THREE.Group();
+      spinGroup.add(new THREE.Mesh(geo, mat));
+      group.add(spinGroup);
+      this.starSpinGroups.push(spinGroup);
 
       attachStarCoronaAndProminences(
         group,
+        spinGroup,
         star,
         radius,
         false,
@@ -3278,6 +3285,9 @@ export class SystemOrreryRenderer {
     for (const m of this.starShaderMats) {
       m.uniforms.uTime.value = t;
     }
+    for (const sg of this.starSpinGroups) {
+      sg.rotation.y = t * 0.085;
+    }
     const primaryStarPos = new THREE.Vector3(0, 0, 0);
     if (this.star1Pivot && this.star2Pivot) {
       const binAng = t * 0.42;
@@ -3457,6 +3467,7 @@ export class IsolatedObject3DRenderer {
 
   private animatedMats: THREE.ShaderMaterial[] = [];
   private spinMesh: THREE.Object3D | null = null;
+  private starSpinGroup: THREE.Group | null = null;
   private beltGroup: THREE.Group | null = null;
   private beltSpeed = 0.025;
   private pulsarJets: THREE.Group | null = null;
@@ -3620,6 +3631,7 @@ export class IsolatedObject3DRenderer {
     this.disposableMats = [];
     this.animatedMats = [];
     this.spinMesh = null;
+    this.starSpinGroup = null;
     this.beltGroup = null;
     this.pulsarJets = null;
     this.orbitingMoons = [];
@@ -3721,10 +3733,14 @@ export class IsolatedObject3DRenderer {
         }),
       );
       this.animatedMats.push(mat);
-      group.add(new THREE.Mesh(geo, mat));
+      const spinGroup = new THREE.Group();
+      spinGroup.add(new THREE.Mesh(geo, mat));
+      group.add(spinGroup);
+      this.starSpinGroup = spinGroup;
 
       attachStarCoronaAndProminences(
         group,
+        spinGroup,
         star,
         radius,
         true,
@@ -4298,6 +4314,9 @@ export class IsolatedObject3DRenderer {
     }
     if (this.spinMesh) {
       this.spinMesh.rotation.y = t * 0.26;
+    }
+    if (this.starSpinGroup) {
+      this.starSpinGroup.rotation.y = t * 0.085;
     }
     if (this.beltGroup) {
       this.beltGroup.rotation.y = -t * this.beltSpeed;
