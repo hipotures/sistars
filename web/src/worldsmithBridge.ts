@@ -538,7 +538,7 @@ export class WorldsmithPreviewHost {
   private warmTarget: ReturnType<typeof resolveWorldsmithParams> | null = null;
   private requestedAt = 0;
   private fromStash = false;
-  private debounceTimer: number | null = null;
+  private loadFrame: number | null = null;
 
   constructor(hostCanvas: HTMLCanvasElement) {
     this.hostCanvas = hostCanvas;
@@ -731,13 +731,13 @@ export class WorldsmithPreviewHost {
   public show(body: SystemBodyView | MoonView, star: StarView): void {
     this.warmTarget = null;
     this.requestedAt = performance.now();
-    // Prevent a previous load revealing its canvas during the debounce interval.
+    // Stop stale frames while the current selection settles.
     this.viewer?.stop();
     this.active = true;
     this.liveRevealed = false;
-    if (this.debounceTimer !== null) {
-      window.clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
+    if (this.loadFrame !== null) {
+      window.cancelAnimationFrame(this.loadFrame);
+      this.loadFrame = null;
     }
     const seq = ++this.loadSeq;
     const canvas = this.ensureElements();
@@ -759,7 +759,6 @@ export class WorldsmithPreviewHost {
 
     const alreadyStashed = !!this.viewer?.isStashed(params.typeId, params.seed);
     this.fromStash = alreadyStashed;
-    const delayMs = alreadyStashed ? 0 : 90;
     this.setLoading(!alreadyStashed);
 
     const startLoad = () => {
@@ -794,22 +793,23 @@ export class WorldsmithPreviewHost {
         });
     };
 
-    if (delayMs === 0) {
+    if (alreadyStashed) {
       startLoad();
     } else {
-      this.debounceTimer = window.setTimeout(() => {
-        this.debounceTimer = null;
+      // Coalesce selections made in the same frame without a fixed delay.
+      this.loadFrame = window.requestAnimationFrame(() => {
+        this.loadFrame = null;
         startLoad();
-      }, delayMs);
+      });
     }
   }
 
   public hide(): void {
     this.active = false;
     this.liveRevealed = false;
-    if (this.debounceTimer !== null) {
-      window.clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
+    if (this.loadFrame !== null) {
+      window.cancelAnimationFrame(this.loadFrame);
+      this.loadFrame = null;
     }
     this.loadSeq++;
     this.viewer?.stop();

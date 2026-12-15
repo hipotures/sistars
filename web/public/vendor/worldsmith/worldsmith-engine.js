@@ -61627,7 +61627,9 @@ void main() {
       stashCount: engine.stash?.length || 0,
     });
 
-    const warmTypes = ['desert', 'olive-marble'].map(type => ({ type, seed: 42 }));
+    // Fungal has its own expensive elevation pass. Keep it behind the two
+    // shared variants and any explicit inspector request.
+    const warmTypes = ['desert', 'olive-marble', 'fungal'].map(type => ({ type, seed: 42 }));
     let requested = null, preparedFor = null;
     const discardLayout = () => {
       preparedFor = null;
