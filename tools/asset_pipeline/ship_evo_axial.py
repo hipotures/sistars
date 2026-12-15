@@ -123,10 +123,11 @@ def make_stripe_material(hue: float, intensity: float):
     mat = bpy.data.materials.new("NavalRankStripe")
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes["Principled BSDF"]
-    rgb = hsv_to_rgb(hue, 0.72, 0.48 * intensity)
+    # Deep weathered military crimson/amber-bronze (never pastel pink)
+    rgb = hsv_to_rgb(hue, 0.86, 0.22 * intensity)
     bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
-    bsdf.inputs["Metallic"].default_value = 0.35
-    bsdf.inputs["Roughness"].default_value = 0.48
+    bsdf.inputs["Metallic"].default_value = 0.45
+    bsdf.inputs["Roughness"].default_value = 0.52
     return mat
 
 
@@ -298,11 +299,13 @@ def build_axial_dreadnought(g: dict, mats: dict):
     rib_y1 = y_shld - 0.10
     rib_len = max(2.0, rib_y1 - rib_y0)
     rib_cy = (rib_y0 + rib_y1) * 0.5
+    apothem_scale = math.cos(math.pi / sides)
+    r_mid = hull_radius_at_y(rib_cy, stations) * apothem_scale
+    rib_top_r = r_mid * 0.90 + g["rib_height"] * 0.85
     for k in range(N):
         ang = (2.0 * math.pi * k) / N
-        r_mid = hull_radius_at_y(rib_cy, stations)
-        # Main longitudinal armored spine ridge
-        m_rib = radial_frame(ang, rib_cy, r_mid * 0.90 + g["rib_height"] * 0.35)
+        # Main longitudinal armored spine ridge (embedded cleanly into hull flat face)
+        m_rib = radial_frame(ang, rib_cy, rib_top_r - g["rib_height"] * 0.50)
         add_box_xform(
             f"ArmorSpine_{k}",
             (g["rib_width"], rib_len, g["rib_height"]),
@@ -311,43 +314,41 @@ def build_axial_dreadnought(g: dict, mats: dict):
             bevel=0.028,
             parent=root,
         )
-        # Armored recessed CIC / sensor blister embedded flush on mid-aft spine (NO tall bridge tower!)
-        cic_y = -L * 0.08
-        r_cic = hull_radius_at_y(cic_y, stations)
-        m_cic = radial_frame(ang, cic_y, r_cic * 0.94 + g["rib_height"] + 0.08)
-        add_box_xform(f"SensorPod_{k}", (g["rib_width"] * 1.25, 1.35, 0.24), mats["armor_dark"], m_cic, bevel=0.022, parent=root)
+        # Armored recessed CIC / sensor blister embedded flush INTO the spine (zero floating gap!)
+        cic_y = rib_cy - rib_len * 0.18
+        m_cic = radial_frame(ang, cic_y, rib_top_r + 0.06)
+        add_box_xform(f"SensorPod_{k}", (g["rib_width"] * 1.18, 1.35, 0.24), mats["armor_dark"], m_cic, bevel=0.022, parent=root)
         # Micro cyan optical sensor slit on forward face of each radial blister
-        m_slit = radial_frame(ang, cic_y + 0.68, r_cic * 0.94 + g["rib_height"] + 0.10)
-        add_box_xform(f"SensorSlit_{k}", (g["rib_width"] * 0.72, 0.04, 0.045), mats["emissive_cyan"], m_slit, bevel=0.0, parent=root)
+        m_slit = radial_frame(ang, cic_y + 0.68, rib_top_r + 0.08)
+        add_box_xform(f"SensorSlit_{k}", (g["rib_width"] * 0.68, 0.04, 0.045), mats["emissive_cyan"], m_slit, bevel=0.0, parent=root)
 
-        # Forward & aft zero-G RCS attitude thruster clusters
+        # Forward & aft zero-G RCS attitude thruster clusters (seated flush on hull apothem)
         for tag_rcs, y_rcs in (("Fwd", y_bow - L * 0.14), ("Aft", y_stern + L * 0.10)):
-            r_rcs = hull_radius_at_y(y_rcs, stations)
-            m_rcs = radial_frame(ang + math.pi / N, y_rcs, r_rcs * 0.96)
-            add_box_xform(f"RCS_{tag_rcs}_{k}", (0.20, 0.28, 0.16), mats["gunmetal"], m_rcs, bevel=0.015, parent=root)
+            r_rcs = hull_radius_at_y(y_rcs, stations) * apothem_scale
+            m_rcs = radial_frame(ang + math.pi / N, y_rcs, r_rcs * 0.94)
+            add_box_xform(f"RCS_{tag_rcs}_{k}", (0.20, 0.28, 0.18), mats["gunmetal"], m_rcs, bevel=0.015, parent=root)
 
-    # 5. 360-Degree Axial Weapon Turret Rings (N radial turrets per ring — ZERO blind spots!)
+    # 5. 360-Degree Axial Weapon Turret Rings (STRICTLY mounted on top of the armored spines — ZERO floating!)
     n_rings = int(g["turret_rings"])
     n_barrels = int(g["barrels_per_turret"])
-    t_y0 = L * 0.06
-    t_y1 = y_shld + L * 0.08
+    t_y0 = rib_cy + rib_len * 0.04
+    t_y1 = rib_y1 - 0.55
     for r_idx in range(n_rings):
         rf = r_idx / max(1, n_rings - 1) if n_rings > 1 else 0.5
         ty = t_y0 + rf * (t_y1 - t_y0)
-        tr = hull_radius_at_y(ty, stations) * 0.94 + g["rib_height"]
         for k in range(N):
             ang = (2.0 * math.pi * k) / N
-            # Armored turret barbette ring
-            m_barb = radial_frame(ang, ty, tr + 0.06)
-            add_cyl_xform(f"RadBarb_{r_idx}_{k}", 0.24, 0.22, 0.14, mats["armor_dark"], m_barb, segs=14, parent=root)
-            # Low-profile beveled turret housing
-            m_tur = radial_frame(ang, ty - 0.04, tr + 0.20)
+            # Armored turret barbette embedded 0.06m INTO the spine (guaranteed solid contact)
+            m_barb = radial_frame(ang, ty, rib_top_r + 0.04)
+            add_cyl_xform(f"RadBarb_{r_idx}_{k}", 0.24, 0.22, 0.20, mats["armor_dark"], m_barb, segs=16, parent=root)
+            # Low-profile beveled turret housing seated directly onto barbette
+            m_tur = radial_frame(ang, ty - 0.04, rib_top_r + 0.19)
             add_box_xform(f"RadTurret_{r_idx}_{k}", (0.44, 0.58, 0.22), mats["armor_light"], m_tur, bevel=0.025, parent=root)
             # Horizontal railgun barrels pointing strictly along ship +Y!
             b_sp = 0.11 if n_barrels == 3 else 0.15
             for b in range(n_barrels):
                 bx = (b - (n_barrels - 1) * 0.5) * b_sp
-                m_bar = radial_frame(ang, ty + 0.24 + g["barrel_len"] * 0.5, tr + 0.22) @ Matrix.Translation((bx, 0, 0)) @ rot_y90
+                m_bar = radial_frame(ang, ty + 0.24 + g["barrel_len"] * 0.5, rib_top_r + 0.21) @ Matrix.Translation((bx, 0, 0)) @ rot_y90
                 add_cyl_xform(f"RadBarrel_{r_idx}_{k}_{b}", 0.026, 0.022, g["barrel_len"], mats["gunmetal"], m_bar, segs=12, parent=root)
 
     # 6. Offset 45-deg Cruciform Thermal Radiator Fins + Radial Propellant Tanks + VLS Missile Cells
