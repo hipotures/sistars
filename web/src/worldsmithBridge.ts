@@ -40,6 +40,7 @@ export interface WorldsmithViewer {
     slowCompiler: boolean;
     bakerTimings: Record<string, number> | null;
     shaders: unknown;
+    warmDraws: string[];
     newShaders: string[];
     stashCount: number;
   };
@@ -82,6 +83,7 @@ interface WorldsmithGlobal {
         quality?: 'low' | 'medium' | 'high' | 'ultra' | 'max';
         keptWorlds?: number;
         animate?: boolean;
+        hidePrevious?: boolean;
         onError?: (err: unknown, phase?: string) => void;
         onProgress?: (p: number) => void;
         onShown?: (spec: unknown) => void;
@@ -671,6 +673,7 @@ export class WorldsmithPreviewHost {
       slowCompiler: d.slowCompiler,
       stashCount: d.stashCount,
       bakerTimings: this.fromStash ? null : d.bakerTimings,
+      warmDraws: d.warmDraws,
       newShaders: d.newShaders,
     });
     const history = window.worldsmithLog ??= [];
@@ -680,8 +683,7 @@ export class WorldsmithPreviewHost {
   }
 
   /**
-   * Silently loads worldsmith-engine.js and compiles the shared sky/post shaders in the background
-   * while the user is on the galaxy map, eliminating the 10s cold-start on first System View open.
+   * Prepare shader programs and exercise common terrain draws while the viewer is idle.
    */
   public prewarm(): void {
     if (this.viewer || this.active) return;
@@ -693,6 +695,7 @@ export class WorldsmithPreviewHost {
           quality: 'low',
           keptWorlds: 6,
           animate: true,
+          hidePrevious: true,
           onProgress: (p) => {
             if (!this.active || this.liveRevealed) return;
             if (p >= 0.995) {
@@ -755,7 +758,7 @@ export class WorldsmithPreviewHost {
 
     const alreadyStashed = !!this.viewer?.isStashed(params.typeId, params.seed);
     this.fromStash = alreadyStashed;
-    const delayMs = alreadyStashed ? 0 : 220;
+    const delayMs = alreadyStashed ? 0 : 90;
     if (!alreadyStashed) {
       this.setStatus(`Worldsmith: refining ${formatWorldTypeTitle(body.worldType, body.bodyType)}…`);
     } else {
@@ -773,6 +776,7 @@ export class WorldsmithPreviewHost {
               quality: 'low',
               keptWorlds: 6,
               animate: true,
+              hidePrevious: true,
               onProgress: (p) => {
                 if (!this.active || this.liveRevealed) return;
                 if (p >= 0.995) {

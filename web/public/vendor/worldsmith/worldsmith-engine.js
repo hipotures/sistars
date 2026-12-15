@@ -61114,6 +61114,9 @@ void main() {
         this.emit('error', e, 'build');
       }
       if (Math.abs(progress - this.lastProgress) > 0.004 || (progress === 1 && this.lastProgress !== 1)) { this.lastProgress = progress; this.emit('progress', progress); }
+      // Hosts showing their own preview still need the queue and promotion above,
+      // but drawing the hidden old scene competes with the incoming terrain.
+      if (this.hidePrevious && (this.creating || this.pending)) return;
       if (!this.instance || this.broken) return;
       const camMoved = this.camera.update(dt);
       const resized = this.ensureTargets();
@@ -61451,6 +61454,24 @@ void main() {
     return false;
   }
 
+  // Some drivers defer pipeline setup until the first draw. Use the same color
+  // formats as Baker for these presets, but never render to the visible canvas.
+  function warmDraw(g, program, formats) {
+    const gl = g.gl, targets = [];
+    try {
+      g.resetState();
+      for (const format of formats) targets.push(g.textureCube({ size: 1, format }));
+      g.framebuffer(targets);
+      // Program.use binds complete dummy textures to all sampler units.
+      program.use().set({ uFace: 0, uFaceSize: 1, uCorners: 8, uFootprint: 1.65, uHydroSize: 1, uTecSize: 1 });
+      g.drawFullscreen();
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (const target of targets) target.dispose();
+      g.resetState();
+    }
+  }
+
   function createViewer(canvas, opts = {}) {
     const quality = opts.quality || 'medium';
     const engine = new WS.render.Engine(canvas, { quality });
@@ -61471,6 +61492,7 @@ void main() {
     }
     engine.maxFrameTarget = 60;
     engine.queue.fenceTerrain = true;
+    engine.hidePrevious = !!opts.hidePrevious;
     let existingPrograms = new Set();
     engine.settings.hud = 'off';
     engine.settings.keptWorlds = opts.keptWorlds ?? 6;
@@ -61515,6 +61537,7 @@ void main() {
 
     const load = async (typeId, seed, overrides = null, loadOpts = {}) => {
       if (disposed) return false;
+      stopWarmup();
       existingPrograms = new Set(engine.glu.programs.values());
       const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
       // Default: hold=false (promote immediately at progressive preview isReady()), stash=true (keep finished worlds in VRAM for 0ms revisit!)
@@ -61540,27 +61563,66 @@ void main() {
       slowCompiler: !!engine.glu?.slowCompiler,
       bakerTimings: engine.instance?.baker?.info?.timings || null,
       shaders: engine.glu?.compileStats?.() || null,
+      warmDraws: completedDraws.slice(),
       newShaders: [...engine.glu.programs.values()].filter(p => !existingPrograms.has(p)).map(p => p.name),
       stashCount: engine.stash?.length || 0,
     });
 
-    // These two presets cover the most common elevation and surface sources.
-    // Schedule one at a time, only while idle and with nonblocking compile polling.
     const warmTypes = ['desert', 'olive-marble'];
-    const pumpPrewarm = () => {
-      if (disposed || engine.lost) return false;
-      engine.glu.pumpCompiles();
-      const g = engine.glu;
-      if (g.compiling.size || g.compileQueue.length) return true;
-      if (state.running || !warmTypes.length || !g.ext.parallel || g.slowCompiler || g.software) return false;
-      const T = WS.gen.terrain;
-      const spec = WS.gen.createSpec(warmTypes.shift(), 42);
-      const features = T.resolveFeatures(spec);
-      const elevation = T.elevationSource(T.elevationModules(spec), T.composeFeatures(features, 'elevation'));
-      const surface = T.surfaceSource(spec, T.composeFeatures(features, 'surface'));
-      g.screenSchedule(elevation, { name: 'terra-elevation', priority: 2 });
-      g.screenSchedule(surface.source, { name: 'terra-surface', defines: surface.defines, priority: 2 });
+    const draws = [], completedDraws = [];
+    let pendingDraw = null;
+    const pollDraw = (cancel = false) => {
+      if (!pendingDraw) return true;
+      const gl = engine.glu.gl;
+      const status = gl.clientWaitSync(pendingDraw.fence, 0, 0);
+      if (!cancel && status === gl.TIMEOUT_EXPIRED) return false;
+      if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) completedDraws.push(pendingDraw.label);
+      gl.deleteSync(pendingDraw.fence);
+      pendingDraw = null;
       return true;
+    };
+    const stopWarmup = () => {
+      pollDraw(true);
+      warmTypes.length = draws.length = 0;
+    };
+    const pumpPrewarm = () => {
+      if (disposed || engine.lost || state.running) return false;
+      const g = engine.glu;
+      try {
+        if (!pollDraw()) return true;
+        g.pumpCompiles();
+        if (g.compiling.size || g.compileQueue.length) return true;
+        if (!g.ext.parallel || g.slowCompiler || g.software) return false;
+        if (draws.length) {
+          const { program, formats, label } = draws.shift();
+          warmDraw(g, program, formats);
+          const fence = g.gl.fenceSync(g.gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+          if (!fence) return false;
+          pendingDraw = { fence, label };
+          g.gl.flush();
+          return true;
+        }
+        if (!warmTypes.length) return false;
+        const T = WS.gen.terrain;
+        const type = warmTypes.shift();
+        const spec = WS.gen.createSpec(type, 42);
+        const features = T.resolveFeatures(spec);
+        const schedule = (stage, source, defines, formats) => {
+          const program = g.screenSchedule(source, { name: 'terra-' + stage, defines, priority: 2 });
+          draws.push({ program, formats, label: type + '/' + stage });
+        };
+        schedule('elevation', T.elevationSource(T.elevationModules(spec), T.composeFeatures(features, 'elevation')),
+          {}, ['r32f', 'rgba8', 'rgba8', 'rgba8', 'rgba8', 'rgba8']);
+        const surface = T.surfaceSource(spec, T.composeFeatures(features, 'surface'));
+        schedule('surface', surface.source, surface.defines, ['srgb8a8', 'rgba8', 'r11g11b10f']);
+        const clouds = T.cloudSource(spec, T.composeFeatures(features, 'clouds'));
+        schedule('clouds', clouds.source, clouds.defines, ['rgba8', 'rgba8']);
+        return true;
+      } catch (err) {
+        stopWarmup();
+        console.warn('Skipping optional terrain warmup', err);
+        return false;
+      }
     };
 
     const setQuality = (q) => {
@@ -61580,6 +61642,7 @@ void main() {
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      stopWarmup();
       stop();
       activeViewers.delete(state);
       engine.clearStash();
