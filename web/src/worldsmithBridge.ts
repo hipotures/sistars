@@ -29,7 +29,7 @@ export interface WorldsmithViewer {
     typeId: string,
     seed: number,
     overrides?: Record<string, unknown> | null,
-    loadOpts?: { hold?: boolean; keepCamera?: boolean },
+    loadOpts?: { hold?: boolean; stash?: boolean; keepCamera?: boolean },
   ) => Promise<boolean>;
   start: () => void;
   stop: () => void;
@@ -511,6 +511,53 @@ export class WorldsmithPreviewHost {
     this.viewer?.clearStash();
   }
 
+  /**
+   * Silently loads worldsmith-engine.js and compiles the shared sky/post shaders in the background
+   * while the user is on the galaxy map, eliminating the 10s cold-start on first System View open.
+   */
+  public prewarm(): void {
+    if (this.viewer || this.active) return;
+    const canvas = this.ensureElements();
+    ensureWorldsmithLoaded()
+      .then((ws) => {
+        if (this.viewer) return;
+        this.viewer = ws.embed.createViewer(canvas, {
+          quality: 'low',
+          keptWorlds: 6,
+          animate: true,
+          onProgress: (p) => {
+            if (!this.active || this.liveRevealed) return;
+            if (p >= 0.995) {
+              this.setStatus(null);
+            } else {
+              const pct = Math.max(1, Math.round(p * 100));
+              this.setStatus(`Worldsmith: refining 3D detail (${pct}%)…`);
+            }
+          },
+          onShown: () => {
+            if (!this.active) return;
+            this.liveRevealed = true;
+            this.setStatus(null);
+            canvas.style.opacity = '1';
+            canvas.style.pointerEvents = 'auto';
+            this.onLiveReadyCb?.();
+            if (!this.loggedDiag && this.viewer) {
+              this.loggedDiag = true;
+              console.info('[Worldsmith Diagnostics]', this.viewer.getDiagnostics());
+            }
+          },
+          onError: (err, phase) => {
+            this.setStatus(null);
+            const text = err instanceof Error ? err.message : String(err);
+            this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
+          },
+        });
+      })
+      .catch(() => {
+        // Silent during background prewarm; real errors surface loudly in show()
+      });
+  }
+
   public show(body: SystemBodyView | MoonView, star: StarView, onLiveReady?: () => void): void {
     this.active = true;
     this.liveRevealed = false;
@@ -586,7 +633,7 @@ export class WorldsmithPreviewHost {
             });
           }
           this.viewer.start();
-          return this.viewer.load(params.typeId, params.seed, params.overrides, { hold: true });
+          return this.viewer.load(params.typeId, params.seed, params.overrides, { hold: false, stash: true });
         })
         .catch((err) => {
           if (!this.active || seq !== this.loadSeq) return;

@@ -307,6 +307,7 @@ export class UiController {
     this.sysPreviewRenderer = new IsolatedObject3DRenderer(
       getEl<HTMLCanvasElement>('sysPreviewCanvas'),
     );
+    window.setTimeout(() => this.sysPreviewRenderer.prewarmWorldsmith(), 2500);
     this.sysOrreryRenderer = new SystemOrreryRenderer(
       getEl<HTMLCanvasElement>('sysOrreryCanvas'),
       {

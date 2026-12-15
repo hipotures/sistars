@@ -60783,15 +60783,17 @@ void main() {
       const def = WS.getFamily(spec.family) || WS.getFamily('placeholder');
       this.drop('pending');
       const hold = !!opts.hold && this.stashLimit() > 0;
-      if (!hold) this.clearStash();
-      if (hold) {
+      const stash = (!!opts.stash || hold) && this.stashLimit() > 0;
+      if (!stash) this.clearStash();
+      if (stash) {
         const kept = this.takeFromStash(spec);
         if (kept) {
           if (token !== this.token) return false;
           this.creating = 0;
           kept.__spec = spec;
           kept.__keepCamera = false;
-          kept.__hold = true;
+          kept.__hold = hold;
+          kept.__stash = stash;
           this.pending = kept;
           this.lastProgress = -1;
           return true;
@@ -60817,6 +60819,7 @@ void main() {
       inst.__spec = spec;
       inst.__keepCamera = !!opts.keepCamera;
       inst.__hold = hold;
+      inst.__stash = stash;
       this.pending = inst;
       this.lastProgress = -1;
       return true;
@@ -60868,7 +60871,7 @@ void main() {
       const next = this.pending;
       this.pending = null;
       const prev = this.instance;
-      if (prev && next.__hold && this.stashLimit() > 0 && prev.isComplete?.() && !this.broken) { this.instance = null; this.keep(prev); } else this.drop('instance');
+      if (prev && next.__stash && this.stashLimit() > 0 && prev.isComplete?.() && !this.broken) { this.instance = null; this.keep(prev); } else this.drop('instance');
       this.instance = next;
       this.broken = false;
       this.wasComplete = false;
@@ -61431,7 +61434,17 @@ void main() {
     const quality = opts.quality || 'medium';
     const engine = new WS.render.Engine(canvas, { quality });
     if (quality === 'low') {
-      engine.quality = { ...engine.quality, maxPixels: 9e5, aaFrames: 8 };
+      // Fast 64px progressive preview -> 256px refined surface, with enough march/shadow steps to avoid terminator dither artifacts
+      engine.quality = {
+        ...engine.quality,
+        previewSize: 64,
+        cubeSize: 256,
+        marchSteps: 64,
+        shadowSteps: 20,
+        atmoSteps: 20,
+        maxPixels: 1.2e6,
+        aaFrames: 12,
+      };
     }
     engine.maxFrameTarget = 24;
     engine.settings.hud = 'off';
@@ -61478,8 +61491,10 @@ void main() {
     const load = async (typeId, seed, overrides = null, loadOpts = {}) => {
       if (disposed) return false;
       const spec = WS.gen.createSpec(typeId, seed, overrides || undefined);
-      const hold = loadOpts.hold !== false;
-      const ok = await engine.load(spec, { hold, keepCamera: !!loadOpts.keepCamera });
+      // Default: hold=false (promote immediately at progressive preview isReady()), stash=true (keep finished worlds in VRAM for 0ms revisit!)
+      const hold = !!loadOpts.hold;
+      const stash = loadOpts.stash !== false;
+      const ok = await engine.load(spec, { hold, stash, keepCamera: !!loadOpts.keepCamera });
       engine.invalidate();
       return ok;
     };

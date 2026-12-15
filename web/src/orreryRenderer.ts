@@ -4476,6 +4476,10 @@ export class IsolatedObject3DRenderer {
     this.setCameraPreset(0.32, 0.24, hasRings ? 6.0 : 4.1, 2.0, 18);
   }
 
+  public prewarmWorldsmith(): void {
+    this.wsPreview.prewarm();
+  }
+
   public stop(): void {
     this.active = false;
     if (this.rafId !== null) {
@@ -4993,7 +4997,8 @@ export class IsolatedObject3DRenderer {
       m.uniforms.uTime.value = t;
     }
     if (this.spinMesh) {
-      this.spinMesh.rotation.y = t * 0.26;
+      // Match Worldsmith's calm planetary rotation speed (~0.05 rad/s) so Stage 1 -> Stage 2 has no speed jump
+      this.spinMesh.rotation.y = t * 0.05;
     }
     if (this.starSpinGroup) {
       this.starSpinGroup.rotation.y = t * 0.085;
