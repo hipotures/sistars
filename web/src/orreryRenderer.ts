@@ -3572,18 +3572,24 @@ export class SystemOrreryRenderer {
 
       if (!cachedCanvas && !cachedAtlas) {
         const gen = this.buildGeneration;
+        const applyTex = (src: HTMLImageElement | HTMLCanvasElement) => {
+          if (gen !== this.buildGeneration || !planetMat) return;
+          // WebGL2 immutable texStorage2D cannot resize 64x32 -> 512x256 in place; create a fresh THREE.Texture!
+          const fresh = this.trackTex(new THREE.Texture(src));
+          fresh.colorSpace = THREE.SRGBColorSpace;
+          fresh.wrapS = THREE.RepeatWrapping;
+          fresh.needsUpdate = true;
+          planetMat.uniforms.uMap.value = fresh;
+        };
         loadWorldsmithAtlasImage('equirect', body.worldType).then((atlasImg) => {
           if (gen !== this.buildGeneration) return;
           if (atlasImg) {
-            tex.image = atlasImg;
-            tex.needsUpdate = true;
+            applyTex(atlasImg);
             return;
           }
           bakeWorldsmithEquirect(body, sys.star, 512, 256, 'orrery')
             .then((baked) => {
-              if (!baked || gen !== this.buildGeneration) return;
-              tex.image = baked;
-              tex.needsUpdate = true;
+              if (baked) applyTex(baked);
             })
             .catch((err) => {
               console.error(`[Worldsmith] Orrery planet texture bake failed for "${body.name}" (${body.worldType}):`, err);
@@ -4399,14 +4405,6 @@ export class IsolatedObject3DRenderer {
     tex.wrapS = THREE.RepeatWrapping;
     tex.needsUpdate = true;
 
-    if (!cachedBake && !cachedAtlas) {
-      loadWorldsmithAtlasImage('equirect', body.worldType).then((img) => {
-        if (!img || !this.currentTarget) return;
-        tex.image = img;
-        tex.needsUpdate = true;
-      });
-    }
-
     const ls = 'liveState' in body ? body.liveState : null;
     const pMat = this.trackMat(
       new THREE.ShaderMaterial({
@@ -4427,6 +4425,19 @@ export class IsolatedObject3DRenderer {
         },
       }),
     );
+
+    if (!cachedBake && !cachedAtlas) {
+      const targetRef = this.currentTarget;
+      loadWorldsmithAtlasImage('equirect', body.worldType).then((img) => {
+        if (!img || this.currentTarget !== targetRef) return;
+        // WebGL2 immutable texStorage2D cannot resize 64x32 -> 512x256 in place; assign a fresh THREE.Texture!
+        const fresh = this.trackTex(new THREE.Texture(img));
+        fresh.colorSpace = THREE.SRGBColorSpace;
+        fresh.wrapS = THREE.RepeatWrapping;
+        fresh.needsUpdate = true;
+        pMat.uniforms.uMap.value = fresh;
+      });
+    }
     const pMesh = new THREE.Mesh(pGeo, pMat);
     this.root.add(pMesh);
     this.spinMesh = pMesh;

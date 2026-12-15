@@ -440,8 +440,8 @@ export class WorldsmithPreviewHost {
       const status = document.createElement('div');
       status.className = 'worldsmith-status-pill';
       status.style.position = 'absolute';
-      status.style.left = '12px';
-      status.style.bottom = '12px';
+      status.style.right = '12px';
+      status.style.top = '12px';
       status.style.zIndex = '3';
       status.style.display = 'none';
       status.style.padding = '5px 10px';
