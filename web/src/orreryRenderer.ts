@@ -4378,6 +4378,22 @@ export class IsolatedObject3DRenderer {
   }
 
   private buildWorldsmithStage1Scene(body: SystemBodyView | MoonView, star: StarView): void {
+    // Non-spherical Worldsmith families (belts, megastructures, shattered worlds) should not be wrapped onto a sphere in Stage 1
+    const NON_SPHERICAL = new Set([
+      'asteroids',
+      'ring-world',
+      'dyson-swarm',
+      'noetic-loom',
+      'crescent',
+      'broken',
+      'shattered',
+      'shrouded',
+    ]);
+    if (body.worldType && NON_SPHERICAL.has(body.worldType)) {
+      this.setCameraPreset(0.32, 0.24, 4.1, 2.0, 18);
+      return;
+    }
+
     const keyStarPos = new THREE.Vector3(16, 6.5, 14);
     const starColVec = new THREE.Vector3(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
     const starCol = new THREE.Color(star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
