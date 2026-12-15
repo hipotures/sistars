@@ -2095,6 +2095,19 @@ export class UiController {
     void this.openSystemView(nextId, undefined, keepItem, currentTab);
   }
 
+  private prepareOnHover(card: HTMLElement, body: SystemBodyView | MoonView, star: StarView): void {
+    let timer: number | undefined;
+    card.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch') return;
+      timer = window.setTimeout(() => {
+        if (card.isConnected && card.matches(':hover') && !card.classList.contains('selected')) {
+          this.sysPreviewRenderer.prepareWorldsmithBody(body, star);
+        }
+      }, 180);
+    });
+    card.addEventListener('pointerleave', () => window.clearTimeout(timer));
+  }
+
   public async openSystemView(
     planetIdx: number,
     highlightFleetId?: number,
@@ -2269,6 +2282,7 @@ export class UiController {
           companionStar: sys.companionStar,
         });
       }
+      this.prepareOnHover(card, body, sys.star);
       card.addEventListener('click', () => this.selectModalItem({ bodyIdx: idx, moonIdx: null }));
       strip.appendChild(card);
     });
@@ -3212,6 +3226,7 @@ export class UiController {
             companionStar: sys.companionStar,
           });
         }
+        this.prepareOnHover(card, moon, sys.star);
         card.addEventListener('click', () =>
           this.selectModalItem({ bodyIdx: which.bodyIdx, moonIdx: mIdx }),
         );
@@ -3728,11 +3743,7 @@ export class UiController {
             if (isPrimary) window.setTimeout(() => {
               if (!strip.querySelector('.insp-sys-card:hover')) prepare();
             }, 650);
-            let hoverTimer: number | undefined;
-            card.addEventListener('pointerenter', () => {
-              hoverTimer = window.setTimeout(prepare, 180);
-            });
-            card.addEventListener('pointerleave', () => window.clearTimeout(hoverTimer));
+            this.prepareOnHover(card, body, sys.star);
             card.className = `insp-sys-card ${habClass}`;
             card.dataset.bodyIdx = String(idx);
             card.dataset.detailTier = String(body.detailTier ?? 1);

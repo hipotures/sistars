@@ -685,24 +685,24 @@ export class WorldsmithPreviewHost {
     console.info('[Worldsmith Shown] ' + line);
   }
 
-  public prepareBody(body: SystemBodyView, star: StarView): void {
-    if (this.active || !body.worldType || !isWorldsmithBody(body)) return;
+  public prepareBody(body: SystemBodyView | MoonView, star: StarView): void {
+    if ((this.active && !this.liveRevealed) || !body.worldType || !isWorldsmithBody(body)) return;
     this.warmTarget = resolveWorldsmithParams(body, star);
     if (!this.viewer) this.prewarm();
-    else this.scheduleWarmup();
+    else this.pumpWarmup();
   }
 
-  private scheduleWarmup(): void {
-    if (this.warmTimer !== null) return;
+  private pumpWarmup(): void {
+    if (!this.viewer || (this.active && !this.liveRevealed)) return;
+    if (this.warmTarget) {
+      const { typeId, seed, overrides } = this.warmTarget;
+      this.warmTarget = null;
+      this.viewer.queuePrewarm(typeId, seed, overrides);
+    }
+    if (!this.viewer.pumpPrewarm() || this.warmTimer !== null) return;
     this.warmTimer = window.setTimeout(() => {
       this.warmTimer = null;
-      if (!this.viewer || this.active) return;
-      if (this.warmTarget) {
-        const { typeId, seed, overrides } = this.warmTarget;
-        this.warmTarget = null;
-        this.viewer.queuePrewarm(typeId, seed, overrides);
-      }
-      if (this.viewer.pumpPrewarm()) this.scheduleWarmup();
+      this.pumpWarmup();
     }, 100);
   }
 
@@ -736,7 +736,7 @@ export class WorldsmithPreviewHost {
             this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
           },
         });
-        this.scheduleWarmup();
+        this.pumpWarmup();
       })
       .catch(() => {
         // Silent during background prewarm; real errors surface loudly in show()

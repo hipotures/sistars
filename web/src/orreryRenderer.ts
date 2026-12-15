@@ -4493,7 +4493,7 @@ export class IsolatedObject3DRenderer {
     this.setCameraPreset(0.32, 0.24, hasRings ? 6.0 : 4.1, 2.0, 18);
   }
 
-  public prepareWorldsmithBody(body: SystemBodyView, star: StarView): void {
+  public prepareWorldsmithBody(body: SystemBodyView | MoonView, star: StarView): void {
     this.wsPreview.prepareBody(body, star);
   }
 
