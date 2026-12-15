@@ -564,24 +564,159 @@ void main() {
       return;
     }
 
-    // Main Sequence Star (O/B/A/F/G/K/M)
-    float rad = 0.64;
-    float corona = exp(-max(0.0, r - rad) * 5.2) * 0.85;
-    float rays = 0.88 + 0.12 * snoise(vec3(normalize(p + 1e-4) * 4.5, uTime * 0.35));
-    vec3 col = bg + uStarColor * corona * rays;
-    if (r <= rad) {
-      vec2 sp = p / rad;
-      float z = sqrt(max(0.0, 1.0 - dot(sp, sp)));
-      vec3 n = vec3(sp.x, sp.y, z);
-      float ang = uTime * 0.14;
-      vec3 rn = vec3(n.x * cos(ang) - n.z * sin(ang), n.y, n.x * sin(ang) + n.z * cos(ang));
-      float gran = fbm(rn * 5.2 + seedOff + vec3(0.0, 0.0, uTime * 0.12)) * 0.5 + 0.5;
-      float limb = pow(max(0.0, z), 0.45);
-      vec3 hotCore = mix(uStarColor, vec3(1.0, 1.0, 0.98), 0.55);
-      vec3 photosphere = mix(uStarColor * 0.72, hotCore, smoothstep(0.25, 0.85, gran));
-      col = photosphere * (0.48 + 0.65 * limb);
+    // Main Sequence Star (O/B/A/F/G/K/M):
+    // Astrophysical procedural photosphere with differential rotation, domain-warped
+    // convective granulation & magnetic filaments, umbra/penumbra starspots + bright faculae,
+    // spiky chromospheric rim, radial coronal streamers, and arching magnetic prominence loops.
+    float rad = 0.58;
+    vec2 dir = p / max(r, 1e-4);
+    float ang2d = atan(p.y, p.x);
+
+    // Spectral temperature normalization: 0 = cool M-dwarf (~2600K), ~0.23 = G-type Sun (~5800K), 1 = hot O/B (~17000K+)
+    float tNorm = clamp((uTempK - 2600.0) / 14500.0, 0.0, 1.0);
+    float hotBias = smoothstep(0.32, 0.85, tNorm);
+
+    // 4-stop blackbody / plasma ramp anchored to uStarColor
+    vec3 umbraCol   = mix(vec3(0.09, 0.012, 0.004), uStarColor * vec3(0.08, 0.14, 0.28), hotBias);
+    vec3 coolPlasma = mix(vec3(0.84, 0.13, 0.015),  uStarColor * vec3(0.38, 0.62, 1.15), hotBias);
+    vec3 midPlasma  = mix(vec3(1.00, 0.50, 0.05),   mix(uStarColor, vec3(0.72, 0.86, 1.0), hotBias * 0.45), smoothstep(0.12, 0.72, tNorm));
+    vec3 hotPlasma  = mix(vec3(1.00, 0.94, 0.58),   vec3(0.92, 0.97, 1.00), smoothstep(0.40, 0.90, tNorm));
+    vec3 flareWhite = vec3(1.00, 0.99, 0.94);
+
+    // Subtle background starfield around the star
+    vec3 col = bg;
+    vec2 bgCell = floor(p * 34.0);
+    vec2 bgF = fract(p * 34.0) - 0.5;
+    vec3 bgRnd = hash33(vec3(bgCell, uSeed * 0.017));
+    if (bgRnd.z > 0.945) {
+      float sd = length(bgF - (bgRnd.xy - 0.5) * 0.6);
+      col += vec3(0.75, 0.84, 1.0) * smoothstep(0.11, 0.01, sd) * (0.22 + 0.40 * bgRnd.x);
     }
-    outColor = vec4(col, 1.0);
+
+    // Multi-layer corona & radial magnetic streamers
+    float dr = max(0.0, r - rad);
+    float streamer1 = 0.68 + 0.32 * snoise(vec3(dir * 4.2 + seedOff.xy * 0.1, uTime * 0.14));
+    float streamer2 = 0.76 + 0.24 * snoise(vec3(dir * 11.5 - seedOff.yz * 0.1, -uTime * 0.22));
+    float innerChromo = exp(-dr * 16.0) * 1.15;
+    float midCorona   = exp(-dr * 4.4) * 0.72 * streamer1 * streamer2;
+    float outerVeil   = exp(-dr * 1.85) * 0.24 * streamer1;
+    col += mix(coolPlasma, midPlasma, 0.55) * outerVeil
+         + mix(midPlasma, hotPlasma, 0.35) * midCorona
+         + mix(midPlasma, hotPlasma, 0.72) * innerChromo;
+
+    // Arching magnetic solar prominences / coronal loops (4 deterministic braided plasma loops)
+    float promActivity = mix(1.18, 0.68, hotBias);
+    vec3 promCol = vec3(0.0);
+    vec3 frontPromCol = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      vec3 prnd = hash33(vec3(uSeed * 0.013 + fi * 17.3, fi * 9.7, uSeed * 0.031));
+      // Evenly distributed around the limb with seeded jitter & slow magnetic drift
+      float baseAng = (fi * 1.5708) + (prnd.x - 0.5) * 1.15 + sin(uTime * 0.08 + fi * 2.1) * 0.06;
+      float da = atan(sin(ang2d - baseAng), cos(ang2d - baseAng));
+      float span = 0.22 + 0.20 * prnd.y;
+      float u = da / span;
+      if (abs(u) < 1.28) {
+        float pulse = 0.78 + 0.22 * sin(uTime * (0.28 + 0.14 * prnd.z) + fi * 3.7);
+        float archH = (0.095 + 0.145 * prnd.z) * promActivity * pulse;
+        float archCurve = max(1e-4, 1.0 - u * u);
+        float skew = 0.018 * u * archCurve * (prnd.x > 0.5 ? 1.0 : -1.0);
+        float warpR = snoise(vec3(u * 3.2 + fi * 5.1, uTime * 0.26, uSeed * 0.02)) * 0.024 * archCurve;
+        float loopR1 = rad - 0.018 + archH * pow(archCurve, 0.72) + warpR + skew;
+        float loopR2 = loopR1 - (0.022 + 0.016 * prnd.y) * archCurve - warpR * 0.45;
+
+        float d1 = abs(r - loopR1);
+        float d2 = abs(r - loopR2);
+        float wCore = 0.0085 + 0.007 * archCurve;
+        float wHalo = 0.030 + 0.020 * archCurve;
+
+        // Animated plasma flow streaming along the magnetic arch
+        float flowDir = prnd.x > 0.5 ? 1.0 : -1.0;
+        float flow = 0.52 + 0.48 * snoise(vec3(u * 4.8 - flowDir * uTime * (0.55 + 0.15 * fi), r * 9.0, fi * 6.3 + uSeed * 0.01));
+        float footFade = smoothstep(1.22, 0.65, abs(u));
+        float limbMask = smoothstep(rad - 0.055, rad + 0.015, r);
+
+        float strand1 = exp(-pow(d1 / wCore, 2.0)) * 0.92 + exp(-pow(d1 / wHalo, 2.0)) * 0.34;
+        float strand2 = exp(-pow(d2 / (wCore * 1.15), 2.0)) * 0.48 + exp(-pow(d2 / (wHalo * 0.85), 2.0)) * 0.18;
+        float intensity = (strand1 + strand2) * flow * footFade * (0.72 + 0.42 * archCurve);
+
+        vec3 loopTint = mix(coolPlasma, midPlasma, clamp(flow * 0.9, 0.0, 1.0));
+        vec3 loopHot  = mix(midPlasma, hotPlasma, 0.65);
+        vec3 contrib  = (loopTint * intensity * 0.95 + loopHot * exp(-pow(d1 / (wCore * 0.72), 2.0)) * flow * footFade * 0.65);
+
+        promCol += contrib * limbMask;
+        // Let 2 of the loops subtly arch slightly over the near limb edge for 3D depth
+        if (i == 0 || i == 2) {
+          float nearMask = smoothstep(rad - 0.04, rad - 0.005, r) * (1.0 - smoothstep(rad + 0.01, rad + 0.03, r));
+          frontPromCol += contrib * nearMask * 0.45;
+        }
+      }
+    }
+    col += promCol;
+
+    // Subtle chromospheric spicule edge perturbation
+    float spicules = snoise(vec3(dir * 19.0 + seedOff.xy * 0.2, uTime * 0.55)) * 0.0055;
+    float radEdge = rad + spicules;
+
+    if (r <= radEdge) {
+      vec2 sp = p / max(radEdge, 1e-4);
+      float r2 = dot(sp, sp);
+      float z = sqrt(max(0.0, 1.0 - r2));
+      vec3 n = vec3(sp.x, sp.y, z);
+
+      // Differential rotation (equator rotates faster than poles)
+      float rotAng = uTime * (0.095 + 0.045 * (1.0 - n.y * n.y));
+      float cr = cos(rotAng), sr = sin(rotAng);
+      vec3 rn = vec3(n.x * cr - n.z * sr, n.y, n.x * sr + n.z * cr);
+
+      // 2-stage domain-warped convection & magnetic plasma filaments
+      vec3 flowCoord = rn * 2.5 + seedOff;
+      vec3 q = vec3(
+        snoise(flowCoord + vec3(0.0, 0.0, uTime * 0.075)),
+        snoise(flowCoord + vec3(5.2, 1.3, -uTime * 0.065)),
+        snoise(flowCoord + vec3(-3.7, 7.1, uTime * 0.055))
+      );
+
+      float macro = fbm(rn * 3.0 + q * 0.82 + seedOff + vec3(0.0, 0.0, uTime * 0.065)) * 0.5 + 0.5;
+      float fine  = fbm(rn * 9.8 + q * 1.45 - seedOff * 0.6 + vec3(uTime * 0.07, -uTime * 0.05, uTime * 0.09)) * 0.5 + 0.5;
+      float ridge = 1.0 - abs(snoise(rn * 7.5 + q * 1.70 + seedOff * 1.2 + vec3(0.0, 0.0, uTime * 0.11)));
+      float filaments = pow(clamp(ridge, 0.0, 1.0), 2.8);
+
+      // Starspots (cooler dark umbra + red/deep penumbra) & surrounding bright magnetic faculae
+      float spotField = fbm(rn * 2.05 + q * 0.45 + seedOff * 1.7 + vec3(0.0, 0.0, uTime * 0.018));
+      float spotActivity = mix(1.22, 0.48, hotBias);
+      float penumbra = smoothstep(-0.08, -0.36, spotField) * spotActivity;
+      float umbra    = smoothstep(-0.30, -0.54, spotField) * spotActivity;
+      float faculae  = smoothstep(0.04, -0.10, spotField) * smoothstep(-0.30, -0.10, spotField) * (0.55 + 0.45 * filaments);
+
+      // Combine plasma temperature index (0 = dark umbra, 1 = incandescent flare ridge)
+      float heat = macro * 0.58 + fine * 0.30 + filaments * 0.34;
+      heat = heat - penumbra * 0.42 - umbra * 0.46 + faculae * 0.38;
+      heat = clamp(heat, 0.0, 1.35);
+
+      // Map heat through the 4-stop plasma palette
+      vec3 surf = mix(umbraCol, coolPlasma, smoothstep(0.04, 0.30, heat));
+      surf = mix(surf, midPlasma, smoothstep(0.28, 0.62, heat));
+      surf = mix(surf, hotPlasma, smoothstep(0.58, 0.94, heat));
+      surf = mix(surf, flareWhite, smoothstep(0.92, 1.28, heat) * 0.85);
+
+      // Physical limb darkening (center hotter/brighter, edge shifts deeper fiery orange-red)
+      float limbDark = pow(max(1e-4, z), 0.42);
+      vec3 limbTint = mix(coolPlasma * 1.15, vec3(1.0), 0.35 + 0.65 * limbDark);
+      surf *= (0.46 + 0.66 * limbDark) * limbTint;
+
+      // Glowing incandescent chromosphere rim right at the horizon
+      float chromoRim = pow(max(1e-4, 1.0 - z), 3.6);
+      surf += mix(midPlasma, hotPlasma, 0.45) * chromoRim * (0.55 + 0.45 * filaments);
+
+      // Soft anti-aliased transition at the spicule limb edge into the bright inner corona
+      float edgeAA = smoothstep(radEdge, radEdge - 0.010, r);
+      col = mix(col, surf, edgeAA) + frontPromCol;
+    }
+
+    // Smooth HDR roll-off so hot plasma ridges bloom naturally into white-gold without flat clipping
+    col = col / (1.0 + col * 0.24);
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }
 
@@ -1523,8 +1658,10 @@ export class ProceduralBodyRenderer {
     if (this.target.kind === 'star') {
       const st = this.target.star;
       gl.uniform1i(loc('uIsStar'), 1);
+      gl.uniform1i(loc('uBodyType'), 0);
       gl.uniform1i(loc('uStarKind'), starKindToInt(st.starKind));
       gl.uniform1f(loc('uSeed'), st.seed % 100000);
+      gl.uniform1f(loc('uTempK'), st.tempK);
       gl.uniform3f(loc('uStarColor'), st.colorRgb[0], st.colorRgb[1], st.colorRgb[2]);
       gl.uniform1i(loc('uHasStar2'), 0);
     } else if (this.target.kind === 'moon') {
