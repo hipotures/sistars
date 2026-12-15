@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { configureGltfLoaderRenderer, loadRacePbrShip } from './shipRenderer';
-import { renderPlanetEquirectCanvas, type ProceduralTarget } from './systemRenderer';
+import type { ProceduralTarget } from './systemRenderer';
+import {
+  bakeWorldsmithEquirect,
+  getCachedWorldsmithEquirect,
+  isWorldsmithBody,
+  WorldsmithPreviewHost,
+} from './worldsmithBridge';
 import type {
   BodyType,
   FleetClass,
@@ -3557,55 +3563,68 @@ export class SystemOrreryRenderer {
         return;
       }
 
-      // Bake procedural equirectangular planet surface texture using existing WebGL2 shader!
-      const texCanvas = renderPlanetEquirectCanvas(body, sys.star, 512, 256);
+      // Bake 100% Worldsmith equirectangular surface+cloud texture (cached or streamed async; no old-shader fallback)
       const geo = this.trackGeo(new THREE.SphereGeometry(visualRadius, 36, 28));
-      if (texCanvas) {
-        const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.needsUpdate = true;
+      const cachedCanvas = getCachedWorldsmithEquirect(body, sys.star, 512, 256);
+      const initCanvas = cachedCanvas ?? (() => {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 32;
+        const c2d = c.getContext('2d');
+        if (c2d) {
+          const hex = '#' + bodyFallbackColor(body.bodyType, body.atmoColorRgb).toString(16).padStart(6, '0');
+          c2d.fillStyle = hex;
+          c2d.fillRect(0, 0, c.width, c.height);
+        }
+        return c;
+      })();
+      const tex = this.trackTex(new THREE.CanvasTexture(initCanvas));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
 
-        planetMat = this.trackMat(
-          new THREE.ShaderMaterial({
-            vertexShader: PLANET_3D_VERT,
-            fragmentShader: PLANET_3D_FRAG,
-            uniforms: {
-              uMap: { value: tex },
-              uStarPos: { value: new THREE.Vector3(0, 0, 0) },
-              uStarColor: { value: starColorVec.clone() },
-              uAtmoColor: {
-                value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
-              },
-              uAtmoDensity: { value: body.atmoDensity },
-              uPopNorm: { value: body.liveState?.popNorm ?? 0 },
-              uWaterPct: { value: body.waterPct },
-              uCraterStrength: {
-                value:
-                  body.bodyType === 'Dwarf' || body.bodyType === 'Rock'
-                    ? 1.0
-                    : body.atmoDensity < 0.08 &&
-                        body.bodyType !== 'GasGiant' &&
-                        body.bodyType !== 'IceGiant'
-                      ? 0.65
-                      : 0.0,
-              },
-              uSeed: { value: body.seed },
-            },
-          }),
-        );
-        mesh = new THREE.Mesh(geo, planetMat);
-      } else {
-        mesh = new THREE.Mesh(
-          geo,
-          this.trackMat(
-            new THREE.MeshStandardMaterial({
-              color: bodyFallbackColor(body.bodyType, body.atmoColorRgb),
-              roughness: 0.72,
-            }),
-          ),
-        );
+      if (!cachedCanvas) {
+        const gen = this.buildGeneration;
+        bakeWorldsmithEquirect(body, sys.star, 512, 256, 'low')
+          .then((baked) => {
+            if (gen !== this.buildGeneration) return;
+            tex.image = baked;
+            tex.needsUpdate = true;
+          })
+          .catch((err) => {
+            console.error(`[Worldsmith] Orrery planet texture bake failed for "${body.name}" (${body.worldType}):`, err);
+          });
       }
+
+      planetMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: PLANET_3D_VERT,
+          fragmentShader: PLANET_3D_FRAG,
+          uniforms: {
+            uMap: { value: tex },
+            uStarPos: { value: new THREE.Vector3(0, 0, 0) },
+            uStarColor: { value: starColorVec.clone() },
+            uAtmoColor: {
+              value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
+            },
+            uAtmoDensity: { value: body.atmoDensity },
+            uPopNorm: { value: body.liveState?.popNorm ?? 0 },
+            uWaterPct: { value: body.waterPct },
+            uCraterStrength: {
+              value:
+                body.bodyType === 'Dwarf' || body.bodyType === 'Rock'
+                  ? 1.0
+                  : body.atmoDensity < 0.08 &&
+                      body.bodyType !== 'GasGiant' &&
+                      body.bodyType !== 'IceGiant'
+                    ? 0.65
+                    : 0.0,
+            },
+            uSeed: { value: body.seed },
+          },
+        }),
+      );
+      mesh = new THREE.Mesh(geo, planetMat);
       mesh.rotation.z = (rand() - 0.5) * 0.42;
       pivot.add(mesh);
 
@@ -3665,15 +3684,40 @@ export class SystemOrreryRenderer {
           );
           mMesh = new THREE.Mesh(mGeo, mShaderMat);
         } else {
-          const mTexCanvas = renderPlanetEquirectCanvas(m, sys.star, 128, 64);
+          const cachedMoon = getCachedWorldsmithEquirect(m, sys.star, 256, 128);
+          const mInit = cachedMoon ?? (() => {
+            const c = document.createElement('canvas');
+            c.width = 32;
+            c.height = 16;
+            const c2d = c.getContext('2d');
+            if (c2d) {
+              c2d.fillStyle = '#64748b';
+              c2d.fillRect(0, 0, c.width, c.height);
+            }
+            return c;
+          })();
+          const mTex = this.trackTex(new THREE.CanvasTexture(mInit));
+          mTex.colorSpace = THREE.SRGBColorSpace;
+          mTex.wrapS = THREE.RepeatWrapping;
+          mTex.needsUpdate = true;
+          if (!cachedMoon) {
+            const gen = this.buildGeneration;
+            bakeWorldsmithEquirect(m, sys.star, 256, 128, 'low')
+              .then((baked) => {
+                if (gen !== this.buildGeneration) return;
+                mTex.image = baked;
+                mTex.needsUpdate = true;
+              })
+              .catch((err) => {
+                console.error(`[Worldsmith] Orrery moon texture bake failed for "${m.name}" (${m.worldType}):`, err);
+              });
+          }
           const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 18, 14));
           const mMat = this.trackMat(
-            mTexCanvas
-              ? new THREE.MeshStandardMaterial({
-                  map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
-                  roughness: 0.85,
-                })
-              : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
+            new THREE.MeshStandardMaterial({
+              map: mTex,
+              roughness: 0.85,
+            }),
           );
           mMesh = new THREE.Mesh(mGeo, mMat);
         }
@@ -4120,6 +4164,7 @@ export class IsolatedObject3DRenderer {
   private disposableGeos: THREE.BufferGeometry[] = [];
   private disposableMats: THREE.Material[] = [];
   private disposableTextures: THREE.Texture[] = [];
+  private readonly wsPreview: WorldsmithPreviewHost;
 
   // Smooth orbital camera
   private yaw = 0.35;
@@ -4136,6 +4181,7 @@ export class IsolatedObject3DRenderer {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+    this.wsPreview = new WorldsmithPreviewHost(canvas);
     this.scene.background = new THREE.Color(0x050811);
     this.scene.add(this.root);
     this.scene.add(new THREE.AmbientLight(0x3a4d75, 0.26));
@@ -4286,9 +4332,25 @@ export class IsolatedObject3DRenderer {
     this.clearScene();
 
     if (!target) {
+      this.wsPreview.hide();
       this.stop();
       return;
     }
+
+    // 100% Worldsmith live WebGL2 renderer for all planets, dwarfs, regular moons, and belts.
+    // Stars, Comets, MinorAsteroids, and irregular moons remain on SI-Stars' Three.js renderer.
+    if (target.kind === 'body' && isWorldsmithBody(target.body)) {
+      this.stop();
+      this.wsPreview.show(target.body, target.star);
+      return;
+    }
+    if (target.kind === 'moon' && isWorldsmithBody(target.moon)) {
+      this.stop();
+      this.wsPreview.show(target.moon, target.star);
+      return;
+    }
+
+    this.wsPreview.hide();
     if (!this.ensureRenderer()) return;
     this.buildTargetScene(target);
 
@@ -4311,9 +4373,13 @@ export class IsolatedObject3DRenderer {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.wsPreview.hide();
   }
 
   public capturePngBlob(): Promise<Blob | null> {
+    if (this.wsPreview.isActive()) {
+      return this.wsPreview.capturePngBlob();
+    }
     if (!this.renderer || !this.currentTarget) return Promise.resolve(null);
     this.resizeIfNeeded();
     this.updateScene(this.simTime, 0.016);
@@ -4476,47 +4542,14 @@ export class IsolatedObject3DRenderer {
       this.root.add(light);
 
       const m = target.moon;
-      let mesh: THREE.Mesh;
-      if (m.isIrregular) {
-        const geo = this.trackGeo(createNaturalAsteroidGeometry(1.02, 64, 48, m.seed));
-        const mat = this.trackMat(
-          createAsteroidRockMaterial(1.02, m.seed, m.icePct > 0.2, keyStarPos, starColVec),
-        );
-        mesh = new THREE.Mesh(geo, mat);
-      } else {
-        const texCanvas = renderPlanetEquirectCanvas(m, target.star, 1024, 512);
-        const geo = this.trackGeo(new THREE.SphereGeometry(1.15, 64, 48));
-        if (texCanvas) {
-          const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
-          tex.colorSpace = THREE.SRGBColorSpace;
-          tex.wrapS = THREE.RepeatWrapping;
-          const mat = this.trackMat(
-            new THREE.ShaderMaterial({
-              vertexShader: PLANET_3D_VERT,
-              fragmentShader: PLANET_3D_FRAG,
-              uniforms: {
-                uMap: { value: tex },
-                uStarPos: { value: keyStarPos.clone() },
-                uStarColor: { value: starColVec.clone() },
-                uAtmoColor: {
-                  value: new THREE.Color(m.atmoColorRgb[0], m.atmoColorRgb[1], m.atmoColorRgb[2]),
-                },
-                uAtmoDensity: { value: m.atmoDensity },
-                uPopNorm: { value: 0 },
-                uWaterPct: { value: m.waterPct },
-                uCraterStrength: { value: m.atmoDensity < 0.08 ? 0.95 : 0.0 },
-                uSeed: { value: m.seed },
-              },
-            }),
-          );
-          mesh = new THREE.Mesh(geo, mat);
-        } else {
-          mesh = new THREE.Mesh(
-            geo,
-            this.trackMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })),
-          );
-        }
+      if (!m.isIrregular) {
+        throw new Error(`[Worldsmith] Regular moon "${m.name}" must be rendered via WorldsmithPreviewHost.`);
       }
+      const geo = this.trackGeo(createNaturalAsteroidGeometry(1.02, 64, 48, m.seed));
+      const mat = this.trackMat(
+        createAsteroidRockMaterial(1.02, m.seed, m.icePct > 0.2, keyStarPos, starColVec),
+      );
+      const mesh = new THREE.Mesh(geo, mat);
       this.root.add(mesh);
       this.spinMesh = mesh;
       this.setCameraPreset(0.35, 0.20, 3.8, 1.8, 12);
@@ -4817,130 +4850,10 @@ export class IsolatedObject3DRenderer {
       return;
     }
 
-    // 4. Planets & Dwarfs / TNOs: crisp 2048x1024 procedural equirectangular texture + Saturn-grade rings + 3D moons
-    const pRad = 1.18;
-    const texCanvas = renderPlanetEquirectCanvas(body, target.star, 2048, 1024);
-    const pGeo = this.trackGeo(new THREE.SphereGeometry(pRad, 64, 48));
-    let pMesh: THREE.Mesh;
-    if (texCanvas) {
-      const tex = this.trackTex(new THREE.CanvasTexture(texCanvas));
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.needsUpdate = true;
-      const pMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: PLANET_3D_VERT,
-          fragmentShader: PLANET_3D_FRAG,
-          uniforms: {
-            uMap: { value: tex },
-            uStarPos: { value: keyStarPos.clone() },
-            uStarColor: { value: starColVec.clone() },
-            uAtmoColor: {
-              value: new THREE.Color(body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]),
-            },
-            uAtmoDensity: { value: body.atmoDensity },
-            uPopNorm: { value: body.liveState?.popNorm ?? 0 },
-            uWaterPct: { value: body.waterPct },
-            uCraterStrength: {
-              value:
-                body.bodyType === 'Dwarf' || body.bodyType === 'Rock'
-                  ? 1.0
-                  : body.atmoDensity < 0.08 &&
-                      body.bodyType !== 'GasGiant' &&
-                      body.bodyType !== 'IceGiant'
-                    ? 0.65
-                    : 0.0,
-            },
-            uSeed: { value: body.seed },
-          },
-        }),
-      );
-      pMesh = new THREE.Mesh(pGeo, pMat);
-    } else {
-      pMesh = new THREE.Mesh(
-        pGeo,
-        this.trackMat(
-          new THREE.MeshStandardMaterial({
-            color: bodyFallbackColor(body.bodyType, body.atmoColorRgb),
-            roughness: 0.72,
-          }),
-        ),
-      );
-    }
-    this.root.add(pMesh);
-    this.spinMesh = pMesh;
-
-    if (body.hasRings) {
-      const inner = pRad * Math.max(1.28, body.ringInner);
-      const outer = pRad * Math.min(2.65, Math.max(body.ringOuter, 1.9));
-      const ringGeo = this.trackGeo(new THREE.RingGeometry(inner, outer, 144, 1));
-      const ringMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: RING_3D_VERT,
-          fragmentShader: RING_3D_FRAG,
-          uniforms: {
-            uInner: { value: inner },
-            uOuter: { value: outer },
-            uColor: {
-              value: new THREE.Color(body.ringColorRgb[0], body.ringColorRgb[1], body.ringColorRgb[2]),
-            },
-            uStarPos: { value: keyStarPos.clone() },
-            uPlanetPos: { value: new THREE.Vector3(0, 0, 0) },
-            uPlanetRad: { value: pRad },
-            uSeed: { value: body.seed },
-          },
-          transparent: true,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-      ringMesh.rotation.x = Math.PI * 0.5 + 0.32;
-      ringMesh.rotation.y = 0.20;
-      this.root.add(ringMesh);
-    }
-
-    // Orbiting 3D moons around the isolated planet
-    (body.moons ?? []).slice(0, 6).forEach((m, mi) => {
-      const mPivot = new THREE.Group();
-      const mOrbitR = pRad * (body.hasRings ? 2.75 : 1.85) + mi * 0.62;
-      const mRad = m.isIrregular ? 0.08 : 0.16;
-      let mMesh: THREE.Mesh;
-      if (m.isIrregular) {
-        const mGeo = this.trackGeo(createNaturalAsteroidGeometry(mRad, 32, 24, m.seed));
-        const mMat = this.trackMat(
-          createAsteroidRockMaterial(mRad, m.seed, m.icePct > 0.2, keyStarPos, starColVec),
-        );
-        mMesh = new THREE.Mesh(mGeo, mMat);
-      } else {
-        const mTexCanvas = renderPlanetEquirectCanvas(m, target.star, 256, 128);
-        const mGeo = this.trackGeo(new THREE.SphereGeometry(mRad, 24, 18));
-        mMesh = new THREE.Mesh(
-          mGeo,
-          this.trackMat(
-            mTexCanvas
-              ? new THREE.MeshStandardMaterial({
-                  map: this.trackTex(new THREE.CanvasTexture(mTexCanvas)),
-                  roughness: 0.85,
-                })
-              : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 }),
-          ),
-        );
-      }
-      mPivot.add(mMesh);
-      this.root.add(mPivot);
-      this.orbitingMoons.push({
-        pivot: mPivot,
-        mesh: mMesh,
-        orbitR: mOrbitR,
-        angle: m.orbitAngleRad,
-        speed: 0.35 + mi * 0.12,
-        inclination: 0.14 + mi * 0.07,
-      });
-    });
-
-    const baseDist = body.hasRings ? 6.4 : (body.moons?.length ?? 0) > 0 ? 5.2 : 4.1;
-    this.setCameraPreset(0.32, 0.24, baseDist, 2.0, 18);
+    // 4. All other bodies (planets, dwarfs, belts) are owned 100% by WorldsmithPreviewHost in setTarget().
+    throw new Error(
+      `[Worldsmith] Body "${body.name}" (${body.bodyType}) must be rendered via WorldsmithPreviewHost.`,
+    );
   }
 
   private setCameraPreset(yaw: number, pitch: number, dist: number, minD: number, maxD: number): void {

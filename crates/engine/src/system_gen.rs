@@ -856,6 +856,7 @@ fn generate_moons(
             is_irregular: false,
             detail_tier: 2,
             body_type,
+            world_type: String::new(),
             temp_k,
             water_pct,
             ice_pct,
@@ -900,6 +901,7 @@ fn generate_moons(
                 is_irregular: true,
                 detail_tier: 4,
                 body_type: BodyType::MinorAsteroid,
+                world_type: String::new(),
                 temp_k: parent_temp_k.clamp(60.0, 520.0),
                 water_pct: 0.0,
                 ice_pct: if parent_temp_k < 180.0 { 0.45 } else { 0.0 },
@@ -1087,6 +1089,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 detail_tier: 1,
                 mineral_richness: primary_richness,
                 body_type,
+                world_type: String::new(),
                 temp_k: primary_temp_k,
                 water_pct,
                 ice_pct,
@@ -1172,6 +1175,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     detail_tier: 2,
                     mineral_richness: dwarf_richness,
                     body_type: BodyType::Dwarf,
+                    world_type: String::new(),
                     temp_k: eq_temp,
                     water_pct: 0.0,
                     ice_pct: dwarf_ice,
@@ -1260,6 +1264,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 detail_tier: body_tier,
                 mineral_richness: body_richness,
                 body_type,
+                world_type: String::new(),
                 temp_k: eq_temp,
                 water_pct,
                 ice_pct,
@@ -1333,6 +1338,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                     detail_tier: 1,
                     mineral_richness: belt_richness,
                     body_type: BodyType::AsteroidBelt,
+                    world_type: String::new(),
                     temp_k: eq_temp,
                     water_pct: 0.0,
                     ice_pct: if is_cataclysmic { 0.0 } else { 0.12 },
@@ -1370,6 +1376,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             detail_tier: 1,
             mineral_richness: kb_richness,
             body_type: BodyType::KuiperBelt,
+            world_type: String::new(),
             temp_k: eq_temp,
             water_pct: 0.0,
             ice_pct: 0.92,
@@ -1440,6 +1447,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 detail_tier: 3,
                 mineral_richness: comet_richness,
                 body_type: BodyType::Comet,
+                world_type: String::new(),
                 temp_k: eq_temp,
                 water_pct: 0.0,
                 ice_pct: 0.85,
@@ -1494,6 +1502,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
             detail_tier: tier,
             mineral_richness: richness,
             body_type: BodyType::MinorAsteroid,
+            world_type: String::new(),
             temp_k: eq_temp,
             water_pct: 0.0,
             ice_pct: if is_icy { rng.range(0.35, 0.75) } else { 0.0 },
@@ -1549,6 +1558,7 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
                 detail_tier: 2,
                 mineral_richness: richness,
                 body_type: BodyType::Dwarf,
+                world_type: String::new(),
                 temp_k: eq_temp,
                 water_pct: 0.0,
                 ice_pct: rng.range(0.62, 0.92),
@@ -1579,13 +1589,447 @@ pub fn generate_star_system(input: &PrimaryWorldInput) -> StarSystemView {
         .position(|b| b.live_state.is_some())
         .unwrap_or(0);
 
-    StarSystemView {
+    let mut sys = StarSystemView {
         planet_id: input.planet_id,
         system_seed,
         star,
         companion_star,
         primary_index,
         bodies,
+    };
+    assign_world_types(&mut sys);
+    sys
+}
+
+/// All 101 visible Worldsmith world type IDs (MIT, ovidiuvio/worldsmith).
+pub const WORLDSMITH_TYPES: &[&str] = &[
+    // Telluric / Dry
+    "desert", "arid", "savannah", "dune", "badlands", "salt-flat", "rust-desert", "storm-marble",
+    // Telluric / Wet & Fertile & Temperate
+    "ocean", "continental", "terran", "tropical", "jungle", "swamp", "archipelago", "pelagic",
+    "forest", "atoll", "mediterranean", "boreal", "monsoon", "steppes", "prairie", "highland",
+    "super-earth", "emerald-world", "crimson-forest", "haze-ocean",
+    // Telluric / Cold
+    "arctic", "tundra", "alpine", "glacial", "snow", "ice", "frozen", "subsurface-ocean",
+    "eyeball", "ember-ice", "geothermal", "ochre-fracture", "tholin-mosaic", "sage-ice",
+    "teal-ice", "ash-rust", "rose-slate", "two-tone-moon", "dark-ice-moon", "grooved-ice-moon",
+    // Telluric / Volcanic, Sterile & Exotic
+    "lava", "molten", "ash", "sulfuric", "crimson-ember", "barren", "toxic", "greenhouse",
+    "irradiated", "hydrocarbon", "ammonia", "carbon", "crystalline", "metallic",
+    "tidally-locked", "jasper-marble", "olive-marble", "industrial-wasteland",
+    // Special / Biological, Habitable & Artificial
+    "bioluminescent", "fungal", "gaia-world", "tomb-world", "relic-world",
+    "ecumenopolis", "hive-world", "machine-world", "nanite-world", "cybernetic",
+    // Megastructures & Anomalies
+    "ring-world", "noetic-loom", "dyson-swarm", "crescent", "broken", "shattered", "shrouded",
+    // Gas & Ice Giants (17)
+    "gas-giant", "hot-gas-giant", "temperate-gas-giant", "cold-gas-giant", "ice-giant",
+    "hot-jupiter", "gas-methane", "gas-hydrogen", "gas-helium", "azure-giant", "alkali-giant",
+    "rose-giant", "cobalt-giant", "furnace-giant", "verdant-giant", "haze-dwarf",
+    "biosphere-giant",
+    // Belts
+    "asteroids",
+];
+
+#[inline]
+fn ws_hash(seed: u32, salt: u32) -> u32 {
+    let mut x = seed ^ salt.wrapping_mul(0x9E37_79B9);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^ (x >> 16)
+}
+
+#[inline]
+fn ws_pick<'a>(seed: u32, salt: u32, list: &'a [&'a str]) -> &'a str {
+    list[(ws_hash(seed, salt) as usize) % list.len()]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_world_type(
+    body_type: BodyType,
+    star: &StarView,
+    temp_k: f32,
+    water_pct: f32,
+    ice_pct: f32,
+    atmo_density: f32,
+    cloud_pct: f32,
+    mass_earth: f64,
+    orbit_au: f32,
+    mineral_richness: [f32; 3],
+    live_state: Option<&PlanetLiveStateView>,
+    is_moon: bool,
+    seed: u32,
+) -> &'static str {
+    match body_type {
+        BodyType::Comet | BodyType::MinorAsteroid => return "",
+        BodyType::AsteroidBelt | BodyType::KuiperBelt => return "asteroids",
+        _ => {}
+    }
+
+    let h0 = ws_hash(seed, 1);
+    let r0 = (h0 & 0xFFFF) as f32 / 65535.0;
+
+    // 1. Civilization / endgame world evolution for colonized worlds
+    if let Some(ls) = live_state {
+        if ls.owner > 0 && !is_moon {
+            if ls.pop_norm >= 0.88 {
+                return ws_pick(
+                    seed,
+                    11,
+                    &[
+                        "ecumenopolis",
+                        "cybernetic",
+                        "machine-world",
+                        "nanite-world",
+                        "hive-world",
+                    ],
+                );
+            }
+            if ls.pop_norm >= 0.65 && ls.terra_pct < 20.0 && r0 < 0.28 {
+                return "industrial-wasteland";
+            }
+            if ls.terra_pct >= 85.0 && matches!(body_type, BodyType::Terrestrial | BodyType::Oceanic)
+            {
+                return "gaia-world";
+            }
+        }
+    }
+
+    // 2. Gas & Ice Giants (all 17 Worldsmith gas types)
+    if matches!(body_type, BodyType::GasGiant | BodyType::IceGiant) {
+        if temp_k >= 1200.0 {
+            return ws_pick(seed, 21, &["furnace-giant", "hot-jupiter"]);
+        }
+        if temp_k >= 650.0 {
+            return ws_pick(seed, 22, &["hot-gas-giant", "alkali-giant", "cobalt-giant"]);
+        }
+        if temp_k >= 260.0 {
+            return ws_pick(
+                seed,
+                23,
+                &[
+                    "temperate-gas-giant",
+                    "biosphere-giant",
+                    "rose-giant",
+                    "azure-giant",
+                    "gas-giant",
+                ],
+            );
+        }
+        if body_type == BodyType::IceGiant || temp_k < 120.0 {
+            return ws_pick(
+                seed,
+                24,
+                &[
+                    "ice-giant",
+                    "gas-methane",
+                    "verdant-giant",
+                    "azure-giant",
+                    "haze-dwarf",
+                ],
+            );
+        }
+        return ws_pick(
+            seed,
+            25,
+            &[
+                "cold-gas-giant",
+                "gas-hydrogen",
+                "gas-helium",
+                "gas-giant",
+                "haze-dwarf",
+            ],
+        );
+    }
+
+    // 3. Rare anomalies, precursor worlds & megastructures (~2.5% of non-moon planets)
+    if !is_moon && r0 < 0.025 {
+        let h_anom = ws_hash(seed, 31) % 100;
+        return match h_anom {
+            0..=14 => "relic-world",
+            15..=28 => "tomb-world",
+            29..=42 => "bioluminescent",
+            43..=54 => "fungal",
+            55..=65 => "broken",
+            66..=74 => "shattered",
+            75..=82 => "shrouded",
+            83..=88 => "ring-world",
+            89..=93 => "dyson-swarm",
+            94..=97 => "noetic-loom",
+            _ => "crescent",
+        };
+    }
+
+    let is_red_star = matches!(star.star_kind, StarKind::BrownDwarf)
+        || star.spectral_class.starts_with('M')
+        || star.temp_k < 3900.0;
+    let is_high_rad_star = matches!(
+        star.star_kind,
+        StarKind::Pulsar | StarKind::WhiteDwarf | StarKind::BlackHole
+    );
+    let rad_mr = live_state.map(|ls| ls.rad_mr).unwrap_or(0.0);
+    let max_mineral = mineral_richness[0]
+        .max(mineral_richness[1])
+        .max(mineral_richness[2]);
+
+    match body_type {
+        BodyType::Terrestrial => {
+            if is_red_star && r0 < 0.35 {
+                return ws_pick(seed, 41, &["crimson-forest", "tidally-locked", "eyeball"]);
+            }
+            if mass_earth >= 2.2 && r0 < 0.45 {
+                return "super-earth";
+            }
+            if temp_k < 268.0 {
+                return ws_pick(
+                    seed,
+                    42,
+                    &["boreal", "alpine", "tundra", "highland", "steppes"],
+                );
+            }
+            if temp_k > 296.0 && water_pct > 0.35 {
+                return ws_pick(
+                    seed,
+                    43,
+                    &["tropical", "jungle", "emerald-world", "monsoon", "swamp"],
+                );
+            }
+            if r0 > 0.92 {
+                return ws_pick(seed, 44, &["gaia-world", "bioluminescent", "fungal"]);
+            }
+            ws_pick(
+                seed,
+                45,
+                &[
+                    "terran",
+                    "continental",
+                    "mediterranean",
+                    "forest",
+                    "prairie",
+                    "savannah",
+                    "highland",
+                    "steppes",
+                ],
+            )
+        }
+        BodyType::Oceanic => {
+            if water_pct >= 0.88 {
+                return ws_pick(seed, 51, &["pelagic", "haze-ocean", "ocean"]);
+            }
+            if temp_k >= 292.0 {
+                return ws_pick(
+                    seed,
+                    52,
+                    &["atoll", "archipelago", "emerald-world", "monsoon", "swamp"],
+                );
+            }
+            ws_pick(
+                seed,
+                53,
+                &["ocean", "archipelago", "pelagic", "haze-ocean", "atoll"],
+            )
+        }
+        BodyType::Desert => {
+            if orbit_au < 0.25 && is_red_star {
+                return "tidally-locked";
+            }
+            if cloud_pct >= 0.35 && r0 < 0.30 {
+                return "storm-marble";
+            }
+            if temp_k >= 340.0 {
+                return ws_pick(seed, 61, &["dune", "badlands", "rust-desert", "desert"]);
+            }
+            ws_pick(
+                seed,
+                62,
+                &[
+                    "desert",
+                    "arid",
+                    "savannah",
+                    "badlands",
+                    "salt-flat",
+                    "rust-desert",
+                    "dune",
+                ],
+            )
+        }
+        BodyType::Volcanic => {
+            if temp_k >= 950.0 {
+                return ws_pick(seed, 71, &["molten", "lava", "crimson-ember"]);
+            }
+            if temp_k < 260.0 {
+                return ws_pick(seed, 72, &["ember-ice", "geothermal", "crimson-ember"]);
+            }
+            if atmo_density >= 0.45 {
+                return ws_pick(seed, 73, &["sulfuric", "ash", "lava"]);
+            }
+            ws_pick(seed, 74, &["lava", "ash", "sulfuric", "crimson-ember", "molten"])
+        }
+        BodyType::Ice => {
+            if is_moon {
+                if atmo_density >= 0.35 {
+                    return ws_pick(seed, 81, &["hydrocarbon", "ammonia"]);
+                }
+                return ws_pick(
+                    seed,
+                    82,
+                    &[
+                        "subsurface-ocean",
+                        "grooved-ice-moon",
+                        "dark-ice-moon",
+                        "sage-ice",
+                        "teal-ice",
+                        "ochre-fracture",
+                        "tholin-mosaic",
+                        "rose-slate",
+                    ],
+                );
+            }
+            if atmo_density >= 0.45 && temp_k < 180.0 {
+                return ws_pick(seed, 83, &["hydrocarbon", "ammonia"]);
+            }
+            if temp_k >= 210.0 {
+                return ws_pick(
+                    seed,
+                    84,
+                    &[
+                        "glacial",
+                        "arctic",
+                        "snow",
+                        "tundra",
+                        "alpine",
+                        "eyeball",
+                        "geothermal",
+                        "ember-ice",
+                    ],
+                );
+            }
+            ws_pick(
+                seed,
+                85,
+                &[
+                    "ice",
+                    "frozen",
+                    "subsurface-ocean",
+                    "sage-ice",
+                    "teal-ice",
+                    "ochre-fracture",
+                    "tholin-mosaic",
+                    "rose-slate",
+                ],
+            )
+        }
+        BodyType::Rock | BodyType::Dwarf => {
+            if is_high_rad_star || rad_mr >= 75.0 {
+                return ws_pick(seed, 91, &["irradiated", "tomb-world"]);
+            }
+            if atmo_density >= 0.65 {
+                return ws_pick(seed, 92, &["greenhouse", "toxic", "sulfuric"]);
+            }
+            if is_moon {
+                if ice_pct >= 0.45 {
+                    return ws_pick(
+                        seed,
+                        93,
+                        &[
+                            "two-tone-moon",
+                            "dark-ice-moon",
+                            "grooved-ice-moon",
+                            "ochre-fracture",
+                            "ash-rust",
+                        ],
+                    );
+                }
+                return ws_pick(
+                    seed,
+                    94,
+                    &["barren", "two-tone-moon", "ash-rust", "metallic", "carbon"],
+                );
+            }
+            if max_mineral >= 0.72 {
+                return ws_pick(
+                    seed,
+                    95,
+                    &[
+                        "metallic",
+                        "crystalline",
+                        "carbon",
+                        "jasper-marble",
+                        "olive-marble",
+                    ],
+                );
+            }
+            ws_pick(
+                seed,
+                96,
+                &[
+                    "barren",
+                    "metallic",
+                    "carbon",
+                    "crystalline",
+                    "ash-rust",
+                    "jasper-marble",
+                    "olive-marble",
+                    "toxic",
+                ],
+            )
+        }
+        BodyType::GasGiant
+        | BodyType::IceGiant
+        | BodyType::AsteroidBelt
+        | BodyType::KuiperBelt
+        | BodyType::Comet
+        | BodyType::MinorAsteroid => unreachable!(),
+    }
+}
+
+/// Deterministically assigns a Worldsmith 101-type ID (`world_type`) to every planet, dwarf,
+/// belt, and moon in `sys`. Call after `generate_star_system` and after any live terraforming
+/// or colony state overlay.
+pub fn assign_world_types(sys: &mut StarSystemView) {
+    let star = sys.star.clone();
+    for body in &mut sys.bodies {
+        body.world_type = classify_world_type(
+            body.body_type,
+            &star,
+            body.temp_k,
+            body.water_pct,
+            body.ice_pct,
+            body.atmo_density,
+            body.cloud_pct,
+            body.mass_earth,
+            body.orbit_au,
+            body.mineral_richness,
+            body.live_state.as_ref(),
+            false,
+            body.seed,
+        )
+        .to_string();
+
+        for moon in &mut body.moons {
+            if moon.is_irregular {
+                moon.world_type.clear();
+            } else {
+                moon.world_type = classify_world_type(
+                    moon.body_type,
+                    &star,
+                    moon.temp_k,
+                    moon.water_pct,
+                    moon.ice_pct,
+                    moon.atmo_density,
+                    moon.cloud_pct,
+                    moon.mass_earth,
+                    body.orbit_au,
+                    body.mineral_richness,
+                    None,
+                    true,
+                    moon.seed,
+                )
+                .to_string();
+            }
+        }
     }
 }
 
@@ -1832,5 +2276,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn worldsmith_types_catalog_and_assignment_are_valid() {
+        let unique: std::collections::HashSet<&str> = WORLDSMITH_TYPES.iter().copied().collect();
+        assert_eq!(unique.len(), 101, "expected 101 unique Worldsmith types");
+
+        let mut seen = std::collections::HashSet::<String>::new();
+        for id in 0..250 {
+            let hab = ((id % 10) as f32) * 0.1;
+            let pop = if id % 7 == 0 { 0.92 } else { 0.2 };
+            let mut inp = sample_input(id, hab, if id % 9 == 0 { 0.9 } else { 0.0 }, pop);
+            if id % 7 == 0 {
+                inp.owner = 1;
+            }
+            let sys = generate_star_system(&inp);
+            for b in &sys.bodies {
+                if matches!(b.body_type, BodyType::Comet | BodyType::MinorAsteroid) {
+                    assert!(b.world_type.is_empty());
+                } else {
+                    assert!(
+                        unique.contains(b.world_type.as_str()),
+                        "invalid world_type '{}' for {:?}",
+                        b.world_type,
+                        b.body_type
+                    );
+                    seen.insert(b.world_type.clone());
+                }
+                for m in &b.moons {
+                    if m.is_irregular || matches!(m.body_type, BodyType::Comet | BodyType::MinorAsteroid) {
+                        assert!(m.world_type.is_empty());
+                    } else {
+                        assert!(
+                            unique.contains(m.world_type.as_str()),
+                            "invalid moon world_type '{}'",
+                            m.world_type
+                        );
+                        seen.insert(m.world_type.clone());
+                    }
+                }
+            }
+        }
+        assert!(
+            seen.len() >= 60,
+            "expected broad Worldsmith type diversity across 250 systems, got {}",
+            seen.len()
+        );
     }
 }

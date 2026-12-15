@@ -7,7 +7,9 @@ use crate::galaxy::{generate_galaxy, GalaxyShape, GalaxySize};
 use crate::governor::{
     run_empire_governor, sector_for_xy, EmpireView, GovernorAction, OwnPlanetState, VisibleWormhole,
 };
-use crate::system_gen::{classify_primary_star_kind, generate_star_system, PrimaryWorldInput};
+use crate::system_gen::{
+    assign_world_types, classify_primary_star_kind, generate_star_system, PrimaryWorldInput,
+};
 use crate::tech::{
     classic_races, starting_tech_for_traits, EmpireTechCache, HullSpec, LRT_ARM, LRT_BET, LRT_CE,
     LRT_GR, LRT_IFE, LRT_ISB, LRT_LSP, LRT_MA, LRT_OBRM, LRT_RS, LRT_TT, LRT_UR,
@@ -6883,6 +6885,7 @@ impl Simulation {
                 }
             }
         }
+        assign_world_types(&mut sys);
         Some(sys)
     }
 

@@ -149,6 +149,39 @@ The low-poly 3D ship hulls (`battleship.glb`, `cruiser.glb`, `bomber.glb`, `frei
 - **Author:** Quaternius (<https://quaternius.com>)
 - **License:** CC0 1.0 Universal (Public Domain Dedication) — see `web/public/models/ships/LICENSE-Quaternius-CC0.txt`
 
+### 3. Procedural Planet & World Generator (`web/public/vendor/worldsmith/`)
+Procedural WebGL2 planet rendering, equirectangular surface texture baking, thumbnails, and the 101-world taxonomy are powered by **[Worldsmith](https://github.com/ovidiuvio/worldsmith)** (built via our headless engine bundle in [hipotures/worldsmith](https://github.com/hipotures/worldsmith); audio/soundtrack assets are excluded):
+
+- **Upstream Repository:** <https://github.com/ovidiuvio/worldsmith>
+- **Fork Repository:** <https://github.com/hipotures/worldsmith>
+- **Author:** Ovidiu Ionescu (`ovidiuvio`)
+- **License:** MIT License (`Copyright (c) 2026 Ovidiu Ionescu`) — see `web/public/vendor/worldsmith/LICENSE.txt`
+- **Derived Palette Data Note:** Worldsmith includes derived colour values from modified Copernicus Sentinel data 2016 & 2017 (EOxCloudless by EOX IT Services GmbH, CC BY 4.0).
+
+```text
+MIT License
+
+Copyright (c) 2026 Ovidiu Ionescu
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ```text
 MIT License
 

@@ -12,6 +12,7 @@ import type { PersistedSettings, UiTheme } from './settingsStorage';
 import {
   renderProceduralThumbnailTo2d,
 } from './systemRenderer';
+import { formatWorldTypeTitle } from './worldsmithBridge';
 import {
   formatAstrophysicalMass,
   formatAstrophysicalRadius,
@@ -2677,10 +2678,13 @@ export class UiController {
         ? renderTerraBar(0, ls.terraPct, terraCap, terraCap, terraTier, (v) => `+${Math.round(v)}%`)
         : '';
 
+    const wtLabel = body.worldType
+      ? `${formatWorldTypeTitle(body.worldType, body.bodyType)} <span style="color:var(--muted);font-weight:400;">(${body.bodyType})</span>`
+      : `${body.bodyType}`;
     const classLabel =
       ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
-        ? `${body.bodyType} <span class="terra-delta terra-good" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
-        : `${body.bodyType}`;
+        ? `${wtLabel} <span class="terra-delta terra-good" title="Terraformed from native ${ls.nativeBodyType}">(was ${ls.nativeBodyType})</span>`
+        : wtLabel;
 
     const liveCells = ls
       ? `
@@ -2802,7 +2806,7 @@ export class UiController {
         card.innerHTML = `
           <canvas class="sys-moon-thumb" width="64" height="64"></canvas>
           <div class="sys-body-name">${shortName}</div>
-          <div class="sys-body-sub">${moon.isIrregular ? 'Captured' : moon.bodyType}</div>
+          <div class="sys-body-sub">${moon.isIrregular ? 'Captured' : formatWorldTypeTitle(moon.worldType, moon.bodyType)}</div>
         `;
         const mc = card.querySelector<HTMLCanvasElement>('canvas');
         if (mc) {
@@ -2831,7 +2835,7 @@ export class UiController {
         true,
       );
       statsEl.innerHTML = `
-        <div class="insp-stat"><span>Classification</span><b>${moon.isIrregular ? 'Captured Irregular Moon' : `${moon.bodyType} Moon`}</b></div>
+        <div class="insp-stat"><span>Classification</span><b>${moon.isIrregular ? 'Captured Irregular Moon' : `${formatWorldTypeTitle(moon.worldType, moon.bodyType)} Moon`}</b></div>
         <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(moon.massEarth)} • ${formatAstrophysicalRadius(moon.radiusEarth)}</b></div>
         <div class="insp-stat"><span>Parent Orbit</span><b>${moon.orbitRadiusPlanet.toFixed(2)} R<sub class="astro-sub">p</sub></b></div>
         <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(moon.tempK)} K (${Math.round(moon.tempK - 273.15)}°C)</b></div>
@@ -3336,7 +3340,7 @@ export class UiController {
             card.innerHTML = `
               <canvas class="sys-body-thumb" width="80" height="80"></canvas>
               <div class="sys-body-meta">
-                <div class="sys-body-name" title="${body.name}">${isPrimary ? '★ ' : ''}${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${body.bodyType}</span>${colonyBadge}</div>
+                <div class="sys-body-name" title="${body.name}">${isPrimary ? '★ ' : ''}${shortName} <span style="color:var(--muted);font-weight:400;font-size:0.65rem;">${formatWorldTypeTitle(body.worldType, body.bodyType)}</span>${colonyBadge}</div>
                 <div class="sys-body-sub">${body.orbitAu.toFixed(2)} AU${massTag}${moonTag}${icons}</div>
               </div>
             `;

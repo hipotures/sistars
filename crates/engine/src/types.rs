@@ -1642,6 +1642,8 @@ pub struct MoonView {
     pub is_irregular: bool,
     pub detail_tier: u8,
     pub body_type: BodyType,
+    #[serde(default)]
+    pub world_type: String,
     pub temp_k: f32,
     pub water_pct: f32,
     pub ice_pct: f32,
@@ -1664,6 +1666,8 @@ pub struct SystemBodyView {
     pub detail_tier: u8,
     pub mineral_richness: [f32; 3],
     pub body_type: BodyType,
+    #[serde(default)]
+    pub world_type: String,
     pub temp_k: f32,
     pub water_pct: f32,
     pub ice_pct: f32,

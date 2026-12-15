@@ -468,6 +468,7 @@ export interface MoonView {
   isIrregular: boolean;
   detailTier: number;
   bodyType: BodyType;
+  worldType?: string;
   tempK: number;
   waterPct: number;
   icePct: number;
@@ -488,6 +489,7 @@ export interface SystemBodyView {
   detailTier: number;
   mineralRichness: [number, number, number];
   bodyType: BodyType;
+  worldType?: string;
   tempK: number;
   waterPct: number;
   icePct: number;

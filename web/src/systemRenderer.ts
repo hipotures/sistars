@@ -1,4 +1,9 @@
 import type { BodyType, MoonView, StarView, SystemBodyView } from './types';
+import {
+  bakeWorldsmithEquirect,
+  isWorldsmithBody,
+  renderWorldsmithThumbnail,
+} from './worldsmithBridge';
 
 // Procedural GPU Planet & Star Renderer (WebGL2 ray-sphere + 3D Simplex fBm)
 // Zero static PNG assets: generates planets, rings, stars, and 2048x1024 equirectangular
@@ -806,249 +811,6 @@ function rgbStr(r: number, g: number, b: number, a = 1): string {
   return a >= 0.999 ? `rgb(${rr},${gg},${bb})` : `rgba(${rr},${gg},${bb},${a.toFixed(3)})`;
 }
 
-function drawPlanetThumbnail2d(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  bodyType: BodyType,
-  seed: number,
-  waterPct: number,
-  icePct: number,
-  atmoDensity: number,
-  atmoRgb: [number, number, number],
-  cloudPct: number,
-  hasRings: boolean,
-  ringRgb: [number, number, number],
-): void {
-  const cx = w * 0.5;
-  const cy = h * 0.5;
-  const rad = Math.min(w, h) * (hasRings ? 0.25 : 0.37);
-  const rand = seededThumbRand(seed);
-
-  const drawRingHalf = (front: boolean) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(-0.34);
-    ctx.beginPath();
-    ctx.rect(-w, front ? 0 : -h, w * 2, h);
-    ctx.clip();
-    const inner = rad * 1.32;
-    const outer = rad * 2.02;
-    const tilt = 0.34;
-    for (let i = 0; i < 3; i++) {
-      const rMid = inner + ((i + 0.5) / 3) * (outer - inner);
-      const bandW = (outer - inner) * (i === 1 ? 0.36 : 0.22);
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rMid, rMid * tilt, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = rgbStr(
-        Math.min(1, ringRgb[0] * 1.15),
-        Math.min(1, ringRgb[1] * 1.15),
-        Math.min(1, ringRgb[2] * 1.15),
-        i === 1 ? 0.82 : 0.48,
-      );
-      ctx.lineWidth = bandW;
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  if (hasRings) drawRingHalf(false);
-
-  // Match the exact biome + atmosphere color palette used in SURFACE_EVAL_GLSL
-  const mixC = (
-    a: [number, number, number],
-    b: [number, number, number],
-    t: number,
-  ): [number, number, number] => [
-    a[0] * (1 - t) + b[0] * t,
-    a[1] * (1 - t) + b[1] * t,
-    a[2] * (1 - t) + b[2] * t,
-  ];
-
-  let cLight: [number, number, number] = [0.46, 0.72, 0.52];
-  let cMid: [number, number, number] = [0.24, 0.50, 0.62];
-  let cBand: [number, number, number] = [0.76, 0.84, 0.78];
-
-  switch (bodyType) {
-    case 'GasGiant':
-      cLight = mixC([0.92, 0.80, 0.60], atmoRgb, 0.38);
-      cMid = mixC([0.66, 0.46, 0.30], atmoRgb, 0.35);
-      cBand = mixC([0.98, 0.92, 0.82], atmoRgb, 0.20);
-      break;
-    case 'IceGiant':
-      cLight = mixC([0.54, 0.82, 1.0], atmoRgb, 0.45);
-      cMid = mixC([0.22, 0.52, 0.84], atmoRgb, 0.40);
-      cBand = [0.82, 0.94, 1.0];
-      break;
-    case 'Oceanic':
-      cLight = [0.22, 0.64, 0.94];
-      cMid = [0.08, 0.34, 0.66];
-      cBand = [0.88, 0.95, 1.0];
-      break;
-    case 'Terrestrial':
-      cLight = [0.24, 0.60, 0.86];
-      cMid = [0.10, 0.34, 0.60];
-      cBand = [0.34, 0.66, 0.34];
-      break;
-    case 'Desert':
-      cLight = [0.92, 0.70, 0.44];
-      cMid = [0.68, 0.42, 0.24];
-      cBand = [0.82, 0.56, 0.32];
-      break;
-    case 'Ice':
-      cLight = mixC([0.76, 0.90, 1.0], atmoRgb, 0.30);
-      cMid = mixC([0.36, 0.60, 0.84], atmoRgb, 0.35);
-      cBand = [0.95, 0.98, 1.0];
-      break;
-    case 'Volcanic':
-      cLight = [0.42, 0.28, 0.23];
-      cMid = [0.22, 0.14, 0.12];
-      cBand = [1.0, 0.44, 0.10];
-      break;
-    case 'Dwarf':
-      cLight = [0.80, 0.72, 0.64];
-      cMid = [0.46, 0.38, 0.34];
-      cBand = [0.95, 0.97, 1.0];
-      break;
-    default: // Rock
-      cLight = [0.70, 0.68, 0.65];
-      cMid = [0.42, 0.40, 0.39];
-      cBand = [0.56, 0.54, 0.52];
-      break;
-  }
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-  ctx.clip();
-
-  // Bright sunlit sphere gradient (light coming from top-left)
-  const baseGrad = ctx.createRadialGradient(
-    cx - rad * 0.36,
-    cy - rad * 0.32,
-    rad * 0.08,
-    cx,
-    cy,
-    rad * 1.15,
-  );
-  baseGrad.addColorStop(0, rgbStr(Math.min(1, cLight[0] * 1.12), Math.min(1, cLight[1] * 1.12), Math.min(1, cLight[2] * 1.12)));
-  baseGrad.addColorStop(0.58, rgbStr(cLight[0], cLight[1], cLight[2]));
-  baseGrad.addColorStop(1, rgbStr(cMid[0], cMid[1], cMid[2]));
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
-
-  // Surface features
-  if (bodyType === 'GasGiant' || bodyType === 'IceGiant') {
-    for (let i = 0; i < 7; i++) {
-      const y = cy - rad + ((i + 0.5) / 7) * rad * 2;
-      const bh = rad * (0.14 + rand() * 0.16);
-      const useDark = i % 2 === 1;
-      ctx.fillStyle = useDark
-        ? rgbStr(cMid[0] * 0.85, cMid[1] * 0.85, cMid[2] * 0.85, 0.34 + rand() * 0.22)
-        : rgbStr(cBand[0], cBand[1], cBand[2], 0.28 + rand() * 0.24);
-      ctx.fillRect(cx - rad, y - bh * 0.5, rad * 2, bh);
-    }
-  } else if (bodyType === 'Volcanic') {
-    ctx.strokeStyle = rgbStr(1.0, 0.44, 0.08, 0.85);
-    ctx.lineWidth = Math.max(1.2, rad * 0.065);
-    for (let i = 0; i < 6; i++) {
-      ctx.beginPath();
-      const sx = cx + (rand() - 0.55) * rad * 1.2;
-      const sy = cy + (rand() - 0.55) * rad * 1.2;
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + (rand() - 0.5) * rad * 0.75, sy + (rand() - 0.5) * rad * 0.75);
-      ctx.stroke();
-    }
-  } else if (bodyType === 'Terrestrial' || (bodyType === 'Oceanic' && waterPct < 0.92)) {
-    for (let i = 0; i < 7; i++) {
-      const px = cx + (rand() - 0.55) * rad * 1.25;
-      const py = cy + (rand() - 0.5) * rad * 1.15;
-      const pr = rad * (0.18 + rand() * 0.26);
-      ctx.fillStyle = rgbStr(cBand[0], cBand[1], cBand[2], 0.68);
-      ctx.beginPath();
-      ctx.ellipse(px, py, pr, pr * (0.55 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else {
-    // Crisp crater rings & bowls for Rock / Dwarf / Desert / Ice
-    for (let i = 0; i < 8; i++) {
-      const px = cx + (rand() - 0.55) * rad * 1.3;
-      const py = cy + (rand() - 0.55) * rad * 1.3;
-      const pr = rad * (0.08 + rand() * 0.14);
-      ctx.fillStyle = 'rgba(0,0,0,0.20)';
-      ctx.beginPath();
-      ctx.arc(px, py, pr, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
-    if (bodyType === 'Dwarf') {
-      // Bright Occator-style salt/ice deposit
-      const sx = cx + (rand() - 0.5) * rad * 0.6;
-      const sy = cy + (rand() - 0.5) * rad * 0.6;
-      const sg = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, rad * 0.18);
-      sg.addColorStop(0, 'rgba(255,255,255,0.92)');
-      sg.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = sg;
-      ctx.beginPath();
-      ctx.arc(sx, sy, rad * 0.18, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Soft white cloud wisps when cloudPct > 0.08
-  if (cloudPct > 0.08 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
-    const cloudCount = Math.min(8, Math.max(3, Math.round(cloudPct * 10)));
-    for (let i = 0; i < cloudCount; i++) {
-      const px = cx + (rand() - 0.55) * rad * 1.3;
-      const py = cy + (rand() - 0.5) * rad * 1.2;
-      const pr = rad * (0.18 + rand() * 0.24);
-      ctx.fillStyle = `rgba(242,248,255,${Math.min(0.62, cloudPct * 0.72).toFixed(2)})`;
-      ctx.beginPath();
-      ctx.ellipse(px, py, pr * 1.35, pr * 0.58, (rand() - 0.5) * 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Polar ice caps
-  if (icePct > 0.14 && bodyType !== 'GasGiant' && bodyType !== 'IceGiant') {
-    const capH = rad * Math.min(0.42, icePct * 0.45);
-    ctx.fillStyle = 'rgba(236,246,255,0.78)';
-    ctx.fillRect(cx - rad, cy - rad, rad * 2, capH);
-    ctx.fillRect(cx - rad, cy + rad - capH, rad * 2, capH);
-  }
-
-  // Clean sunlit crescent terminator (leaves ~70% of the globe bright & vivid, dark only on far bottom-right limb)
-  const shadowGrad = ctx.createRadialGradient(
-    cx - rad * 0.34,
-    cy - rad * 0.28,
-    rad * 0.58,
-    cx - rad * 0.14,
-    cy - rad * 0.12,
-    rad * 1.18,
-  );
-  shadowGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  shadowGrad.addColorStop(0.68, 'rgba(4,8,18,0.14)');
-  shadowGrad.addColorStop(1, 'rgba(2,5,14,0.82)');
-  ctx.fillStyle = shadowGrad;
-  ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
-  ctx.restore();
-
-  // Soft atmospheric Fresnel rim glow
-  if (atmoDensity > 0.08) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-    ctx.strokeStyle = rgbStr(atmoRgb[0], atmoRgb[1], atmoRgb[2], Math.min(0.72, 0.25 + atmoDensity * 0.55));
-    ctx.lineWidth = Math.max(1.3, rad * 0.09);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  if (hasRings) drawRingHalf(true);
-}
-
 /**
  * Ultra-fast zero-WebGL Canvas2D procedural thumbnail renderer (<0.2 ms/icon, 0 shader compile stall).
  */
@@ -1136,8 +898,8 @@ export function renderProceduralThumbnailTo2d(
 
   if (target.kind === 'moon') {
     const m = target.moon;
-    if (renderPlanetThumbnailGl(destCanvas, m, target.star)) return;
     if (m.isIrregular) {
+      if (renderPlanetThumbnailGl(destCanvas, m, target.star)) return;
       const rand = seededThumbRand(m.seed);
       const rad = w * 0.28;
       ctx.save();
@@ -1160,21 +922,7 @@ export function renderProceduralThumbnailTo2d(
       ctx.restore();
       return;
     }
-    if (renderPlanetThumbnailGl(destCanvas, m, target.star)) return;
-    drawPlanetThumbnail2d(
-      ctx,
-      w,
-      h,
-      m.bodyType,
-      m.seed,
-      m.waterPct,
-      m.icePct,
-      m.atmoDensity,
-      m.atmoColorRgb,
-      m.cloudPct,
-      false,
-      [0.8, 0.8, 0.8],
-    );
+    paintWorldsmithThumbAsync(destCanvas, ctx, m, target.star);
     return;
   }
 
@@ -1340,75 +1088,64 @@ export function renderProceduralThumbnailTo2d(
     return;
   }
 
-  if (renderPlanetThumbnailGl(destCanvas, b, target.star)) return;
-  drawPlanetThumbnail2d(
-    ctx,
-    w,
-    h,
-    b.bodyType,
-    b.seed,
-    b.waterPct,
-    b.icePct,
-    b.atmoDensity,
-    b.atmoColorRgb,
-    b.cloudPct,
-    b.hasRings,
-    b.ringColorRgb,
-  );
+  if (isWorldsmithBody(b)) {
+    paintWorldsmithThumbAsync(destCanvas, ctx, b, target.star);
+    return;
+  }
+}
+
+function paintWorldsmithThumbAsync(
+  destCanvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  body: SystemBodyView | MoonView,
+  star: StarView,
+): void {
+  const w = destCanvas.width;
+  const h = destCanvas.height;
+  // Clean neutral loading disc while Worldsmith GPU thumbnail renders (no old-shader fallback)
+  ctx.fillStyle = '#070b14';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(w * 0.5, h * 0.5, Math.min(w, h) * 0.34, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const token = `${body.worldType ?? body.bodyType}:${body.seed}`;
+  destCanvas.dataset.wsThumbToken = token;
+  const size = Math.max(64, Math.min(160, Math.max(w, h)));
+  renderWorldsmithThumbnail(body, star, size)
+    .then((thumb) => {
+      if (destCanvas.dataset.wsThumbToken !== token) return;
+      ctx.clearRect(0, 0, destCanvas.width, destCanvas.height);
+      ctx.drawImage(thumb, 0, 0, destCanvas.width, destCanvas.height);
+    })
+    .catch((err) => {
+      console.error(`[Worldsmith] Thumbnail failed for "${body.name}" (${body.worldType}):`, err);
+    });
 }
 
 /**
- * Exports a 2048x1024 equirectangular PNG texture of any procedural planet using the exact same shader.
+ * Exports a 2048x1024 equirectangular PNG texture of any Worldsmith planet.
  */
 export function exportPlanetTexturePng(
   body: SystemBodyView | MoonView,
   star: StarView,
 ): boolean {
-  const canvas = document.createElement('canvas');
-  canvas.width = 2048;
-  canvas.height = 1024;
-  const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true });
-  if (!gl) return false;
-  const prog = compileProgram(gl, FULLSCREEN_VS, EQUIRECT_FS);
-  if (!prog) return false;
-  const vao = gl.createVertexArray();
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.useProgram(prog);
-  gl.bindVertexArray(vao);
-
-  const loc = (name: string) => gl.getUniformLocation(prog, name);
-  const ls = 'liveState' in body ? body.liveState : null;
-  gl.uniform1i(loc('uBodyType'), bodyTypeToInt(body.bodyType));
-  gl.uniform1f(loc('uSeed'), body.seed % 100000);
-  gl.uniform1f(loc('uTempK'), body.tempK);
-  gl.uniform1f(loc('uWaterPct'), body.waterPct);
-  gl.uniform1f(loc('uIcePct'), body.icePct);
-  gl.uniform1f(loc('uAtmoDensity'), body.atmoDensity);
-  gl.uniform3f(loc('uAtmoColor'), body.atmoColorRgb[0], body.atmoColorRgb[1], body.atmoColorRgb[2]);
-  gl.uniform1f(loc('uCloudPct'), body.cloudPct);
-  gl.uniform1f(loc('uPopNorm'), ls ? ls.popNorm : 0);
-  gl.uniform3f(
-    loc('uMineralTint'),
-    ls ? ls.mineralTint[0] : 0,
-    ls ? ls.mineralTint[1] : 0,
-    ls ? ls.mineralTint[2] : 0,
-  );
-  gl.uniform3f(loc('uStarColor'), star.colorRgb[0], star.colorRgb[1], star.colorRgb[2]);
-
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.finish();
-
-  const url = canvas.toDataURL('image/png');
-  const a = document.createElement('a');
-  const safeName = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  a.href = url;
-  a.download = `sistars-${safeName}-2048x1024.png`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-
-  gl.deleteVertexArray(vao);
-  gl.deleteProgram(prog);
+  bakeWorldsmithEquirect(body, star, 2048, 1024, 'medium')
+    .then((canvas) => {
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      const safeName = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      a.href = url;
+      a.download = `sistars-${safeName}-${body.worldType || body.bodyType}-2048x1024.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    })
+    .catch((err) => {
+      console.error(`[Worldsmith] Texture export failed for "${body.name}":`, err);
+    });
   return true;
 }
 
