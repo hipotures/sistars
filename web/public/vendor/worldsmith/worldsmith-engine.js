@@ -61434,11 +61434,13 @@ void main() {
     const quality = opts.quality || 'medium';
     const engine = new WS.render.Engine(canvas, { quality });
     if (quality === 'low') {
-      // Fast 64px progressive preview -> 256px refined surface, with enough march/shadow steps to avoid terminator dither artifacts
+      // Single-pass 256px bake (previewSize === cubeSize skips duplicate base96+hydro96+64px pass, saving ~5s!)
+      // with fast 64px hydrology (4x fewer cells than 128px) and clean terminator march/shadow steps.
       engine.quality = {
         ...engine.quality,
-        previewSize: 64,
+        previewSize: 256,
         cubeSize: 256,
+        hydroSize: 64,
         marchSteps: 64,
         shadowSteps: 20,
         atmoSteps: 20,
@@ -61446,7 +61448,7 @@ void main() {
         aaFrames: 12,
       };
     }
-    engine.maxFrameTarget = 24;
+    engine.maxFrameTarget = 60;
     engine.settings.hud = 'off';
     engine.settings.keptWorlds = opts.keptWorlds ?? 6;
     engine.settings.animate = opts.animate !== false;

@@ -2681,8 +2681,13 @@ export class UiController {
         ? renderTerraBar(0, ls.terraPct, terraCap, terraCap, terraTier, (v) => `+${Math.round(v)}%`)
         : '';
 
+    const wsSeed = body.worldType ? Math.max(1, (body.seed >>> 0) % 999_999) : null;
+    const wsLink =
+      body.worldType && wsSeed !== null
+        ? ` <a href="https://ovidiuvio.github.io/worldsmith/?type=${encodeURIComponent(body.worldType)}&seed=${wsSeed}" target="_blank" rel="noopener" style="color:var(--accent);font-size:0.68rem;font-weight:400;text-decoration:none;margin-left:4px;" title="Open this exact world in Worldsmith">#${wsSeed} ↗</a>`
+        : '';
     const wtLabel = body.worldType
-      ? `${formatWorldTypeTitle(body.worldType, body.bodyType)} <span style="color:var(--muted);font-weight:400;">(${body.bodyType})</span>`
+      ? `${formatWorldTypeTitle(body.worldType, body.bodyType)} <span style="color:var(--muted);font-weight:400;">(${body.bodyType})</span>${wsLink}`
       : `${body.bodyType}`;
     const classLabel =
       ls?.nativeBodyType && ls.nativeBodyType !== body.bodyType
@@ -2837,8 +2842,13 @@ export class UiController {
         { kind: 'moon', moon, star: sys.star, companionStar: sys.companionStar },
         true,
       );
+      const mWsSeed = moon.worldType ? Math.max(1, (moon.seed >>> 0) % 999_999) : null;
+      const mWsLink =
+        moon.worldType && mWsSeed !== null
+          ? ` <a href="https://ovidiuvio.github.io/worldsmith/?type=${encodeURIComponent(moon.worldType)}&seed=${mWsSeed}" target="_blank" rel="noopener" style="color:var(--accent);font-size:0.68rem;font-weight:400;text-decoration:none;margin-left:4px;" title="Open this exact moon in Worldsmith">#${mWsSeed} ↗</a>`
+          : '';
       statsEl.innerHTML = `
-        <div class="insp-stat"><span>Classification</span><b>${moon.isIrregular ? 'Captured Irregular Moon' : `${formatWorldTypeTitle(moon.worldType, moon.bodyType)} Moon`}</b></div>
+        <div class="insp-stat"><span>Classification</span><b>${moon.isIrregular ? 'Captured Irregular Moon' : `${formatWorldTypeTitle(moon.worldType, moon.bodyType)} Moon${mWsLink}`}</b></div>
         <div class="insp-stat"><span>Mass / Radius</span><b>${formatAstrophysicalMass(moon.massEarth)} • ${formatAstrophysicalRadius(moon.radiusEarth)}</b></div>
         <div class="insp-stat"><span>Parent Orbit</span><b>${moon.orbitRadiusPlanet.toFixed(2)} R<sub class="astro-sub">p</sub></b></div>
         <div class="insp-stat"><span>Surface Temp</span><b>${Math.round(moon.tempK)} K (${Math.round(moon.tempK - 273.15)}°C)</b></div>
