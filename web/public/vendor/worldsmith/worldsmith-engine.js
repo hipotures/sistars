@@ -61715,9 +61715,12 @@ void main() {
         glu.framebuffer([target]);
         glu.resetState();
         gl.viewport(0, 0, width, height);
-        const cloudColor = spec.clouds?.color
-          ? WS.core.color.hex(spec.clouds.color).map((c) => Math.pow(Math.max(0, Math.min(1, c)), 1 / 2.2))
-          : [0.95, 0.97, 1.0];
+        const rawCloudCol = Array.isArray(spec.clouds?.color)
+          ? spec.clouds.color
+          : typeof spec.clouds?.color === 'string'
+            ? WS.core.color.hex(spec.clouds.color)
+            : [0.92, 0.95, 1.0];
+        const cloudColor = rawCloudCol.map((c) => Math.pow(Math.max(0, Math.min(1, c)), 1 / 2.2));
         const cloudCover = spec.clouds?.enabled === false ? 0 : (spec.clouds?.coverage ?? 0.45);
         const uniforms = {
           uAlbedo: albedo.texture,
@@ -61770,9 +61773,98 @@ void main() {
     });
   }
 
+  /**
+   * Single-bake helper for bake-atlas.html: bakes a world ONCE and returns both
+   * { equirect: HTMLCanvasElement, thumb: HTMLCanvasElement } (2x faster than separate calls).
+   */
+  function bakeEquirectAndThumb(typeId, seed, overrides = null, opts = {}) {
+    const width = opts.width || 512;
+    const height = opts.height || 256;
+    const thumbSize = opts.thumbSize || 128;
+    const quality = opts.quality || 'orrery';
+    const includeClouds = opts.clouds !== false;
+
+    return enqueue(async () => {
+      const engine = ensureBaker(quality);
+      const bakeOverrides = { ...(overrides || {}), sky: { kind: 'classic' } };
+      const spec = WS.gen.createSpec(typeId, seed, bakeOverrides);
+      const ok = await engine.load(spec, { hold: false, keepCamera: false });
+      if (!ok) throw new Error(`Worldsmith failed to load "${typeId}" (seed ${seed})`);
+      const inst = await waitBakeComplete(engine, null);
+      if (!inst) return null;
+
+      // 1. Render 3D thumbnail from the already-baked instance
+      engine.sizeOverride = { width: thumbSize, height: thumbSize };
+      engine.renderOffline({ samples: 2, index: 0, dt: 0 });
+      engine.sizeOverride = null;
+      const thumb = document.createElement('canvas');
+      thumb.width = thumbSize;
+      thumb.height = thumbSize;
+      thumb.getContext('2d').drawImage(bakerCanvas, 0, 0, thumbSize, thumbSize);
+
+      // 2. Reproject equirectangular albedo(+clouds) from the exact same instance
+      const maps = typeof inst.getMaps === 'function' ? inst.getMaps() : [];
+      const albedo = maps.find((m) => m.name === 'albedo' && m.texture);
+      if (!albedo) {
+        engine.sizeOverride = { width, height };
+        engine.renderOffline({ samples: 2, index: 0, dt: 0 });
+        engine.sizeOverride = null;
+        const equirect = document.createElement('canvas');
+        equirect.width = width;
+        equirect.height = height;
+        equirect.getContext('2d').drawImage(bakerCanvas, 0, 0, width, height);
+        return { equirect, thumb };
+      }
+
+      const cloudsMap =
+        includeClouds && spec.family === 'terrestrial'
+          ? maps.find((m) => m.name === 'clouds' && m.texture)
+          : null;
+      const glu = engine.glu;
+      const gl = glu.gl;
+      const flat = !albedo.texture.cube;
+      const hasClouds = !!cloudsMap;
+      const cloudsFlat = hasClouds ? !cloudsMap.texture.cube : false;
+      const prog = getEquirectProgram(glu, flat, hasClouds, cloudsFlat);
+      await WS.core.Passes.ready(glu, [prog]);
+
+      const target = glu.texture2D({ width, height, format: 'rgba8', filter: 'nearest' });
+      const pixels = new Uint8Array(width * height * 4);
+      try {
+        glu.framebuffer([target]);
+        glu.resetState();
+        gl.viewport(0, 0, width, height);
+        const rawCloudCol = Array.isArray(spec.clouds?.color)
+          ? spec.clouds.color
+          : typeof spec.clouds?.color === 'string'
+            ? WS.core.color.hex(spec.clouds.color)
+            : [0.92, 0.95, 1.0];
+        const cloudColor = rawCloudCol.map((c) => Math.pow(Math.max(0, Math.min(1, c)), 1 / 2.2));
+        const cloudCover = spec.clouds?.enabled === false ? 0 : (spec.clouds?.coverage ?? 0.45);
+        const uniforms = {
+          uAlbedo: albedo.texture,
+          uSize: [width, height],
+          uWarp: albedo.warp === 'quadratic' ? 1 : 0,
+          uIsSrgb: albedo.colorSpace === 'srgb' ? 1 : 0,
+          uCloudAlpha: hasClouds ? Math.min(0.85, cloudCover * 1.1) : 0,
+          uCloudColor: cloudColor,
+        };
+        if (hasClouds) uniforms.uClouds = cloudsMap.texture;
+        prog.use().set(uniforms);
+        glu.drawFullscreen();
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      } finally {
+        target.dispose();
+        glu.resetState();
+      }
+      return { equirect: pixelsToCanvas(pixels, width, height), thumb };
+    });
+  }
+
   WS.embed = {
     createViewer,
     bakeEquirect,
+    bakeEquirectAndThumb,
     renderThumbnail,
     cancelBackgroundBakes,
     listTypes: () => WS.gen.visibleTypes(),

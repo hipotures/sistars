@@ -139,52 +139,69 @@
       btnStop.disabled = false;
       grid.innerHTML = '';
 
-      const bakedIds = [];
+      // Resume support: load existing manifest.json so already-saved worlds are skipped!
+      const bakedSet = new Set();
+      try {
+        const mr = await fetch('./atlas/manifest.json', { cache: 'no-store' });
+        if (mr.ok) {
+          const m = await mr.json();
+          if (Array.isArray(m?.types)) {
+            for (const id of m.types) bakedSet.add(id);
+          }
+        }
+      } catch {}
+
       let totalBytes = 0;
       const t0 = performance.now();
 
       for (let i = 0; i < types.length; i++) {
         if (abort) break;
         const t = types[i];
-        const seed = 1001 + i * 73;
-        const overrides = { sky: { kind: 'classic' }, shading: { closeup: false } };
         const pct = Math.round((i / types.length) * 100);
         fill.style.width = pct + '%';
+
+        if (bakedSet.has(t.id)) {
+          const card = document.createElement('div');
+          card.className = 'card';
+          const img = document.createElement('img');
+          img.src = `./atlas/thumb/${t.id}.webp`;
+          const label = document.createElement('div');
+          label.textContent = t.name;
+          card.append(img, label);
+          grid.append(card);
+          continue;
+        }
+
+        const seed = 1001 + i * 73;
+        const overrides = { sky: { kind: 'classic' }, shading: { closeup: false } };
         status.textContent = `[${i + 1}/${types.length}] Baking & saving ${t.name} (${t.id})…`;
 
         try {
-          const eqCanvas = await window.WS.embed.bakeEquirect(t.id, seed, overrides, {
+          const res = await window.WS.embed.bakeEquirectAndThumb(t.id, seed, overrides, {
             width: 512,
             height: 256,
+            thumbSize: 128,
             quality: 'orrery',
-            cancellable: false,
-            waitForViewer: false,
           });
-          const thCanvas = await window.WS.embed.renderThumbnail(t.id, seed, overrides, {
-            size: 128,
-            quality: 'low',
-            cancellable: false,
-          });
-          if (eqCanvas && thCanvas) {
+          if (res?.equirect && res?.thumb) {
             const [eqBytes, thBytes] = await Promise.all([
-              canvasToWebpBytes(eqCanvas, 0.84),
-              canvasToWebpBytes(thCanvas, 0.84),
+              canvasToWebpBytes(res.equirect, 0.84),
+              canvasToWebpBytes(res.thumb, 0.84),
             ]);
             await saveToVm(`equirect/${t.id}.webp`, eqBytes);
             await saveToVm(`thumb/${t.id}.webp`, thBytes);
             totalBytes += eqBytes.length + thBytes.length;
-            bakedIds.push(t.id);
+            bakedSet.add(t.id);
 
-            // Update manifest incrementally so even a partial run works immediately
             const manifest = new TextEncoder().encode(
-              JSON.stringify({ version: 1, count: bakedIds.length, types: bakedIds }, null, 2),
+              JSON.stringify({ version: 1, count: bakedSet.size, types: [...bakedSet] }, null, 2),
             );
             await saveToVm('manifest.json', manifest);
 
             const card = document.createElement('div');
             card.className = 'card';
             const img = document.createElement('img');
-            img.src = thCanvas.toDataURL('image/webp', 0.82);
+            img.src = res.thumb.toDataURL('image/webp', 0.82);
             const label = document.createElement('div');
             label.textContent = t.name;
             card.append(img, label);
@@ -198,7 +215,7 @@
 
       const sec = ((performance.now() - t0) / 1000).toFixed(1);
       fill.style.width = '100%';
-      status.textContent = `Done! Saved ${bakedIds.length}/${types.length} worlds directly to VM (${(totalBytes / 1024 / 1024).toFixed(2)} MB) in ${sec}s. Refresh SI-Stars!`;
+      status.textContent = `Done! ${bakedSet.size}/${types.length} worlds saved on VM (+${(totalBytes / 1024 / 1024).toFixed(2)} MB in ${sec}s). Refresh SI-Stars!`;
       btnStart.disabled = false;
       btnStop.disabled = true;
     });
