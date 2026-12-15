@@ -722,7 +722,7 @@ export class ShipPreviewRenderer {
       this.pbrGroup.visible = !isBlueprint;
     }
     if (this.solidMesh) this.solidMesh.visible = !isBlueprint && !this.pbrGroup;
-    if (this.cloakMesh) this.cloakMesh.visible = !isBlueprint && this.state.cloakPct > 0.01;
+    if (this.cloakMesh) this.cloakMesh.visible = !isBlueprint && !this.pbrGroup && this.state.cloakPct > 0.01;
     if (this.wireMesh) this.wireMesh.visible = isBlueprint;
     if (this.holoMesh) this.holoMesh.visible = isBlueprint;
     this.blueprintGrid.visible = isBlueprint;

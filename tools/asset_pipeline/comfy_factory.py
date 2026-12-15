@@ -36,7 +36,7 @@ CLASS_BUDGETS = {
     "freight":    {"faces": 10000, "tex": 1024},
     "col":        {"faces": 12000, "tex": 1024},
     "cruiser":    {"faces": 14000, "tex": 1024},
-    "battleship": {"faces": 20000, "tex": 1024},
+    "battleship": {"faces": 35000, "tex": 1024},
     "starbase":   {"faces": 25000, "tex": 2048},
     "stargate":   {"faces": 20000, "tex": 1024},
 }
@@ -402,18 +402,35 @@ def build_pixal3d_graph(
                 "shape_subdivides": ["52", 1],
             },
         },
-        # Stage 5: Decimate -> UV -> Bake PBR + Normal + AO -> SaveGLB
+        # Stage 5: Remesh (clean manifold surface from O-Voxel) -> Decimate -> UV -> Bake PBR + Normal + AO -> SaveGLB
+        "69": {
+            "class_type": "RemeshMesh",
+            "inputs": {
+                "mesh": ["52", 0],
+                "resolution": 512,
+                "sign_mode": "udf",
+                "sign_mode.qef": False,
+                "sign_mode.drop_inverted_components": False,
+                "sign_mode.drop_enclosed_components": False,
+                "band": 1.0,
+                "project_back": 0.0,
+                "fix_poles": True,
+                "smooth_iters": 2,
+                "drop_small_components": 0.01,
+                "precluster_max_verts": 20000000,
+            },
+        },
         "70": {
             "class_type": "DecimateMesh",
             "inputs": {
-                "mesh": ["52", 0],
+                "mesh": ["69", 0],
                 "target_face_count": target_faces,
                 "placement_mode": "midpoint",
             },
         },
         "71": {
             "class_type": "MeshSmoothNormals",
-            "inputs": {"mesh": ["70", 0], "crease_angle": 180.0},
+            "inputs": {"mesh": ["70", 0], "crease_angle": 45.0},
         },
         "72": {
             "class_type": "UnwrapMesh",
@@ -438,7 +455,7 @@ def build_pixal3d_graph(
             "class_type": "BakeNormalMapFromMesh",
             "inputs": {
                 "low_poly": ["72", 0],
-                "high_poly": ["52", 0],
+                "high_poly": ["69", 0],
                 "resolution": tex_size,
                 "cage_distance": 0.05,
                 "ignore_backfaces": True,
@@ -448,7 +465,7 @@ def build_pixal3d_graph(
             "class_type": "BakeAmbientOcclusion",
             "inputs": {
                 "low_poly": ["72", 0],
-                "high_poly": ["52", 0],
+                "high_poly": ["69", 0],
                 "resolution": min(tex_size, 1024),
                 "samples": 64,
                 "max_distance": 0.71,
@@ -472,6 +489,23 @@ def build_pixal3d_graph(
             "inputs": {
                 "mesh": ["76", 0],
                 "filename_prefix": prefix,
+            },
+        },
+        "78": {
+            "class_type": "RenderMesh",
+            "inputs": {
+                "mesh": ["76", 0],
+                "mode": "texture",
+                "width": 1024,
+                "height": 1024,
+                "background": "#111622",
+            },
+        },
+        "79": {
+            "class_type": "SaveImage",
+            "inputs": {
+                "images": ["78", 0],
+                "filename_prefix": f"{prefix}_qa",
             },
         },
     }
@@ -521,6 +555,13 @@ def run_3d(server: str, race: str, asset: str, image_path: Path, seed: int) -> P
     raw_glb = OUT_RAW_3D / race / f"{asset}_raw.glb"
     download_comfy_file(server, finfo["filename"], finfo.get("subfolder", ""), finfo.get("type", "output"), raw_glb)
     print(f"  [3D] raw GLB saved -> {raw_glb} ({raw_glb.stat().st_size / 1e6:.2f} MB)", flush=True)
+
+    qa_imgs = outputs.get("79", {}).get("images", [])
+    if qa_imgs:
+        qa_info = qa_imgs[0]
+        qa_png = OUT_RAW_3D / race / f"{asset}_3d_qa.png"
+        download_comfy_file(server, qa_info["filename"], qa_info.get("subfolder", ""), qa_info.get("type", "output"), qa_png)
+        print(f"  [3D QA] render saved -> {qa_png}", flush=True)
 
     final_glb = WEB_MODELS / race / f"{asset}.glb"
     subprocess.run(
