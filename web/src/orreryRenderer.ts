@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadShipAsset } from './shipRenderer';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { renderPlanetEquirectCanvas, type ProceduralTarget } from './systemRenderer';
 import type {
   BodyType,
@@ -446,6 +446,208 @@ const PULSAR_JET_FRAG = /* glsl */ `
     gl_FragColor = vec4(col * (1.15 + 0.55 * (1.0 - along)), alpha);
   }
 `;
+
+const THRUSTER_PLUME_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+
+  void main() {
+    // ConeGeometry UV: vUv.y = 1 at tip (far exhaust), 0 at nozzle base
+    // Wait: rotated +PI/2 around X puts apex at +Z or -Z; we place base at nozzle, tip trailing aft!
+    float along = 1.0 - vUv.y; // 0 = tip, 1 = nozzle base
+    float radial = pow(max(1e-4, abs(dot(normalize(vNormalW), normalize(vViewDir)))), 1.75);
+    float axial = smoothstep(0.0, 0.25, along) * smoothstep(1.0, 0.82, along);
+    float flicker = 0.84 + 0.16 * sin(uTime * 22.0 + along * 14.0);
+    vec3 col = mix(uColor, vec3(0.95, 0.99, 1.0), pow(along, 1.8) * 0.78);
+    float alpha = clamp(radial * axial * flicker * 0.88, 0.0, 1.0);
+    gl_FragColor = vec4(col * (1.15 + 0.65 * along), alpha);
+  }
+`;
+
+function buildHardSfShipMesh(
+  type: FleetClass,
+  empCol: THREE.Color,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  trackMat: <T extends THREE.Material>(m: T) => T,
+): { group: THREE.Group; nozzleZ: number; plumeScale: number } {
+  const g = new THREE.Group();
+
+  const hullMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x262d38,
+      metalness: 0.86,
+      roughness: 0.36,
+    }),
+  );
+  const armorMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4c5666,
+      metalness: 0.48,
+      roughness: 0.58,
+    }),
+  );
+  const goldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc9922e,
+      metalness: 0.94,
+      roughness: 0.24,
+    }),
+  );
+  const liveryMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: empCol.clone().multiplyScalar(0.85),
+      emissive: empCol,
+      emissiveIntensity: 0.35,
+      metalness: 0.5,
+      roughness: 0.35,
+    }),
+  );
+  const glowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 1.6,
+      metalness: 0.1,
+      roughness: 0.2,
+    }),
+  );
+
+  const addBox = (w: number, h: number, l: number, x: number, y: number, z: number, mat: THREE.Material) => {
+    const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, l)), mat);
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+  const addCyl = (
+    r: number,
+    len: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+    axis: 'x' | 'y' | 'z' = 'z',
+  ) => {
+    const geo = trackGeo(new THREE.CylinderGeometry(r, r, len, 12));
+    if (axis === 'z') geo.rotateX(Math.PI * 0.5);
+    else if (axis === 'x') geo.rotateZ(Math.PI * 0.5);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    g.add(m);
+  };
+
+  // All hulls aligned along +Z (nose) to -Z (engines)
+  if (type === 'battleship') {
+    // Heavy spinal truss & central armored citadel
+    addBox(0.92, 0.82, 8.2, 0, 0, 0, hullMat);
+    addBox(1.42, 1.12, 4.0, 0, 0.05, -0.4, armorMat);
+    // Faction identification stripe along citadel flanks
+    addBox(1.48, 0.18, 2.8, 0, 0.28, -0.2, liveryMat);
+    // Spinal dual-barrel railgun assembly (front +Z)
+    addBox(0.46, 0.34, 3.0, 0, 0.05, 4.2, armorMat);
+    addCyl(0.08, 3.5, 0.14, 0.12, 4.5, hullMat, 'z');
+    addCyl(0.08, 3.5, -0.14, 0.12, 4.5, hullMat, 'z');
+    // Armored lateral gold-foil propellant tanks
+    addCyl(0.32, 3.2, 0.92, -0.08, -0.5, goldMat, 'z');
+    addCyl(0.32, 3.2, -0.92, -0.08, -0.5, goldMat, 'z');
+    // Dorsal & ventral turret hardpoints
+    addCyl(0.26, 0.22, 0, 0.66, 1.1, hullMat, 'y');
+    addCyl(0.26, 0.22, 0, 0.66, -1.3, hullMat, 'y');
+    addCyl(0.24, 0.20, 0, -0.60, 0.4, hullMat, 'y');
+    // Heat dissipation radiator wings
+    addBox(0.04, 2.7, 2.1, 0, 0, -2.5, goldMat);
+    addBox(3.1, 0.04, 1.7, 0, 0, -2.7, hullMat);
+    // Command bridge tower with emissive viewport strip
+    addBox(0.54, 0.44, 0.85, 0, 0.80, -0.8, armorMat);
+    addBox(0.46, 0.08, 0.12, 0, 0.90, -0.36, glowMat);
+    // Quad heavy fusion drive cluster at stern (-Z)
+    for (const dx of [-0.40, 0.40]) {
+      for (const dy of [-0.30, 0.30]) {
+        addCyl(0.24, 1.15, dx, dy, -4.2, hullMat, 'z');
+        addCyl(0.19, 0.10, dx, dy, -4.80, glowMat, 'z');
+      }
+    }
+    g.scale.setScalar(0.042);
+    return { group: g, nozzleZ: -0.21, plumeScale: 1.05 };
+  }
+
+  if (type === 'cruiser') {
+    // Sleek hard-SF needle fuselage
+    addBox(0.46, 0.34, 4.2, 0, 0, 0.2, hullMat);
+    addBox(0.28, 0.22, 1.9, 0, -0.02, 2.5, armorMat);
+    addBox(0.32, 0.16, 1.2, 0, 0.22, 0.6, armorMat);
+    addBox(0.24, 0.06, 0.28, 0, 0.26, 1.15, glowMat);
+    addBox(0.50, 0.08, 1.6, 0, 0.06, 0.4, liveryMat);
+    // Radiator / weapon pylons + gold thermal foil
+    addBox(2.1, 0.05, 1.25, 0, 0, -0.55, hullMat);
+    addBox(2.35, 0.025, 0.72, 0, 0, -0.70, goldMat);
+    // Twin kinetic autocannon pods
+    addCyl(0.05, 1.6, 0.92, -0.04, 0.45, armorMat, 'z');
+    addCyl(0.05, 1.6, -0.92, -0.04, 0.45, armorMat, 'z');
+    // Twin rear engine nacelles + ion nozzles
+    addCyl(0.16, 1.1, 0.26, 0, -1.8, hullMat, 'z');
+    addCyl(0.16, 1.1, -0.26, 0, -1.8, hullMat, 'z');
+    addCyl(0.13, 0.09, 0.26, 0, -2.38, glowMat, 'z');
+    addCyl(0.13, 0.09, -0.26, 0, -2.38, glowMat, 'z');
+    g.scale.setScalar(0.056);
+    return { group: g, nozzleZ: -0.14, plumeScale: 0.82 };
+  }
+
+  if (type === 'bomber') {
+    // Compact twin-boom armored strike frame
+    addBox(0.76, 0.34, 2.6, 0, 0.04, 0.1, armorMat);
+    addBox(0.26, 0.26, 3.0, 0.52, -0.02, 0.2, hullMat);
+    addBox(0.26, 0.26, 3.0, -0.52, -0.02, 0.2, hullMat);
+    addBox(0.58, 0.07, 0.16, 0, 0.18, 1.15, glowMat);
+    addBox(0.80, 0.08, 1.1, 0, 0.20, -0.1, liveryMat);
+    // Ventral ordnance bay + gold heat shields
+    addCyl(0.18, 1.4, 0, -0.22, 0.1, goldMat, 'z');
+    addCyl(0.16, 0.8, 0.52, -0.02, -1.35, hullMat, 'z');
+    addCyl(0.16, 0.8, -0.52, -0.02, -1.35, hullMat, 'z');
+    addCyl(0.13, 0.08, 0.52, -0.02, -1.78, glowMat, 'z');
+    addCyl(0.13, 0.08, -0.52, -0.02, -1.78, glowMat, 'z');
+    g.scale.setScalar(0.062);
+    return { group: g, nozzleZ: -0.12, plumeScale: 0.72 };
+  }
+
+  if (type === 'col') {
+    // Colony Ark: long truss spine + centrifuge habitat ring + gold radiator panels
+    addBox(0.36, 0.36, 5.4, 0, 0, 0, hullMat);
+    addBox(0.52, 0.42, 1.1, 0, 0.06, 2.3, armorMat);
+    addBox(0.40, 0.08, 0.14, 0, 0.18, 2.86, glowMat);
+    const hab = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.95, 0.14, 10, 24)), armorMat);
+    hab.position.z = 0.45;
+    g.add(hab);
+    const habStripe = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.95, 0.04, 8, 24)), liveryMat);
+    habStripe.position.z = 0.56;
+    g.add(habStripe);
+    addBox(1.9, 0.06, 0.12, 0, 0, 0.45, hullMat);
+    addBox(0.06, 1.9, 0.12, 0, 0, 0.45, hullMat);
+    // Gold radiator fins at stern
+    addBox(2.2, 0.03, 1.4, 0, 0, -1.5, goldMat);
+    addCyl(0.24, 0.9, 0, 0, -2.6, hullMat, 'z');
+    addCyl(0.20, 0.10, 0, 0, -3.08, glowMat, 'z');
+    g.scale.setScalar(0.048);
+    return { group: g, nozzleZ: -0.15, plumeScale: 0.78 };
+  }
+
+  // Freighter: industrial spine + modular cargo pods + gold fuel tanks
+  addBox(0.34, 0.34, 4.8, 0, 0, 0, hullMat);
+  addBox(0.54, 0.42, 0.95, 0, 0.08, 2.1, armorMat);
+  addBox(0.42, 0.08, 0.12, 0, 0.20, 2.58, glowMat);
+  for (const dz of [0.85, -0.35]) {
+    addBox(0.46, 0.46, 0.92, 0.48, 0, dz, armorMat);
+    addBox(0.46, 0.46, 0.92, -0.48, 0, dz, armorMat);
+  }
+  addBox(1.48, 0.08, 0.45, 0, 0.24, 0.85, liveryMat);
+  addCyl(0.22, 1.3, 0.42, 0, -1.45, goldMat, 'z');
+  addCyl(0.22, 1.3, -0.42, 0, -1.45, goldMat, 'z');
+  addCyl(0.22, 0.8, 0, 0, -2.35, hullMat, 'z');
+  addCyl(0.18, 0.09, 0, 0, -2.78, glowMat, 'z');
+  g.scale.setScalar(0.048);
+  return { group: g, nozzleZ: -0.14, plumeScale: 0.68 };
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -1797,21 +1999,6 @@ function bodyFallbackColor(bodyType: BodyType, atmoRgb: [number, number, number]
   }
 }
 
-function shipClassScale(fc: FleetClass): number {
-  switch (fc) {
-    case 'battleship':
-      return 0.24;
-    case 'cruiser':
-      return 0.18;
-    case 'bomber':
-      return 0.15;
-    case 'freight':
-      return 0.19;
-    case 'col':
-      return 0.20;
-  }
-}
-
 /**
  * Interactive 3D Living Star System Orrery powered by Three.js.
  * Combines procedural planet equirectangular textures, animated stars/black holes/pulsars,
@@ -1914,6 +2101,12 @@ export class SystemOrreryRenderer {
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
+      // Subtle IBL reflections so metallic titanium & gold thermal foil gleam realistically in space
+      const pmrem = new THREE.PMREMGenerator(r);
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = envTex;
+      this.scene.environmentIntensity = 0.68;
+      pmrem.dispose();
       this.renderer = r;
       return r;
     } catch (err) {
@@ -2696,50 +2889,68 @@ export class SystemOrreryRenderer {
     planetRadius: number,
     body: SystemBodyView,
     ctx: OrreryOrbitContext,
-    gen: number,
+    _gen: number,
   ): void {
     const ls = body.liveState;
     if (!ls) return;
 
     const ownerColor = new THREE.Color(ls.ownerColor || '#38bdf8');
 
-    // 1. 3D Stargate with swirling cyan plasma portal & rim pylons
+    // 1. Hard-SF 3D Stargate: sleek dark-titanium structural ring + gold conduit rail + 8 emitter clamps + swirling portal
     if (ls.hasStargate) {
       const gateGroup = new THREE.Group();
-      const gateR = Math.max(0.28, planetRadius * 0.34);
-      const torusGeo = this.trackGeo(new THREE.TorusGeometry(gateR, gateR * 0.11, 14, 42));
-      const torusMat = this.trackMat(
+      const gateR = Math.max(0.22, planetRadius * 0.27);
+      const gateHullMat = this.trackMat(
         new THREE.MeshStandardMaterial({
-          color: 0x38bdf8,
-          emissive: 0x0ea5e9,
-          emissiveIntensity: 0.75,
-          metalness: 0.85,
-          roughness: 0.22,
+          color: 0x262d38,
+          metalness: 0.88,
+          roughness: 0.32,
         }),
       );
-      gateGroup.add(new THREE.Mesh(torusGeo, torusMat));
+      const gateGoldMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xc9922e,
+          metalness: 0.94,
+          roughness: 0.24,
+        }),
+      );
+      const gateGlowMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x7dd3fc,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 1.5,
+          metalness: 0.2,
+          roughness: 0.2,
+        }),
+      );
 
-      // 6 chevron pylons
-      const pylonGeo = this.trackGeo(new THREE.BoxGeometry(gateR * 0.16, gateR * 0.24, gateR * 0.22));
-      const pylonMat = this.trackMat(
-        new THREE.MeshStandardMaterial({
-          color: 0xe0f2fe,
-          emissive: 0x22d3ee,
-          emissiveIntensity: 0.9,
-          metalness: 0.6,
-          roughness: 0.3,
-        }),
+      // Slim dark-titanium outer structural ring
+      gateGroup.add(
+        new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(gateR, gateR * 0.055, 14, 48)), gateHullMat),
       );
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const p = new THREE.Mesh(pylonGeo, pylonMat);
-        p.position.set(Math.cos(a) * gateR, Math.sin(a) * gateR, 0);
-        p.rotation.z = a;
-        gateGroup.add(p);
+      // Inner concentric gold thermal/energy conduit ring
+      gateGroup.add(
+        new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(gateR * 0.91, gateR * 0.018, 10, 48)), gateGoldMat),
+      );
+
+      // 8 industrial clamp pylons with razor-thin cyan emitter slits
+      const clampGeo = this.trackGeo(new THREE.BoxGeometry(gateR * 0.14, gateR * 0.16, gateR * 0.14));
+      const slitGeo = this.trackGeo(new THREE.BoxGeometry(gateR * 0.09, gateR * 0.03, gateR * 0.15));
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const clamp = new THREE.Mesh(clampGeo, gateHullMat);
+        clamp.position.set(Math.cos(a) * gateR, Math.sin(a) * gateR, 0);
+        clamp.rotation.z = a;
+        gateGroup.add(clamp);
+
+        const slit = new THREE.Mesh(slitGeo, gateGlowMat);
+        slit.position.set(Math.cos(a) * (gateR * 0.95), Math.sin(a) * (gateR * 0.95), 0);
+        slit.rotation.z = a;
+        gateGroup.add(slit);
       }
 
       // Animated vortex disc inside the Stargate
-      const portalGeo = this.trackGeo(new THREE.CircleGeometry(gateR * 0.92, 32));
+      const portalGeo = this.trackGeo(new THREE.CircleGeometry(gateR * 0.90, 36));
       const portalMat = this.trackMat(
         new THREE.ShaderMaterial({
           vertexShader: STARGATE_PORTAL_VERT,
@@ -2754,68 +2965,125 @@ export class SystemOrreryRenderer {
       this.stargatePortalMat = portalMat;
       gateGroup.add(new THREE.Mesh(portalGeo, portalMat));
 
-      const gateDist = planetRadius * 2.05;
-      gateGroup.position.set(gateDist, planetRadius * 0.28, 0.25);
+      const gateDist = planetRadius * 2.48;
+      gateGroup.position.set(gateDist, planetRadius * 0.22, 0.35);
       gateGroup.rotation.y = -0.55;
       parentPivot.add(gateGroup);
       this.stargateRingGroup = gateGroup;
     }
 
-    // 2. 3D Procedural Orbital Starbase (scaled by tier 1..5)
+    // 2. Hard-SF Modular Orbital Starbase (scaled by tier 1..5: titanium truss, centrifuge rings, gold radiators & viewport lights)
     if (ls.hasStarbase) {
       const tier = Math.max(1, Math.min(5, ctx.starbaseTier ?? 2));
-      const sbScale = 0.22 + tier * 0.045;
+      const sbScale = 0.15 + tier * 0.032;
       const sb = new THREE.Group();
 
-      const hullMat = this.trackMat(
+      const sbHullMat = this.trackMat(
         new THREE.MeshStandardMaterial({
-          color: 0x94a3b8,
-          metalness: 0.78,
-          roughness: 0.3,
+          color: 0x262d38,
+          metalness: 0.86,
+          roughness: 0.34,
         }),
       );
-      const accentMat = this.trackMat(
+      const sbArmorMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x525d6e,
+          metalness: 0.48,
+          roughness: 0.56,
+        }),
+      );
+      const sbGoldMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xc9922e,
+          metalness: 0.94,
+          roughness: 0.24,
+        }),
+      );
+      const sbFactionMat = this.trackMat(
         new THREE.MeshStandardMaterial({
           color: ownerColor,
           emissive: ownerColor,
-          emissiveIntensity: 0.85,
-          metalness: 0.5,
-          roughness: 0.25,
+          emissiveIntensity: 0.55,
+          metalness: 0.45,
+          roughness: 0.3,
+        }),
+      );
+      const sbLightMat = this.trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: 0x7dd3fc,
+          emissiveIntensity: 1.5,
+          metalness: 0.1,
+          roughness: 0.2,
         }),
       );
 
-      // Central spire
-      const spire = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.14 * sbScale, 0.28 * sbScale, 1.55 * sbScale, 12)),
-        hullMat,
+      // Central industrial truss spine & armored command citadel
+      sb.add(
+        new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.11 * sbScale, 0.15 * sbScale, 2.2 * sbScale, 12)),
+          sbHullMat,
+        ),
       );
-      sb.add(spire);
+      const citadel = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.28 * sbScale, 0.24 * sbScale, 0.55 * sbScale, 8)),
+        sbArmorMat,
+      );
+      citadel.position.y = 0.28 * sbScale;
+      sb.add(citadel);
 
-      // Habitat ring
+      // Primary centrifuge habitat ring + thin lit viewport band
       const habRing = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.68 * sbScale, 0.095 * sbScale, 10, 28)),
-        hullMat,
+        this.trackGeo(new THREE.TorusGeometry(0.76 * sbScale, 0.075 * sbScale, 10, 32)),
+        sbArmorMat,
       );
       habRing.rotation.x = Math.PI * 0.5;
       sb.add(habRing);
 
-      // Glowing command core band
-      const coreBand = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.42 * sbScale, 0.055 * sbScale, 8, 24)),
-        accentMat,
+      const habWindow = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.76 * sbScale, 0.018 * sbScale, 8, 32)),
+        sbLightMat,
       );
-      coreBand.rotation.x = Math.PI * 0.5;
-      coreBand.position.y = 0.22 * sbScale;
-      sb.add(coreBand);
+      habWindow.rotation.x = Math.PI * 0.5;
+      habWindow.position.y = 0.06 * sbScale;
+      sb.add(habWindow);
 
-      // 4 docking arms
-      const armGeo = this.trackGeo(new THREE.BoxGeometry(1.4 * sbScale, 0.07 * sbScale, 0.1 * sbScale));
-      const arm1 = new THREE.Mesh(armGeo, hullMat);
-      const arm2 = new THREE.Mesh(armGeo, hullMat);
-      arm2.rotation.y = Math.PI * 0.5;
-      sb.add(arm1, arm2);
+      // Tier >= 3 adds a secondary lower counter-ring + faction collar
+      if (tier >= 3) {
+        const lowerRing = new THREE.Mesh(
+          this.trackGeo(new THREE.TorusGeometry(0.56 * sbScale, 0.055 * sbScale, 8, 28)),
+          sbHullMat,
+        );
+        lowerRing.rotation.x = Math.PI * 0.5;
+        lowerRing.position.y = -0.34 * sbScale;
+        sb.add(lowerRing);
+      }
 
-      sb.position.set(-planetRadius * 1.78, planetRadius * 0.52, -planetRadius * 0.5);
+      const factionCollar = new THREE.Mesh(
+        this.trackGeo(new THREE.TorusGeometry(0.30 * sbScale, 0.025 * sbScale, 8, 24)),
+        sbFactionMat,
+      );
+      factionCollar.rotation.x = Math.PI * 0.5;
+      factionCollar.position.y = 0.42 * sbScale;
+      sb.add(factionCollar);
+
+      // 4 structural docking spokes + 4 thin gold thermal-foil radiator wings
+      const spokeGeo = this.trackGeo(new THREE.BoxGeometry(1.52 * sbScale, 0.05 * sbScale, 0.07 * sbScale));
+      const sp1 = new THREE.Mesh(spokeGeo, sbHullMat);
+      const sp2 = new THREE.Mesh(spokeGeo, sbHullMat);
+      sp2.rotation.y = Math.PI * 0.5;
+      sb.add(sp1, sp2);
+
+      const radGeo = this.trackGeo(new THREE.BoxGeometry(0.95 * sbScale, 0.02 * sbScale, 0.24 * sbScale));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+        const rad = new THREE.Mesh(radGeo, sbGoldMat);
+        rad.position.set(Math.cos(a) * 0.72 * sbScale, -0.68 * sbScale, Math.sin(a) * 0.72 * sbScale);
+        rad.rotation.y = -a;
+        sb.add(rad);
+      }
+
+      sb.position.set(-planetRadius * 1.98, planetRadius * 0.46, -planetRadius * 0.55);
       parentPivot.add(sb);
       this.starbaseGroup = sb;
     }
@@ -2838,37 +3106,54 @@ export class SystemOrreryRenderer {
       parentPivot.add(new THREE.Mesh(ecmGeo, ecmMat));
     }
 
-    // 4. Real 3D Quaternius Ship Models for Stationed Fleets in Orbit!
+    // 4. Hard-SF 3D Procedural Ship Models (dark titanium, ceramic armor, gold radiators, soft plasma thrusters)
     const orbitingFleets = ctx.fleets.slice(0, 18);
     orbitingFleets.forEach((fl, idx) => {
       const empHex = ctx.empireColors[fl.emp - 1] ?? ls.ownerColor ?? '#38bdf8';
       const empCol = new THREE.Color(empHex);
       const shipGroup = new THREE.Group();
-      const orbitR = planetRadius * (1.75 + (idx % 4) * 0.42 + Math.floor(idx / 4) * 0.18);
+      // Keep ships on clean non-colliding orbits clear of moons & Stargate
+      const orbitR = planetRadius * (1.55 + (idx % 4) * 0.26 + Math.floor(idx / 4) * 0.16);
       const angle = (idx / Math.max(1, orbitingFleets.length)) * Math.PI * 2 + idx * 0.45;
-      const inclination = ((idx % 5) - 2) * 0.22;
+      const inclination = ((idx % 5) - 2) * 0.24;
       const ascNode = idx * 1.15;
-      const speed = 0.28 + (idx % 3) * 0.08;
+      const speed = 0.26 + (idx % 3) * 0.07;
 
-      // Engine glow plume
-      const plumeGeo = this.trackGeo(new THREE.ConeGeometry(0.055, 0.24, 10));
-      plumeGeo.rotateX(Math.PI * 0.5);
+      const built = buildHardSfShipMesh(
+        fl.type,
+        empCol,
+        (g) => this.trackGeo(g),
+        (m) => this.trackMat(m),
+      );
+      shipGroup.add(built.group);
+
+      // Soft volumetric additive plasma thruster plume (no sharp opaque cone!)
+      const pLen = 0.20 * built.plumeScale;
+      const pRad = 0.036 * built.plumeScale;
+      const plumeGeo = this.trackGeo(new THREE.ConeGeometry(pRad, pLen, 12, 1, true));
+      plumeGeo.rotateX(-Math.PI * 0.5); // Apex points aft (-Z), open base sits at thruster nozzle
       const plumeMat = this.trackMat(
-        new THREE.MeshBasicMaterial({
-          color: empCol.clone().lerp(new THREE.Color(0xffffff), 0.45),
+        new THREE.ShaderMaterial({
+          vertexShader: PROMINENCE_VERT,
+          fragmentShader: THRUSTER_PLUME_FRAG,
+          uniforms: {
+            uTime: { value: 0 },
+            uColor: { value: new THREE.Color(0x38bdf8).lerp(empCol, 0.28) },
+          },
           transparent: true,
-          opacity: 0.78,
           blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
           depthWrite: false,
         }),
       );
+      this.starShaderMats.push(plumeMat);
       const plume = new THREE.Mesh(plumeGeo, plumeMat);
-      plume.position.z = -0.22;
+      plume.position.z = built.nozzleZ - pLen * 0.48;
       shipGroup.add(plume);
 
       // Clickable hit sphere for the ship
       const hitMesh = new THREE.Mesh(
-        this.trackGeo(new THREE.SphereGeometry(0.32, 10, 10)),
+        this.trackGeo(new THREE.SphereGeometry(0.24, 10, 10)),
         this.trackMat(new THREE.MeshBasicMaterial({ visible: false })),
       );
       shipGroup.add(hitMesh);
@@ -2888,36 +3173,6 @@ export class SystemOrreryRenderer {
         ascNode,
         hitMesh,
       });
-
-      // Async load the real Quaternius GLB hull and attach it to shipGroup
-      void loadShipAsset(fl.type)
-        .then((asset) => {
-          if (gen !== this.buildGeneration) return;
-          const hullMat = this.trackMat(
-            new THREE.MeshStandardMaterial({
-              map: asset.texture ?? undefined,
-              color: empCol.clone().lerp(new THREE.Color(0xffffff), 0.35),
-              emissive: empCol,
-              emissiveIntensity: 0.22,
-              metalness: 0.62,
-              roughness: 0.34,
-            }),
-          );
-          const mesh = new THREE.Mesh(asset.geometry, hullMat);
-          const s = shipClassScale(fl.type);
-          mesh.scale.setScalar(s);
-          shipGroup.add(mesh);
-        })
-        .catch(() => {
-          // Fallback sleek wedge if GLB fails to load
-          if (gen !== this.buildGeneration) return;
-          const fallbackGeo = this.trackGeo(new THREE.ConeGeometry(0.08, 0.28, 4));
-          fallbackGeo.rotateX(Math.PI * 0.5);
-          const fallbackMat = this.trackMat(
-            new THREE.MeshStandardMaterial({ color: empCol, emissive: empCol, emissiveIntensity: 0.4 }),
-          );
-          shipGroup.add(new THREE.Mesh(fallbackGeo, fallbackMat));
-        });
     });
   }
 
@@ -3889,6 +4144,12 @@ export class IsolatedObject3DRenderer {
       r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       r.toneMapping = THREE.ACESFilmicToneMapping;
       r.toneMappingExposure = 1.12;
+      // Subtle IBL reflections so metallic titanium & gold thermal foil gleam realistically in space
+      const pmrem = new THREE.PMREMGenerator(r);
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = envTex;
+      this.scene.environmentIntensity = 0.68;
+      pmrem.dispose();
       this.renderer = r;
       return r;
     } catch {
