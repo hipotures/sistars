@@ -617,35 +617,165 @@ function attachStarCoronaAndProminences(
   }
 }
 
-const ACCRETION_VERT = /* glsl */ `
-  varying vec2 vUv;
-  varying vec3 vLocal;
+const BLACKHOLE_VERT = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vObjCenter;
   void main() {
-    vUv = uv;
-    vLocal = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vObjCenter = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
-const ACCRETION_FRAG = /* glsl */ `
+// True 3D Schwarzschild Geodesic Raymarching Black Hole (Interstellar / Gargantua style):
+// Real photon trajectory bending in curved spacetime from ANY 3D camera angle,
+// inward-spiraling Keplerian accretion disk, relativistic Doppler beaming, and crisp photon ring.
+const BLACKHOLE_FRAG = /* glsl */ `
   uniform float uTime;
-  varying vec2 vUv;
-  varying vec3 vLocal;
+  uniform float uScale;
+  varying vec3 vWorldPos;
+  varying vec3 vObjCenter;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), f.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise2(p);
+      p = p * 2.07 + vec2(7.3, -4.1);
+      a *= 0.5;
+    }
+    return v / 0.9375;
+  }
 
   void main() {
-    float r = length(vLocal.xy);
-    float normR = clamp((r - 1.15) / 2.65, 0.0, 1.0);
-    if (normR <= 0.001 || normR >= 0.999) discard;
-    float ang = atan(vLocal.y, vLocal.x);
-    float spiral1 = sin(ang * 5.0 - normR * 18.0 + uTime * 3.2) * 0.5 + 0.5;
-    float spiral2 = sin(ang * 9.0 - normR * 30.0 + uTime * 5.0) * 0.5 + 0.5;
-    float bands = 0.55 + 0.45 * (spiral1 * 0.65 + spiral2 * 0.35);
-    float innerHot = exp(-normR * 3.8);
-    float fade = smoothstep(0.0, 0.10, normR) * (1.0 - smoothstep(0.55, 1.0, normR));
-    float doppler = 0.78 + 0.36 * cos(ang - 0.6);
-    vec3 col = mix(vec3(0.95, 0.32, 0.06), vec3(1.0, 0.92, 0.74), clamp(innerHot * 1.15 + bands * 0.3, 0.0, 1.0));
-    float alpha = clamp(fade * bands * doppler * 0.92, 0.0, 1.0);
-    gl_FragColor = vec4(col * doppler * 1.45, alpha);
+    const float R_BOUND = 7.2;
+    const float R_INNER = 1.95;
+    const float R_OUTER = 6.55;
+
+    vec3 ro = (cameraPosition - vObjCenter) / max(uScale, 1e-4);
+    vec3 rd = normalize(vWorldPos - cameraPosition);
+
+    // Intersect outer bounding sphere to start raymarch right at its boundary
+    float b = dot(ro, rd);
+    float c = dot(ro, ro) - R_BOUND * R_BOUND;
+    float disc = b * b - c;
+    if (disc < 0.0) discard;
+    float tStart = max(0.0, -b - sqrt(disc));
+
+    // Slight tilt of the accretion plane (8 deg) for dramatic asymmetry
+    const float ca = 0.9903;
+    const float sa = 0.1392;
+    vec3 pos = ro + rd * tStart;
+    vec3 vel = rd;
+
+    vec3 accumCol = vec3(0.0);
+    float trans = 1.0;
+    bool hitHorizon = false;
+    float minR = 100.0;
+
+    for (int i = 0; i < 68; i++) {
+      float r2 = dot(pos, pos);
+      float r = sqrt(r2);
+      minR = min(minR, r);
+
+      if (r < 1.02) {
+        hitHorizon = true;
+        break;
+      }
+      if (i > 4 && r > R_BOUND + 0.35) {
+        break;
+      }
+
+      // Adaptive step size: fine near the photon sphere (r ~ 1.5), faster in outer space
+      float dt = clamp(0.055 + (r - 1.0) * 0.075, 0.05, 0.28);
+      vec3 prevPos = pos;
+
+      // Exact Schwarzschild null geodesic acceleration: d2x/dL2 = -1.5 * Rs * h^2 * x / r^5
+      vec3 L = cross(pos, vel);
+      float h2 = dot(L, L);
+      float invR5 = 1.0 / max(1e-4, r2 * r2 * r);
+      vel = normalize(vel - 1.5 * h2 * pos * invR5 * dt);
+      pos += vel * dt;
+
+      // Tilted equatorial plane signed height
+      float y0 = prevPos.y * ca - prevPos.z * sa;
+      float y1 = pos.y * ca - pos.z * sa;
+
+      if (y0 * y1 <= 0.0) {
+        float frac = abs(y0) / max(1e-5, abs(y0 - y1));
+        vec3 hit = mix(prevPos, pos, frac);
+        // Project into tilted disk plane coordinates
+        vec2 dp = vec2(hit.x, hit.z * ca + hit.y * sa);
+        float hr = length(dp);
+
+        if (hr > R_INNER && hr < R_OUTER) {
+          float t = clamp((hr - R_INNER) / (R_OUTER - R_INNER), 0.0, 1.0);
+          float ang = atan(dp.y, dp.x);
+
+          // Keplerian differential rotation + INWARD logarithmic spiral flow
+          float omega = 1.9 / pow(hr, 1.15);
+          float swirlAng = ang - uTime * omega + log(hr) * 4.8;
+          // Radial coordinate shifts OUTWARD in lookup (+uTime) so features visibly spiral INWARD into the horizon!
+          float radCoord = hr * 2.4 + uTime * 0.42;
+
+          float n1 = fbm2(vec2(cos(swirlAng) * 1.8 + radCoord * 0.35, sin(swirlAng) * 1.8 + hr * 1.2));
+          float n2 = fbm2(vec2(ang * 2.5 - uTime * omega * 1.4, hr * 3.8 + uTime * 0.55));
+          float rings = 0.62 + 0.38 * sin(hr * 9.5 + uTime * 1.6 + n1 * 4.2);
+          float streaks = smoothstep(0.18, 0.88, n1 * 0.62 + n2 * 0.38) * rings;
+
+          // Smooth inner ISCO edge and soft outer fade
+          float radialEnv = smoothstep(R_INNER, R_INNER + 0.42, hr) * pow(max(1e-4, 1.0 - t), 1.45);
+          float density = clamp(radialEnv * (0.42 + 0.85 * streaks), 0.0, 0.95);
+
+          // Relativistic Doppler beaming (approaching side blazes brighter & whiter, receding side dims & reddens)
+          vec3 orbDir = normalize(vec3(-dp.y, dp.x * sa, dp.x * ca));
+          float doppler = dot(orbDir, -vel);
+          float beam = pow(clamp(1.0 + 0.48 * doppler / sqrt(max(1.2, hr * 0.52)), 0.32, 2.2), 2.1);
+
+          // Blackbody thermal gradient: blazing blue-white near ISCO -> golden-amber -> deep crimson outer edge
+          float tempIdx = clamp((1.0 - t) * 0.85 + streaks * 0.32 + (beam - 1.0) * 0.25, 0.0, 1.35);
+          vec3 dCol = mix(vec3(0.45, 0.06, 0.015), vec3(0.98, 0.38, 0.06), smoothstep(0.0, 0.38, tempIdx));
+          dCol = mix(dCol, vec3(1.00, 0.80, 0.36), smoothstep(0.32, 0.74, tempIdx));
+          dCol = mix(dCol, vec3(1.00, 0.97, 0.90), smoothstep(0.70, 1.15, tempIdx));
+
+          accumCol += dCol * beam * density * (1.25 + 0.95 * (1.0 - t)) * trans;
+          trans *= (1.0 - density * 0.62);
+          if (trans < 0.02) break;
+        }
+      }
+    }
+
+    // Crisp Einstein photon ring glow right outside the black hole shadow boundary
+    if (!hitHorizon) {
+      float ringGlow = exp(-pow((minR - 1.48) / 0.14, 2.0)) * 0.85;
+      accumCol += vec3(1.0, 0.86, 0.58) * ringGlow * trans;
+    }
+
+    // HDR filmic roll-off so approaching inner disk blooms into pure white-gold
+    accumCol = accumCol / (1.0 + accumCol * 0.34);
+
+    float luma = dot(accumCol, vec3(0.299, 0.587, 0.114));
+    float alpha = hitHorizon ? 1.0 : clamp((1.0 - trans) + luma * 0.95, 0.0, 1.0);
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(clamp(accumCol, 0.0, 1.0), alpha);
   }
 `;
 
@@ -2210,14 +2340,29 @@ export class SystemOrreryRenderer {
     const group = new THREE.Group();
 
     if (star.starKind === 'BlackHole') {
-      // Pitch-black event horizon
-      const ehGeo = this.trackGeo(new THREE.SphereGeometry(radius * 0.92, 32, 32));
-      const ehMat = this.trackMat(new THREE.MeshBasicMaterial({ color: 0x000000 }));
-      const ehMesh = new THREE.Mesh(ehGeo, ehMat);
-      group.add(ehMesh);
+      // True 3D Schwarzschild gravitational-lensing raymarch bounding sphere
+      const bhScale = radius * 0.38;
+      const bhGeo = this.trackGeo(new THREE.SphereGeometry(bhScale * 7.2, 32, 24));
+      const bhMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: BLACKHOLE_VERT,
+          fragmentShader: BLACKHOLE_FRAG,
+          uniforms: {
+            uTime: { value: 0 },
+            uScale: { value: bhScale },
+          },
+          transparent: true,
+          side: THREE.BackSide,
+          depthWrite: false,
+        }),
+      );
+      this.starShaderMats.push(bhMat);
+      const bhMesh = new THREE.Mesh(bhGeo, bhMat);
+      bhMesh.renderOrder = 2;
+      group.add(bhMesh);
 
-      // Glowing golden-white photon ring
-      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.72, 0.32], true));
+      // Subtle warm outer accretion haze
+      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.58, 0.22], true));
       const photonSprite = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
@@ -2225,31 +2370,12 @@ export class SystemOrreryRenderer {
             blending: THREE.AdditiveBlending,
             transparent: true,
             depthWrite: false,
-            opacity: 0.88,
+            opacity: 0.32,
           }),
         ),
       );
-      photonSprite.scale.set(radius * 4.5, radius * 4.5, 1);
+      photonSprite.scale.set(radius * 5.2, radius * 5.2, 1);
       group.add(photonSprite);
-
-      // Swirling relativistic accretion disk
-      const diskGeo = this.trackGeo(new THREE.RingGeometry(1.15, 3.8, 96, 1));
-      const diskMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: ACCRETION_VERT,
-          fragmentShader: ACCRETION_FRAG,
-          uniforms: { uTime: { value: 0 } },
-          transparent: true,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      this.starShaderMats.push(diskMat);
-      const diskMesh = new THREE.Mesh(diskGeo, diskMat);
-      diskMesh.rotation.x = Math.PI * 0.5 - 0.22;
-      diskMesh.scale.setScalar(radius * 0.82);
-      group.add(diskMesh);
     } else {
       const geo = this.trackGeo(new THREE.SphereGeometry(radius, 36, 36));
       const mat = this.trackMat(
@@ -3788,10 +3914,28 @@ export class IsolatedObject3DRenderer {
   private buildStarObject(star: StarView, radius: number): THREE.Group {
     const group = new THREE.Group();
     if (star.starKind === 'BlackHole') {
-      const ehGeo = this.trackGeo(new THREE.SphereGeometry(radius * 0.65, 36, 36));
-      group.add(new THREE.Mesh(ehGeo, this.trackMat(new THREE.MeshBasicMaterial({ color: 0x000000 }))));
+      // True 3D Schwarzschild gravitational-lensing raymarch bounding sphere
+      const bhScale = radius * 0.40;
+      const bhGeo = this.trackGeo(new THREE.SphereGeometry(bhScale * 7.2, 36, 28));
+      const bhMat = this.trackMat(
+        new THREE.ShaderMaterial({
+          vertexShader: BLACKHOLE_VERT,
+          fragmentShader: BLACKHOLE_FRAG,
+          uniforms: {
+            uTime: { value: 0 },
+            uScale: { value: bhScale },
+          },
+          transparent: true,
+          side: THREE.BackSide,
+          depthWrite: false,
+        }),
+      );
+      this.animatedMats.push(bhMat);
+      const bhMesh = new THREE.Mesh(bhGeo, bhMat);
+      bhMesh.renderOrder = 2;
+      group.add(bhMesh);
 
-      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.72, 0.32], true));
+      const photonTex = this.trackTex(createRadialGlowTexture([1.0, 0.58, 0.22], true));
       const photonSprite = new THREE.Sprite(
         this.trackMat(
           new THREE.SpriteMaterial({
@@ -3799,30 +3943,12 @@ export class IsolatedObject3DRenderer {
             blending: THREE.AdditiveBlending,
             transparent: true,
             depthWrite: false,
-            opacity: 0.85,
+            opacity: 0.28,
           }),
         ),
       );
-      photonSprite.scale.set(radius * 3.8, radius * 3.8, 1);
+      photonSprite.scale.set(radius * 5.4, radius * 5.4, 1);
       group.add(photonSprite);
-
-      const diskGeo = this.trackGeo(new THREE.RingGeometry(1.15, 3.8, 128, 1));
-      const diskMat = this.trackMat(
-        new THREE.ShaderMaterial({
-          vertexShader: ACCRETION_VERT,
-          fragmentShader: ACCRETION_FRAG,
-          uniforms: { uTime: { value: 0 } },
-          transparent: true,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      this.animatedMats.push(diskMat);
-      const diskMesh = new THREE.Mesh(diskGeo, diskMat);
-      diskMesh.rotation.x = Math.PI * 0.5 - 0.22;
-      diskMesh.scale.setScalar(radius * 0.75);
-      group.add(diskMesh);
     } else {
       const geo = this.trackGeo(new THREE.SphereGeometry(radius, 48, 36));
       const mat = this.trackMat(
