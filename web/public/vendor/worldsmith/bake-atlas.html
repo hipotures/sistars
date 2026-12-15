@@ -25,13 +25,12 @@
   <h1>SI-Stars — Worldsmith 101-World Atlas Baker</h1>
   <p>
     Bakes 101 Worldsmith world types into compact <code>equirect/*.webp</code> (512&times;256) and
-    <code>thumb/*.webp</code> (128&times;128) files + <code>manifest.json</code> inside a single
-    <code>worldsmith-atlas.zip</code> (~2&ndash;3 MB). Extract that ZIP into
-    <code>web/public/vendor/worldsmith/atlas/</code> so SI-Stars thumbnails, 3D Orrery, and Stage-1
-    System View load in &lt;15 ms with 100% visual consistency.
+    <code>thumb/*.webp</code> (128&times;128) files + <code>manifest.json</code> and saves them
+    <strong>directly onto the VM</strong> in <code>web/public/vendor/worldsmith/atlas/</code> via
+    Vite dev server (no ZIP download or manual copying needed).
   </p>
   <div class="bar">
-    <button id="btnStart">Bake All 101 Worlds &rarr; Download ZIP</button>
+    <button id="btnStart">Bake All 101 Worlds &rarr; Save directly to VM</button>
     <button id="btnStop" class="secondary" disabled>Stop</button>
   </div>
   <div class="progress-wrap"><div class="progress-fill" id="fill"></div></div>
@@ -122,14 +121,26 @@
       status.textContent = 'Stopping after current world…';
     });
 
+    async function saveToVm(relPath, bytes) {
+      const r = await fetch(`/__dev/save-worldsmith-atlas?path=${encodeURIComponent(relPath)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: bytes,
+      });
+      if (!r.ok) {
+        const text = await r.text().catch(() => '');
+        throw new Error(`Save ${relPath} failed (${r.status}): ${text}`);
+      }
+    }
+
     btnStart.addEventListener('click', async () => {
       abort = false;
       btnStart.disabled = true;
       btnStop.disabled = false;
       grid.innerHTML = '';
 
-      const files = [];
       const bakedIds = [];
+      let totalBytes = 0;
       const t0 = performance.now();
 
       for (let i = 0; i < types.length; i++) {
@@ -139,7 +150,7 @@
         const overrides = { sky: { kind: 'classic' }, shading: { closeup: false } };
         const pct = Math.round((i / types.length) * 100);
         fill.style.width = pct + '%';
-        status.textContent = `[${i + 1}/${types.length}] Baking ${t.name} (${t.id})…`;
+        status.textContent = `[${i + 1}/${types.length}] Baking & saving ${t.name} (${t.id})…`;
 
         try {
           const eqCanvas = await window.WS.embed.bakeEquirect(t.id, seed, overrides, {
@@ -159,9 +170,16 @@
               canvasToWebpBytes(eqCanvas, 0.84),
               canvasToWebpBytes(thCanvas, 0.84),
             ]);
-            files.push({ name: `equirect/${t.id}.webp`, data: eqBytes });
-            files.push({ name: `thumb/${t.id}.webp`, data: thBytes });
+            await saveToVm(`equirect/${t.id}.webp`, eqBytes);
+            await saveToVm(`thumb/${t.id}.webp`, thBytes);
+            totalBytes += eqBytes.length + thBytes.length;
             bakedIds.push(t.id);
+
+            // Update manifest incrementally so even a partial run works immediately
+            const manifest = new TextEncoder().encode(
+              JSON.stringify({ version: 1, count: bakedIds.length, types: bakedIds }, null, 2),
+            );
+            await saveToVm('manifest.json', manifest);
 
             const card = document.createElement('div');
             card.className = 'card';
@@ -174,26 +192,13 @@
           }
         } catch (err) {
           console.error(`Failed baking ${t.id}:`, err);
+          status.textContent = `Error on ${t.id}: ${err.message || err}`;
         }
       }
 
-      const manifest = new TextEncoder().encode(
-        JSON.stringify({ version: 1, count: bakedIds.length, types: bakedIds }, null, 2),
-      );
-      files.push({ name: 'manifest.json', data: manifest });
-
-      const zip = buildZip(files);
-      const url = URL.createObjectURL(zip);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'worldsmith-atlas.zip';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-
       const sec = ((performance.now() - t0) / 1000).toFixed(1);
       fill.style.width = '100%';
-      status.textContent = `Done! Baked ${bakedIds.length}/${types.length} worlds in ${sec}s (${(zip.size / 1024 / 1024).toFixed(2)} MB). Unzip into web/public/vendor/worldsmith/atlas/`;
+      status.textContent = `Done! Saved ${bakedIds.length}/${types.length} worlds directly to VM (${(totalBytes / 1024 / 1024).toFixed(2)} MB) in ${sec}s. Refresh SI-Stars!`;
       btnStart.disabled = false;
       btnStop.disabled = true;
     });

@@ -9,6 +9,7 @@ const keyPath = path.join(certDir, 'key.pem');
 const certPath = path.join(certDir, 'cert.pem');
 const hasCert = fs.existsSync(keyPath) && fs.existsSync(certPath);
 const screenshotsOutDir = path.resolve(__dirname, '..', 'docs', 'screenshots');
+const worldsmithAtlasOutDir = path.resolve(__dirname, 'public', 'vendor', 'worldsmith', 'atlas');
 
 function devScreenshotSaverPlugin(): Plugin {
   return {
@@ -85,6 +86,49 @@ function devScreenshotSaverPlugin(): Plugin {
                 bytes: total,
               }),
             );
+          } catch (err) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: String(err) }));
+          }
+        });
+      });
+
+      // Dev-only endpoint for bake-atlas.html to save pre-baked Worldsmith 101-world WebP atlas directly onto the VM
+      server.middlewares.use('/__dev/save-worldsmith-atlas', (req, res, next) => {
+        if (req.method !== 'POST') {
+          next();
+          return;
+        }
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const rel = url.searchParams.get('path') ?? '';
+        if (!/^(manifest\.json|(equirect|thumb)\/[a-z0-9-]+\.webp)$/.test(rel)) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ ok: false, error: 'Invalid atlas path' }));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const MAX_BYTES = 5 * 1024 * 1024;
+        req.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total <= MAX_BYTES) chunks.push(chunk);
+        });
+        req.on('end', () => {
+          if (total === 0 || total > MAX_BYTES) {
+            res.statusCode = 413;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: 'Invalid payload size' }));
+            return;
+          }
+          try {
+            const outPath = path.join(worldsmithAtlasOutDir, rel);
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, Buffer.concat(chunks));
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, path: rel, bytes: total }));
           } catch (err) {
             res.statusCode = 500;
             res.setHeader('Content-Type', 'application/json');
