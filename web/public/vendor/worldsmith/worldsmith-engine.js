@@ -61460,8 +61460,9 @@ void main() {
     const gl = g.gl, targets = [];
     try {
       g.resetState();
-      for (const format of formats) targets.push(g.textureCube({ size: 1, format }));
+      for (const format of formats) targets.push(g.textureCube({ size: 1, format: format || 'rgba8' }));
       g.framebuffer(targets);
+      if (formats.includes(null)) gl.drawBuffers(formats.map((f, i) => f ? gl.COLOR_ATTACHMENT0 + i : gl.NONE));
       // Program.use binds complete dummy textures to all sampler units.
       program.use().set({ uFace: 0, uFaceSize: 1, uCorners: 8, uFootprint: 1.65, uHydroSize: 1, uTecSize: 1 });
       g.drawFullscreen();
@@ -61568,7 +61569,13 @@ void main() {
       stashCount: engine.stash?.length || 0,
     });
 
-    const warmTypes = ['desert', 'olive-marble'];
+    const warmTypes = ['desert', 'olive-marble'].map(type => ({ type, seed: 42 }));
+    let requested = null;
+    const queuePrewarm = (type, seed, overrides) => {
+      if (disposed || engine.lost || state.running || WS.gen.type(type)?.family !== 'terrestrial') return;
+      // Only the latest inspector choice matters. Already submitted GL work cannot be cancelled.
+      requested = { type, seed, overrides };
+    };
     const draws = [], completedDraws = [];
     let pendingDraw = null;
     const pollDraw = (cancel = false) => {
@@ -61576,13 +61583,17 @@ void main() {
       const gl = engine.glu.gl;
       const status = gl.clientWaitSync(pendingDraw.fence, 0, 0);
       if (!cancel && status === gl.TIMEOUT_EXPIRED) return false;
-      if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) completedDraws.push(pendingDraw.label);
+      if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
+        completedDraws.push(pendingDraw.label);
+        if (completedDraws.length > 12) completedDraws.shift();
+      }
       gl.deleteSync(pendingDraw.fence);
       pendingDraw = null;
       return true;
     };
     const stopWarmup = () => {
       pollDraw(true);
+      requested = null;
       warmTypes.length = draws.length = 0;
     };
     const pumpPrewarm = () => {
@@ -61602,21 +61613,27 @@ void main() {
           g.gl.flush();
           return true;
         }
-        if (!warmTypes.length) return false;
+        if (!requested && !warmTypes.length) return false;
         const T = WS.gen.terrain;
-        const type = warmTypes.shift();
-        const spec = WS.gen.createSpec(type, 42);
+        const { type, seed, overrides } = requested || warmTypes.shift();
+        requested = null;
+        const spec = WS.gen.createSpec(type, seed, overrides);
         const features = T.resolveFeatures(spec);
         const schedule = (stage, source, defines, formats) => {
           const program = g.screenSchedule(source, { name: 'terra-' + stage, defines, priority: 2 });
-          draws.push({ program, formats, label: type + '/' + stage });
+          // Never set dummy uniforms on a program already used by the viewer.
+          if (!program.checked) draws.push({ program, formats, label: type + (overrides ? '#' + seed : '') + '/' + stage });
         };
         schedule('elevation', T.elevationSource(T.elevationModules(spec), T.composeFeatures(features, 'elevation')),
           {}, ['r32f', 'rgba8', 'rgba8', 'rgba8', 'rgba8', 'rgba8']);
         const surface = T.surfaceSource(spec, T.composeFeatures(features, 'surface'));
-        schedule('surface', surface.source, surface.defines, ['srgb8a8', 'rgba8', 'r11g11b10f']);
+        const formats = ['srgb8a8', 'rgba8', T.surfaceHasEmissive(spec, features) ? 'r11g11b10f' : null,
+          T.surfaceHasLights(spec, features) ? 'srgb8a8' : null];
+        if (surface.defines.S_GEOLOGY) formats.push('srgb8a8');
+        while (!formats.at(-1)) formats.pop();
+        schedule('surface', surface.source, surface.defines, formats);
         const clouds = T.cloudSource(spec, T.composeFeatures(features, 'clouds'));
-        schedule('clouds', clouds.source, clouds.defines, ['rgba8', 'rgba8']);
+        schedule('clouds', clouds.source, clouds.defines, T.cloudUsesTint(spec) ? ['rgba8', 'rgba8'] : ['rgba8']);
         return true;
       } catch (err) {
         stopWarmup();
@@ -61662,6 +61679,7 @@ void main() {
       clearStash,
       isStashed,
       getDiagnostics,
+      queuePrewarm,
       pumpPrewarm,
       setQuality,
       setSun,

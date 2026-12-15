@@ -44,6 +44,7 @@ export interface WorldsmithViewer {
     newShaders: string[];
     stashCount: number;
   };
+  queuePrewarm: (type: string, seed: number, overrides: Record<string, unknown>) => void;
   pumpPrewarm: () => boolean;
   setQuality: (q: 'low' | 'medium' | 'high' | 'ultra' | 'max') => void;
   setSun: (azimuthDeg: number | null, elevationDeg: number | null) => void;
@@ -537,6 +538,8 @@ export class WorldsmithPreviewHost {
   private liveRevealed = false;
   private spinPaused = false;
   private loadSeq = 0;
+  private warmTimer: number | null = null;
+  private warmTarget: ReturnType<typeof resolveWorldsmithParams> | null = null;
   private requestedAt = 0;
   private fromStash = false;
   private debounceTimer: number | null = null;
@@ -682,6 +685,27 @@ export class WorldsmithPreviewHost {
     console.info('[Worldsmith Shown] ' + line);
   }
 
+  public prepareBody(body: SystemBodyView, star: StarView): void {
+    if (this.active || !body.worldType || !isWorldsmithBody(body)) return;
+    this.warmTarget = resolveWorldsmithParams(body, star);
+    if (!this.viewer) this.prewarm();
+    else this.scheduleWarmup();
+  }
+
+  private scheduleWarmup(): void {
+    if (this.warmTimer !== null) return;
+    this.warmTimer = window.setTimeout(() => {
+      this.warmTimer = null;
+      if (!this.viewer || this.active) return;
+      if (this.warmTarget) {
+        const { typeId, seed, overrides } = this.warmTarget;
+        this.warmTarget = null;
+        this.viewer.queuePrewarm(typeId, seed, overrides);
+      }
+      if (this.viewer.pumpPrewarm()) this.scheduleWarmup();
+    }, 100);
+  }
+
   /**
    * Prepare shader programs and exercise common terrain draws while the viewer is idle.
    */
@@ -712,14 +736,7 @@ export class WorldsmithPreviewHost {
             this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
           },
         });
-        // Pump scheduled sky/post shader compiles silently in the background
-        const pump = () => {
-          if (!this.viewer || this.active) return;
-          if (this.viewer.pumpPrewarm()) {
-            window.setTimeout(pump, 100);
-          }
-        };
-        window.setTimeout(pump, 50);
+        this.scheduleWarmup();
       })
       .catch(() => {
         // Silent during background prewarm; real errors surface loudly in show()
@@ -727,6 +744,7 @@ export class WorldsmithPreviewHost {
   }
 
   public show(body: SystemBodyView | MoonView, star: StarView, onLiveReady?: () => void): void {
+    this.warmTarget = null;
     this.requestedAt = performance.now();
     // Prevent a previous load revealing its canvas during the debounce interval.
     this.viewer?.stop();
@@ -847,6 +865,7 @@ export class WorldsmithPreviewHost {
 
   public dispose(): void {
     this.hide();
+    if (this.warmTimer !== null) window.clearTimeout(this.warmTimer);
     previewHosts.delete(this);
     this.viewer?.dispose();
     this.viewer = null;

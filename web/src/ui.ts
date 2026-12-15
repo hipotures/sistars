@@ -3719,6 +3719,20 @@ export class UiController {
             const isPrimary = idx === sys.primaryIndex;
             const habClass = this.getBodyHabClass(body, isPrimary, pl.hab);
             const card = document.createElement('div');
+            // Ignore quick map selections and pointer sweeps across the strip.
+            const prepare = () => {
+              if (card.isConnected && !this.isFullModalOpen()) {
+                this.sysPreviewRenderer.prepareWorldsmithBody(body, sys.star);
+              }
+            };
+            if (isPrimary) window.setTimeout(() => {
+              if (!strip.querySelector('.insp-sys-card:hover')) prepare();
+            }, 650);
+            let hoverTimer: number | undefined;
+            card.addEventListener('pointerenter', () => {
+              hoverTimer = window.setTimeout(prepare, 180);
+            });
+            card.addEventListener('pointerleave', () => window.clearTimeout(hoverTimer));
             card.className = `insp-sys-card ${habClass}`;
             card.dataset.bodyIdx = String(idx);
             card.dataset.detailTier = String(body.detailTier ?? 1);
