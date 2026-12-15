@@ -61512,9 +61512,16 @@ void main() {
     const getDiagnostics = () => ({
       rendererName: engine.glu?.rendererName || '',
       slowCompiler: !!engine.glu?.slowCompiler,
+      bakerTimings: engine.instance?.baker?.info?.timings || null,
       shaders: engine.glu?.compileStats?.() || null,
       stashCount: engine.stash?.length || 0,
     });
+
+    const pumpPrewarm = () => {
+      if (disposed || engine.lost) return false;
+      engine.glu.pumpCompiles();
+      return engine.glu.compiling.size > 0 || engine.glu.compileQueue.length > 0;
+    };
 
     const setQuality = (q) => {
       if (disposed) return;
@@ -61552,6 +61559,7 @@ void main() {
       clearStash,
       isStashed,
       getDiagnostics,
+      pumpPrewarm,
       setQuality,
       setSun,
       capture: () => engine.capture(),

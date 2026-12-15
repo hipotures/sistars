@@ -38,9 +38,11 @@ export interface WorldsmithViewer {
   getDiagnostics: () => {
     rendererName: string;
     slowCompiler: boolean;
+    bakerTimings: Record<string, number> | null;
     shaders: unknown;
     stashCount: number;
   };
+  pumpPrewarm: () => boolean;
   setQuality: (q: 'low' | 'medium' | 'high' | 'ultra' | 'max') => void;
   setSun: (azimuthDeg: number | null, elevationDeg: number | null) => void;
   capture: () => string | null;
@@ -408,7 +410,6 @@ export class WorldsmithPreviewHost {
   private liveRevealed = false;
   private loadSeq = 0;
   private debounceTimer: number | null = null;
-  private loggedDiag = false;
   private onLiveReadyCb: (() => void) | null = null;
 
   constructor(hostCanvas: HTMLCanvasElement) {
@@ -541,9 +542,14 @@ export class WorldsmithPreviewHost {
             canvas.style.opacity = '1';
             canvas.style.pointerEvents = 'auto';
             this.onLiveReadyCb?.();
-            if (!this.loggedDiag && this.viewer) {
-              this.loggedDiag = true;
-              console.info('[Worldsmith Diagnostics]', this.viewer.getDiagnostics());
+            if (this.viewer) {
+              const d = this.viewer.getDiagnostics();
+              console.info('[Worldsmith Shown]', {
+                type: (this.viewer.engine.spec as { typeId?: string } | null)?.typeId,
+                slowCompiler: d.slowCompiler,
+                stashCount: d.stashCount,
+                bakerTimings: d.bakerTimings,
+              });
             }
           },
           onError: (err, phase) => {
@@ -552,6 +558,14 @@ export class WorldsmithPreviewHost {
             this.showError(`${phase ? `[${phase}] ` : ''}${text}`);
           },
         });
+        // Pump scheduled sky/post shader compiles silently in the background
+        const pump = () => {
+          if (!this.viewer || this.active) return;
+          if (this.viewer.pumpPrewarm()) {
+            window.setTimeout(pump, 100);
+          }
+        };
+        window.setTimeout(pump, 50);
       })
       .catch(() => {
         // Silent during background prewarm; real errors surface loudly in show()
@@ -620,9 +634,14 @@ export class WorldsmithPreviewHost {
                 canvas.style.opacity = '1';
                 canvas.style.pointerEvents = 'auto';
                 this.onLiveReadyCb?.();
-                if (!this.loggedDiag && this.viewer) {
-                  this.loggedDiag = true;
-                  console.info('[Worldsmith Diagnostics]', this.viewer.getDiagnostics());
+                if (this.viewer) {
+                  const d = this.viewer.getDiagnostics();
+                  console.info('[Worldsmith Shown]', {
+                    type: (this.viewer.engine.spec as { typeId?: string } | null)?.typeId,
+                    slowCompiler: d.slowCompiler,
+                    stashCount: d.stashCount,
+                    bakerTimings: d.bakerTimings,
+                  });
                 }
               },
               onError: (err, phase) => {
