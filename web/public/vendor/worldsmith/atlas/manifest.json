@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 100,
+  "count": 101,
   "types": [
     "ring-world",
     "noetic-loom",
@@ -101,6 +101,7 @@
     "crimson-ember",
     "storm-marble",
     "olive-marble",
-    "emerald-world"
+    "emerald-world",
+    "sulfuric"
   ]
 }
