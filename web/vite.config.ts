@@ -10,6 +10,7 @@ const certPath = path.join(certDir, 'cert.pem');
 const hasCert = fs.existsSync(keyPath) && fs.existsSync(certPath);
 const screenshotsOutDir = path.resolve(__dirname, '..', 'docs', 'screenshots');
 const worldsmithAtlasOutDir = path.resolve(__dirname, 'public', 'vendor', 'worldsmith', 'atlas');
+const worldGalleryFile = path.resolve(__dirname, '..', 'data', 'world-gallery.json');
 
 function devScreenshotSaverPlugin(): Plugin {
   return {
@@ -135,6 +136,55 @@ function devScreenshotSaverPlugin(): Plugin {
             res.end(JSON.stringify({ ok: false, error: String(err) }));
           }
         });
+      });
+
+      // Persistent server-side Saved Worlds Gallery (stored on VM disk in data/world-gallery.json)
+      server.middlewares.use('/__dev/world-gallery', (req, res, next) => {
+        if (req.method === 'GET') {
+          try {
+            const raw = fs.existsSync(worldGalleryFile) ? fs.readFileSync(worldGalleryFile, 'utf8') : '[]';
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(raw);
+          } catch (err) {
+            res.statusCode = 500;
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: String(err) }));
+          }
+          return;
+        }
+        if (req.method === 'POST') {
+          const chunks: Buffer[] = [];
+          let total = 0;
+          const MAX_BYTES = 10 * 1024 * 1024;
+          req.on('data', (chunk: Buffer) => {
+            total += chunk.length;
+            if (total <= MAX_BYTES) chunks.push(chunk);
+          });
+          req.on('end', () => {
+            if (total === 0 || total > MAX_BYTES) {
+              res.statusCode = 413;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: 'Invalid payload size' }));
+              return;
+            }
+            try {
+              const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              if (!Array.isArray(parsed)) throw new Error('Expected JSON array');
+              fs.mkdirSync(path.dirname(worldGalleryFile), { recursive: true });
+              fs.writeFileSync(worldGalleryFile, JSON.stringify(parsed, null, 2), 'utf8');
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: true, count: parsed.length }));
+            } catch (err) {
+              res.statusCode = 400;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: String(err) }));
+            }
+          });
+          return;
+        }
+        next();
       });
     },
   };

@@ -1136,6 +1136,7 @@ export class UiController {
       getEl('sysWorldGallery').style.display = 'none';
     });
     this.updateSavedWorldsCount();
+    void this.syncSavedWorldsFromServer();
     getEl('btnCloseSysExpand').addEventListener('click', () => this.setSysPreviewExpanded(false));
     getEl('sysPreviewCanvas').addEventListener('dblclick', () => {
       const isExp = getEl('sysPreviewBox').classList.contains('expanded');
@@ -2397,6 +2398,62 @@ export class UiController {
     };
   }
 
+  private savedWorldsCache: Array<{
+    id: string;
+    name: string;
+    worldType: string;
+    seed: number;
+    rawSeed: number;
+    starTempK: number;
+    hasRings: boolean;
+    thumb: string;
+  }> | null = null;
+
+  private async syncSavedWorldsFromServer(): Promise<void> {
+    try {
+      const r = await fetch('/__dev/world-gallery', { cache: 'no-store' });
+      if (!r.ok) return;
+      const arr = await r.json();
+      if (Array.isArray(arr)) {
+        // Merge any local entries not yet on server, prefer server list
+        const local = this.loadSavedWorlds();
+        const byId = new Map<string, (typeof arr)[number]>();
+        for (const item of arr) if (item?.id) byId.set(item.id, item);
+        let mergedNew = false;
+        for (const item of local) {
+          if (item?.id && !byId.has(item.id)) {
+            byId.set(item.id, item);
+            mergedNew = true;
+          }
+        }
+        const merged = [...byId.values()];
+        this.savedWorldsCache = merged;
+        try {
+          localStorage.setItem('sistars_world_gallery_v1', JSON.stringify(merged));
+        } catch {}
+        this.updateSavedWorldsCount(merged.length);
+        if (mergedNew) {
+          void this.pushSavedWorldsToServer(merged);
+        }
+        if (getEl('sysWorldGallery').style.display !== 'none') {
+          this.renderSavedWorldsGallery();
+        }
+      }
+    } catch {}
+  }
+
+  private async pushSavedWorldsToServer(list: ReturnType<UiController['loadSavedWorlds']>): Promise<void> {
+    try {
+      await fetch('/__dev/world-gallery', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(list),
+      });
+    } catch (err) {
+      console.error('[WorldGallery] Failed saving to server:', err);
+    }
+  }
+
   private loadSavedWorlds(): Array<{
     id: string;
     name: string;
@@ -2407,6 +2464,7 @@ export class UiController {
     hasRings: boolean;
     thumb: string;
   }> {
+    if (this.savedWorldsCache) return this.savedWorldsCache;
     try {
       const raw = localStorage.getItem('sistars_world_gallery_v1');
       if (!raw) return [];
@@ -2418,10 +2476,12 @@ export class UiController {
   }
 
   private storeSavedWorlds(list: ReturnType<UiController['loadSavedWorlds']>): void {
+    this.savedWorldsCache = list;
     try {
       localStorage.setItem('sistars_world_gallery_v1', JSON.stringify(list));
     } catch {}
     this.updateSavedWorldsCount(list.length);
+    void this.pushSavedWorldsToServer(list);
   }
 
   private updateSavedWorldsCount(count?: number): void {
