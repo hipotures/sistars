@@ -115,6 +115,7 @@ interface WorldsmithGlobal {
 declare global {
   interface Window {
     WS?: WorldsmithGlobal;
+    worldsmithLog?: string[];
   }
 }
 
@@ -534,6 +535,8 @@ export class WorldsmithPreviewHost {
   private liveRevealed = false;
   private spinPaused = false;
   private loadSeq = 0;
+  private requestedAt = 0;
+  private fromStash = false;
   private debounceTimer: number | null = null;
   private onLiveReadyCb: (() => void) | null = null;
 
@@ -649,6 +652,33 @@ export class WorldsmithPreviewHost {
     return this.spinPaused;
   }
 
+  private reveal(canvas: HTMLCanvasElement): void {
+    if (!this.active || !this.viewer) return;
+    const shownMs = Math.round(performance.now() - this.requestedAt);
+    this.liveRevealed = true;
+    this.setStatus(null);
+    canvas.style.opacity = '1';
+    canvas.style.pointerEvents = 'auto';
+    this.onLiveReadyCb?.();
+    const d = this.viewer.getDiagnostics();
+    const spec = this.viewer.engine.spec;
+    // Snapshot primitives now. DevTools collapses nested objects on bulk copy.
+    const line = JSON.stringify({
+      type: spec?.typeId,
+      seed: spec?.seed,
+      shownMs,
+      fromStash: this.fromStash,
+      slowCompiler: d.slowCompiler,
+      stashCount: d.stashCount,
+      bakerTimings: this.fromStash ? null : d.bakerTimings,
+      newShaders: d.newShaders,
+    });
+    const history = window.worldsmithLog ??= [];
+    history.push(line);
+    if (history.length > 100) history.shift();
+    console.info('[Worldsmith Shown] ' + line);
+  }
+
   /**
    * Silently loads worldsmith-engine.js and compiles the shared sky/post shaders in the background
    * while the user is on the galaxy map, eliminating the 10s cold-start on first System View open.
@@ -672,24 +702,7 @@ export class WorldsmithPreviewHost {
               this.setStatus(`Worldsmith: refining 3D detail (${pct}%)…`);
             }
           },
-          onShown: () => {
-            if (!this.active) return;
-            this.liveRevealed = true;
-            this.setStatus(null);
-            canvas.style.opacity = '1';
-            canvas.style.pointerEvents = 'auto';
-            this.onLiveReadyCb?.();
-            if (this.viewer) {
-              const d = this.viewer.getDiagnostics();
-              console.info('[Worldsmith Shown]', {
-                type: (this.viewer.engine.spec as { typeId?: string } | null)?.typeId,
-                slowCompiler: d.slowCompiler,
-                stashCount: d.stashCount,
-                bakerTimings: d.bakerTimings,
-                newShaders: d.newShaders,
-              });
-            }
-          },
+          onShown: () => this.reveal(canvas),
           onError: (err, phase) => {
             this.setStatus(null);
             const text = err instanceof Error ? err.message : String(err);
@@ -711,6 +724,9 @@ export class WorldsmithPreviewHost {
   }
 
   public show(body: SystemBodyView | MoonView, star: StarView, onLiveReady?: () => void): void {
+    this.requestedAt = performance.now();
+    // Prevent a previous load revealing its canvas during the debounce interval.
+    this.viewer?.stop();
     this.active = true;
     this.liveRevealed = false;
     this.onLiveReadyCb = onLiveReady ?? null;
@@ -738,6 +754,7 @@ export class WorldsmithPreviewHost {
     }
 
     const alreadyStashed = !!this.viewer?.isStashed(params.typeId, params.seed);
+    this.fromStash = alreadyStashed;
     const delayMs = alreadyStashed ? 0 : 220;
     if (!alreadyStashed) {
       this.setStatus(`Worldsmith: refining ${formatWorldTypeTitle(body.worldType, body.bodyType)}…`);
@@ -765,24 +782,7 @@ export class WorldsmithPreviewHost {
                   this.setStatus(`Worldsmith: refining 3D detail (${pct}%)…`);
                 }
               },
-              onShown: () => {
-                if (!this.active) return;
-                this.liveRevealed = true;
-                this.setStatus(null);
-                canvas.style.opacity = '1';
-                canvas.style.pointerEvents = 'auto';
-                this.onLiveReadyCb?.();
-                if (this.viewer) {
-                  const d = this.viewer.getDiagnostics();
-                  console.info('[Worldsmith Shown]', {
-                    type: (this.viewer.engine.spec as { typeId?: string } | null)?.typeId,
-                    slowCompiler: d.slowCompiler,
-                    stashCount: d.stashCount,
-                    bakerTimings: d.bakerTimings,
-                    newShaders: d.newShaders,
-                  });
-                }
-              },
+              onShown: () => this.reveal(canvas),
               onError: (err, phase) => {
                 this.setStatus(null);
                 const text = err instanceof Error ? err.message : String(err);
